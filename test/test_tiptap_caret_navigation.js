@@ -269,8 +269,11 @@ async function main() {
         document.body.appendChild(mockHeader);
 
         let mockedVvHeight = 480;
+        let mockedVvOffsetTop = 0;
         let mockedCoords = { top: 452, bottom: 478 };
         let mockedCardBottom = 600;
+        const origScrollIntoView = dom.window.HTMLElement.prototype.scrollIntoView;
+        const probeCalls = [];
         try {
             dom.window.matchMedia = (q) => ({
                 matches: q === '(max-width: 980px)' || q === '(pointer: coarse)' || q === '(hover: none)',
@@ -283,13 +286,21 @@ async function main() {
                 value: {
                     width: 390,
                     get height() { return mockedVvHeight; },
-                    offsetTop: 0,
+                    get offsetTop() { return mockedVvOffsetTop; },
                     offsetLeft: 0,
                     addEventListener() {},
                     removeEventListener() {},
                 },
                 configurable: true,
             });
+            dom.window.HTMLElement.prototype.scrollIntoView = function (opts) {
+                probeCalls.push({
+                    top: parseFloat(this.style.top),
+                    block: opts?.block,
+                    inline: opts?.inline,
+                    ariaHidden: this.getAttribute('aria-hidden'),
+                });
+            };
             view.coordsAtPos = () => mockedCoords;
             view.dom.getBoundingClientRect = () => ({
                 top: 60,
@@ -342,10 +353,58 @@ async function main() {
             check('mobile keyboard comfort skips when range selection is active',
                 editor.ensureMobileKeyboardCaretComfort({ reason: 'edit' }) === false && pageScroller.scrollTop === 500);
             view.dispatch(editor.editor.state.tr.setSelection(TextSelection.near(editor.editor.state.doc.resolve(2))));
+
+            // 10f) resizes-visual 下 layout scrollTop 已触底时，通过 1px 探针平移 visualViewport.offsetTop
+            const origScrollTopDesc = Object.getOwnPropertyDescriptor(pageScroller, 'scrollTop');
+            const origScrollHeightDesc = Object.getOwnPropertyDescriptor(pageScroller, 'scrollHeight');
+            let clampedScrollTop = 1600;
+            Object.defineProperty(pageScroller, 'scrollTop', {
+                configurable: true,
+                get: () => clampedScrollTop,
+                set: (v) => { clampedScrollTop = Math.max(0, Math.min(1600, Number(v) || 0)); },
+            });
+            Object.defineProperty(pageScroller, 'scrollHeight', { configurable: true, get: () => 2444 });
+            try {
+                probeCalls.length = 0;
+                mockedVvHeight = 480;
+                mockedVvOffsetTop = 200; // visibleBottom = 680, maxVvOffset = 364
+                mockedCoords = { top: 646, bottom: 672 }; // 仅距键盘 8px，需下移约 68px
+                const pannedDown = editor.ensureMobileKeyboardCaretComfort({ reason: 'edit' });
+                check('mobile comfort pans visualViewport via probe when layout scrollTop is clamped at bottom',
+                    pannedDown === true
+                    && probeCalls.length === 1
+                    && probeCalls[0].block === 'nearest'
+                    && probeCalls[0].top > 2280 && probeCalls[0].top <= 2443
+                    && document.querySelectorAll('body > div[aria-hidden="true"]').length === 0,
+                    { pannedDown, probeCalls });
+
+                // 10g) 短/中文档 scroller.scrollTop===0 但 vv.offsetTop>0 露出卡片下灰区时，用探针上拉 visualViewport
+                probeCalls.length = 0;
+                clampedScrollTop = 0;
+                mockedVvOffsetTop = 300; // visibleTop = 300, visibleBottom = 780
+                mockedCoords = { top: 520, bottom: 548 };
+                mockedCardBottom = 620; // voidBelowCard = 160
+                const pannedUp = editor.ensureMobileKeyboardCaretComfort({ reason: 'paste', alignEndVoid: true });
+                check('mobile end-paste pulls visualViewport back up even when layout scrollTop is 0',
+                    pannedUp === true
+                    && probeCalls.length === 1
+                    && probeCalls[0].top < 200 && probeCalls[0].top >= 120
+                    && document.querySelectorAll('body > div[aria-hidden="true"]').length === 0,
+                    { pannedUp, probeCalls });
+            } finally {
+                if (origScrollTopDesc) Object.defineProperty(pageScroller, 'scrollTop', origScrollTopDesc);
+                else delete pageScroller.scrollTop;
+                if (origScrollHeightDesc) Object.defineProperty(pageScroller, 'scrollHeight', origScrollHeightDesc);
+                else delete pageScroller.scrollHeight;
+            }
+
+            mockedVvOffsetTop = 0;
             mockedVvHeight = 844;
+            pageScroller.scrollTop = 500;
             check('mobile keyboard comfort skips when soft keyboard is closed',
                 editor.ensureMobileKeyboardCaretComfort({ reason: 'edit' }) === false && pageScroller.scrollTop === 500);
         } finally {
+            dom.window.HTMLElement.prototype.scrollIntoView = origScrollIntoView;
             mockHeader.remove();
             view.coordsAtPos = origCoordsAtPos;
             view.dom.getBoundingClientRect = origDomRect;

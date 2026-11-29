@@ -1362,7 +1362,24 @@ main {
         transform: none;
     }
 
-    html.keyboard-open .typora-editor-shell .vditor-wysiwyg,
+    /* interactive-widget=resizes-visual + 整页滚动下，浏览器已通过 visualViewport.offsetTop
+       提供完整键盘高度的视口平移。给 .vditor-wysiwyg 再叠 var(--dumbpad-keyboard-height)
+       会把键盘高度双计，导致文末粘贴/键盘剪贴板切换时卡片底缘被推到屏中、下方露出大片灰底。
+       键盘开启时底部浮标已隐藏，外层仅保留 12px 卡片收边、内层保留 64px 白纸呼吸区（合计
+       76px，贴齐 Notion 末尾观感），并暂隐底部元信息水印避免半截露出。 */
+    html.keyboard-open .typora-editor-shell .vditor-wysiwyg {
+        padding-bottom: 12px !important;
+    }
+
+    html.keyboard-open .typora-editor-shell .vditor-reset {
+        padding-bottom: 64px !important;
+    }
+
+    html.keyboard-open .article-meta {
+        opacity: 0;
+        visibility: hidden;
+    }
+
     html.keyboard-open .typora-editor-shell.is-source-mode .typora-source-editor,
     html.keyboard-open body.thoughts-mode .thoughts-scroll-area {
         padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--dumbpad-keyboard-height, 0px) + 32px) !important;

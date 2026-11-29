@@ -135,6 +135,10 @@ async function main() {
             const toastContainer = document.getElementById('toast-container');
             const toastStyle = getComputedStyle(toastContainer);
             const layout = document.querySelector('.three-column-layout');
+            const wysiwyg = document.querySelector('.typora-editor-shell .vditor-wysiwyg');
+            const articleMeta = document.querySelector('.article-meta');
+            const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+            window.scrollTo(0, maxScrollY);
             const openSnapshot = {
                 keyboardOpen: html.classList.contains('keyboard-open'),
                 kbHeight: html.style.getPropertyValue('--dumbpad-keyboard-height'),
@@ -144,7 +148,11 @@ async function main() {
                 toastCount: toastContainer.querySelectorAll('.toast').length,
                 layoutHeight: layout.getBoundingClientRect().height,
                 tiptapHeight: tiptap.getBoundingClientRect().height,
+                wysiwygPaddingBottom: parseFloat(getComputedStyle(wysiwyg).paddingBottom),
+                bottomGrayGap: Math.round(document.documentElement.getBoundingClientRect().bottom - tiptap.getBoundingClientRect().bottom),
+                articleMetaVisibility: articleMeta ? getComputedStyle(articleMeta).visibility : 'none',
             };
+            window.scrollTo(0, 0);
 
             mockedHeight = 844;
             vv.dispatchEvent(new Event('resize'));
@@ -165,6 +173,12 @@ async function main() {
         assert.equal(kbState.openSnapshot.toastCount, 1, 'identical active toasts must deduplicate');
         assert(kbState.openSnapshot.layoutHeight >= kbState.openSnapshot.tiptapHeight - 4,
             `layout must not clip/compress article content (${kbState.openSnapshot.layoutHeight} vs ${kbState.openSnapshot.tiptapHeight})`);
+        assert(kbState.openSnapshot.wysiwygPaddingBottom <= 24,
+            `keyboard-open .vditor-wysiwyg must not double-count keyboard height (got ${kbState.openSnapshot.wysiwygPaddingBottom})`);
+        assert(kbState.openSnapshot.bottomGrayGap <= 36,
+            `real app shell must not expose a giant gray void below card at document bottom (got ${kbState.openSnapshot.bottomGrayGap})`);
+        assert.equal(kbState.openSnapshot.articleMetaVisibility, 'hidden',
+            `article meta watermark must stay hidden while soft keyboard is open (got ${kbState.openSnapshot.articleMetaVisibility})`);
         assert.equal(kbState.closedSnapshot.keyboardOpen, false, 'keyboard-open must clear when keyboard closes');
         assert(kbState.closedSnapshot.toastBottom >= 70, 'toast container must return above collapsed FAB rail');
         console.log('PASS mobile keyboard viewport, FAB hiding, and toast relocation/dedup');

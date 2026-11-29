@@ -463,10 +463,10 @@ module.exports = async function testMobileFocusGuard(browser) {
         assert.equal(afterBoldOpenKeyboard.virtualKeyboardPolicy, null, 'bold action with open keyboard keeps virtualkeyboardpolicy unlocked');
         assert.equal(await page.evaluate(() => window.__vkHideCount), 0, 'bold action with open keyboard never hides keyboard');
 
-        // 7) 软键盘唤出期间的 Notion 式光标舒适区（防压紧键盘 + 末尾粘贴回拉底部灰区）
+        // 7) 软键盘唤出期间的 Notion 式光标舒适区 + 不再双计键盘高度制造末尾大片灰底
         const comfortResult = await page.evaluate(async () => {
-            // 模拟 html.keyboard-open 下底部为键盘留出的可滚空间，并用 visualViewport 高度 484 表示键盘占去 360px
-            document.body.style.paddingBottom = '460px';
+            // 清除本页测试壳自带的 body 180px 底垫，模拟真实 app.js 软键盘打开态
+            document.body.style.paddingBottom = '0px';
             Object.defineProperty(navigator, 'virtualKeyboard', {
                 value: {
                     boundingRect: { height: 0 },
@@ -479,18 +479,24 @@ module.exports = async function testMobileFocusGuard(browser) {
             const vv = window.visualViewport;
             Object.defineProperty(vv, 'height', { configurable: true, get: () => 484 });
             Object.defineProperty(vv, 'offsetTop', { configurable: true, get: () => 0 });
+            document.documentElement.style.setProperty('--dumbpad-vvh', '484px');
+            document.documentElement.style.setProperty('--dumbpad-keyboard-height', '360px');
+            document.documentElement.classList.add('keyboard-open');
             vv.dispatchEvent(new Event('resize'));
 
             const view = editor.editor.view;
             const rootEl = view.dom;
+            const wysiwygEl = document.querySelector('.typora-editor-shell .vditor-wysiwyg');
+            const wysiwygPaddingBottom = parseFloat(getComputedStyle(wysiwygEl).paddingBottom);
+            const resetPaddingBottom = parseFloat(getComputedStyle(rootEl).paddingBottom);
             const TextSelection = globalThis.DumbPadTiptap.PM.state.TextSelection;
             rootEl.removeAttribute('inputmode');
             rootEl.removeAttribute('virtualkeyboardpolicy');
             rootEl.focus({ preventScroll: true });
 
-            // 7a) 将文末光标位置故意摆到紧贴键盘顶缘（coords.bottom ≈ 480），输入后应自动抬升到舒适区
-            const endPos = editor.editor.state.doc.content.size - 1;
-            view.dispatch(editor.editor.state.tr.setSelection(TextSelection.near(editor.editor.state.doc.resolve(endPos), -1)));
+            // 7a) 在中后段把光标故意摆到紧贴键盘顶缘（coords.bottom ≈ 480），输入后应自动抬升到舒适区
+            const midPos = Math.max(10, Math.floor(editor.editor.state.doc.content.size * 0.65));
+            view.dispatch(editor.editor.state.tr.setSelection(TextSelection.near(editor.editor.state.doc.resolve(midPos), -1)));
             const beforeCramp = view.coordsAtPos(view.state.selection.from);
             window.scrollTo(0, Math.max(0, window.scrollY + (beforeCramp.bottom - 480)));
             const cramped = view.coordsAtPos(view.state.selection.from);
@@ -505,34 +511,54 @@ module.exports = async function testMobileFocusGuard(browser) {
             const movedMid = editor.ensureMobileKeyboardCaretComfort({ reason: 'tap' });
             const scrollAfterMid = Math.round(window.scrollY);
 
-            // 7c) 末尾粘贴长文本（如 SVG）且浏览器过度滚入底部灰区：拉回卡片底缘、保留光标舒适呼吸区
+            // 7c) 末尾粘贴长文本（如 IME 剪贴板通过 commitText 插入字面量 SVG）：即使滚到文档最底，卡片底缘也不会露出大片灰底
             const endPos2 = editor.editor.state.doc.content.size - 1;
             view.dispatch(editor.editor.state.tr.setSelection(TextSelection.near(editor.editor.state.doc.resolve(endPos2), -1)));
+            const svgText = '<svg viewBox="0 0 1024 1024"><path d="M120 240 L480 620 L820 400 Z"></path></svg>';
+            view.dispatch(view.state.tr.insertText(svgText));
+            await new Promise(resolve => setTimeout(resolve, 380));
             const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
             window.scrollTo(0, maxScroll);
-            const voidBeforePaste = Math.round(484 - rootEl.getBoundingClientRect().bottom);
-            const svgText = '<svg viewBox="0 0 1024 1024"><path d="M120 240 L480 620 Z"></path></svg>';
-            editor.editor.commands.insertContent(svgText);
-            await new Promise(resolve => setTimeout(resolve, 220));
+            const cardBottomAtMaxScroll = Math.round(rootEl.getBoundingClientRect().bottom);
+            const docBottomAtMaxScroll = Math.round(document.documentElement.getBoundingClientRect().bottom);
+            const bottomGrayGap = Math.max(0, docBottomAtMaxScroll - cardBottomAtMaxScroll);
+
+            // 额外模拟外部异常过度滚动时 alignEndVoid 的回拉自愈能力
+            document.body.style.paddingBottom = '420px';
+            const inflatedMaxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+            window.scrollTo(0, inflatedMaxScroll);
+            const voidBeforePullback = Math.round(484 - rootEl.getBoundingClientRect().bottom);
+            view.dispatch(view.state.tr.insertText(' <path d="M0 0 L1024 1024"></path></svg>'));
+            await new Promise(resolve => setTimeout(resolve, 380));
             const afterPasteCaret = view.coordsAtPos(view.state.selection.from);
             const afterPasteCardBottom = Math.round(rootEl.getBoundingClientRect().bottom);
+            document.body.style.paddingBottom = '';
 
             return {
+                wysiwygPaddingBottom,
+                resetPaddingBottom,
                 crampedBottom: Math.round(cramped.bottom),
                 afterCrampBottom: Math.round(afterCrampEdit.bottom),
                 movedMid,
                 midDrift: Math.abs(scrollAfterMid - scrollBeforeMid),
-                voidBeforePaste,
+                bottomGrayGap,
+                voidBeforePullback,
                 afterPasteCaretBottom: Math.round(afterPasteCaret.bottom),
                 afterPasteCardBottom,
             };
         });
+        assert(comfortResult.wysiwygPaddingBottom <= 24,
+            `keyboard-open .vditor-wysiwyg must NOT double-count keyboard height into bottom gray void: ${JSON.stringify(comfortResult)}`);
+        assert(comfortResult.resetPaddingBottom >= 48 && comfortResult.resetPaddingBottom <= 80,
+            `keyboard-open .vditor-reset should keep compact Notion-like inner cushion: ${JSON.stringify(comfortResult)}`);
+        assert(comfortResult.bottomGrayGap <= 40,
+            `at absolute document bottom under keyboard-open, gray gap below card must stay <=40px: ${JSON.stringify(comfortResult)}`);
         assert(comfortResult.crampedBottom >= 470, `precondition cramped caret near keyboard: ${JSON.stringify(comfortResult)}`);
         assert(comfortResult.afterCrampBottom <= 484 - 56 && comfortResult.afterCrampBottom >= 60,
             `typing near keyboard must lift caret into comfortable cushion: ${JSON.stringify(comfortResult)}`);
         assert.equal(comfortResult.movedMid, false, `mid-comfort tap must not scroll: ${JSON.stringify(comfortResult)}`);
         assert(comfortResult.midDrift <= 1, `mid-comfort tap drift must be <=1px: ${JSON.stringify(comfortResult)}`);
-        assert(comfortResult.voidBeforePaste > 80, `precondition over-scrolled bottom void: ${JSON.stringify(comfortResult)}`);
+        assert(comfortResult.voidBeforePullback > 80, `precondition over-scrolled bottom void: ${JSON.stringify(comfortResult)}`);
         assert(comfortResult.afterPasteCardBottom >= 484 - 90,
             `end-paste must pull back giant empty void below card: ${JSON.stringify(comfortResult)}`);
         assert(comfortResult.afterPasteCaretBottom <= 484 - 48 && comfortResult.afterPasteCaretBottom >= 100,

@@ -499,12 +499,15 @@ export class HybridMarkdownEditor {
                 || transaction.getMeta('uiEvent') === 'paste'
                 || (Date.now() - (this._lastPasteEventAt || 0) < 350);
             const docGrowth = (transaction.doc?.content?.size || 0) - (transaction.before?.content?.size || 0);
-            const nearDocEnd = (this.editor.state.doc.content.size - this.editor.state.selection.from) <= 4;
-            const alignEndVoid = isPaste || (docGrowth >= 24 && nearDocEnd);
+            // Android 输入法剪贴板面板常走 InputConnection.commitText（不触发 DOM paste 事件），
+            // 一次插入多字符时同样需要多拍回稳以等待剪贴板抽屉收起回标准键盘。
+            const isBulkInsert = isPaste || docGrowth >= 12;
+            const nearDocEnd = (this.editor.state.doc.content.size - this.editor.state.selection.from) <= 16;
+            const alignEndVoid = isBulkInsert || nearDocEnd;
             this.scheduleMobileKeyboardCaretComfort({
-                reason: isPaste ? 'paste' : 'edit',
+                reason: isBulkInsert ? 'paste' : 'edit',
                 alignEndVoid,
-                settleMs: isPaste ? 140 : 0,
+                settleMs: isBulkInsert ? [140, 320] : 0,
             });
         });
 
@@ -1719,7 +1722,7 @@ export class HybridMarkdownEditor {
         this._lastPasteEventAt = 0;
         this._lastUserTouchScrollAt = 0;
         this._mobileCaretComfortRaf = null;
-        this._mobileCaretComfortTimer = null;
+        this._mobileCaretComfortTimers = [];
         this._mobileCaretComfortSeq = 0;
         this._mobileCaretTouchStart = null;
         this._mobileTapTrack = null;
@@ -1796,7 +1799,7 @@ export class HybridMarkdownEditor {
             this._lastMobileKbOpen = kbOpen;
             this._lastMobileKbVisibleHeight = curH;
             if (openedNow || heightChanged) {
-                this.scheduleMobileKeyboardCaretComfort({ reason: 'keyboard-open', alignEndVoid: true, settleMs: 180 });
+                this.scheduleMobileKeyboardCaretComfort({ reason: 'keyboard-open', alignEndVoid: true, settleMs: [180, 340] });
             }
         };
 
@@ -1818,9 +1821,11 @@ export class HybridMarkdownEditor {
             globalThis.cancelAnimationFrame?.(this._mobileCaretComfortRaf);
             this._mobileCaretComfortRaf = null;
         }
-        if (this._mobileCaretComfortTimer !== null && this._mobileCaretComfortTimer !== undefined) {
-            clearTimeout(this._mobileCaretComfortTimer);
-            this._mobileCaretComfortTimer = null;
+        if (Array.isArray(this._mobileCaretComfortTimers) && this._mobileCaretComfortTimers.length > 0) {
+            for (const timerId of this._mobileCaretComfortTimers) {
+                clearTimeout(timerId);
+            }
+            this._mobileCaretComfortTimers = [];
         }
     }
 
@@ -1853,12 +1858,54 @@ export class HybridMarkdownEditor {
             this._mobileCaretComfortRaf = null;
             this.ensureMobileKeyboardCaretComfort({ reason, alignEndVoid });
         });
-        if (settleMs > 0) {
-            this._mobileCaretComfortTimer = setTimeout(() => {
+        const delays = Array.isArray(settleMs) ? settleMs : (settleMs > 0 ? [settleMs] : []);
+        this._mobileCaretComfortTimers = [];
+        for (const delay of delays) {
+            if (!(delay > 0)) continue;
+            const timerId = setTimeout(() => {
                 if (seq !== this._mobileCaretComfortSeq) return;
-                this._mobileCaretComfortTimer = null;
+                this._mobileCaretComfortTimers = (this._mobileCaretComfortTimers || []).filter((id) => id !== timerId);
                 this.ensureMobileKeyboardCaretComfort({ reason, alignEndVoid });
-            }, settleMs);
+            }, delay);
+            this._mobileCaretComfortTimers.push(timerId);
+        }
+    }
+
+    /**
+     * resizes-visual 下当 layout 滚动（scroller.scrollTop）已触底或触顶时，剩余滚程位于
+     * visualViewport.offsetTop。用 1px 隐形探针调用 scrollIntoView({ block: 'nearest' })
+     * 让浏览器原生平移 visualViewport，既不依赖多余底部灰区 padding，又能把末行光标抬离键盘。
+     */
+    panMobileVisualViewport(scroller, remainingDelta, { vvTop, vvHeight, winHeight, visibleTop, visibleBottom }) {
+        if (!window.visualViewport || !document.body) return false;
+        const maxVvOffset = Math.max(0, Math.round(winHeight - vvHeight));
+        let targetDocY = null;
+        if (remainingDelta > 0) {
+            if (vvTop >= maxVvOffset - 1) return false;
+            const scrollHeight = Number(scroller.scrollHeight || 0);
+            if (scrollHeight <= 0) return false;
+            const desiredDocY = Math.min(scrollHeight - 1, Math.round(scroller.scrollTop + visibleBottom + remainingDelta));
+            if (desiredDocY <= scroller.scrollTop + visibleBottom + 1) return false;
+            targetDocY = desiredDocY;
+        } else if (remainingDelta < 0) {
+            if (vvTop <= 1) return false;
+            const targetLayoutY = Math.max(0, visibleTop + remainingDelta);
+            targetDocY = Math.max(0, Math.round(scroller.scrollTop + targetLayoutY));
+        } else {
+            return false;
+        }
+        const probe = document.createElement('div');
+        probe.setAttribute('aria-hidden', 'true');
+        probe.style.cssText = `position:absolute;left:${Math.round(scroller.scrollLeft || 0)}px;top:${targetDocY}px;width:1px;height:1px;pointer-events:none;visibility:hidden;`;
+        document.body.appendChild(probe);
+        try {
+            if (typeof probe.scrollIntoView !== 'function') return false;
+            probe.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            return true;
+        } catch (_error) {
+            return false;
+        } finally {
+            probe.remove();
         }
     }
 
@@ -1917,7 +1964,7 @@ export class HybridMarkdownEditor {
             delta = Math.min(desiredDown, maxDown);
         } else if (coords.top < safeTop + topThreshold) {
             delta = -((safeTop + targetTop) - coords.top);
-        } else if (alignEndVoid && scroller.scrollTop > 0) {
+        } else if (alignEndVoid && (scroller.scrollTop > 0 || vvTop > 0)) {
             const cardRect = view.dom.getBoundingClientRect();
             const voidBelowCard = visibleBottom - cardRect.bottom;
             const caretRoom = (visibleBottom - targetBottom) - coords.bottom;
@@ -1927,10 +1974,25 @@ export class HybridMarkdownEditor {
         }
 
         if (Math.abs(delta) <= 2) return false;
-        const nextScrollTop = Math.max(0, Math.round(scroller.scrollTop + delta));
-        if (Math.abs(nextScrollTop - scroller.scrollTop) <= 1) return false;
-        scroller.scrollTop = nextScrollTop;
-        return true;
+        const prevScrollTop = scroller.scrollTop;
+        const nextScrollTop = Math.max(0, Math.round(prevScrollTop + delta));
+        if (Math.abs(nextScrollTop - prevScrollTop) > 1) {
+            scroller.scrollTop = nextScrollTop;
+        }
+        const actualDelta = scroller.scrollTop - prevScrollTop;
+        const remainingDelta = delta - actualDelta;
+        let pannedVisualViewport = false;
+        const isPageScroll = scroller === document.scrollingElement || scroller === document.documentElement;
+        if (Math.abs(remainingDelta) > 4 && isPageScroll) {
+            pannedVisualViewport = this.panMobileVisualViewport(scroller, remainingDelta, {
+                vvTop,
+                vvHeight,
+                winHeight,
+                visibleTop,
+                visibleBottom,
+            });
+        }
+        return Math.abs(actualDelta) > 1 || pannedVisualViewport;
     }
 
     /**
