@@ -263,8 +263,55 @@ document.addEventListener('DOMContentLoaded', async () => {
         // 源码模式：把整篇 Markdown 原文放进 textarea 直接改，切回时重新解析渲染。
         // 适配器里早已实现（setSourceMode，含 /file 命令与光标快照），这里只补代理。
         setSourceMode: (enabled) => editorInstance?.setSourceMode?.(enabled),
-        get isSourceMode() { return editorInstance?.sourceMode || false; }
+        get isSourceMode() { return editorInstance?.sourceMode || false; },
+        undo: () => editorInstance?.undo?.() || false,
+        redo: () => editorInstance?.redo?.() || false,
+        getHistoryState: () => editorInstance?.getHistoryState?.() || { canUndo: false, canRedo: false }
     };
+
+    /** 移动端编辑态顶栏「撤销 / 重做」按钮的可用态同步（栈空置灰禁用）。 */
+    function updateMobileHistoryUi(state = editor.getHistoryState()) {
+        const undoBtn = document.getElementById('mobile-undo-btn');
+        const redoBtn = document.getElementById('mobile-redo-btn');
+        if (!undoBtn && !redoBtn) return;
+        const canUndo = Boolean(state?.canUndo);
+        const canRedo = Boolean(state?.canRedo);
+        if (undoBtn) {
+            undoBtn.disabled = !canUndo;
+            undoBtn.setAttribute('aria-disabled', String(!canUndo));
+        }
+        if (redoBtn) {
+            redoBtn.disabled = !canRedo;
+            redoBtn.setAttribute('aria-disabled', String(!canRedo));
+        }
+    }
+
+    (function bindMobileHeaderHistoryButtons() {
+        const undoBtn = document.getElementById('mobile-undo-btn');
+        const redoBtn = document.getElementById('mobile-redo-btn');
+        const keepFocus = (event) => {
+            event.preventDefault();
+        };
+        if (undoBtn) {
+            undoBtn.addEventListener('pointerdown', keepFocus);
+            undoBtn.addEventListener('mousedown', keepFocus);
+            undoBtn.addEventListener('click', () => {
+                if (undoBtn.disabled) return;
+                editor.undo();
+                updateMobileHistoryUi();
+            });
+        }
+        if (redoBtn) {
+            redoBtn.addEventListener('pointerdown', keepFocus);
+            redoBtn.addEventListener('mousedown', keepFocus);
+            redoBtn.addEventListener('click', () => {
+                if (redoBtn.disabled) return;
+                editor.redo();
+                updateMobileHistoryUi();
+            });
+        }
+        updateMobileHistoryUi({ canUndo: false, canRedo: false });
+    })();
 
     /**
      * 源码模式悬浮按钮的视觉态（active / aria-pressed / 提示文案）。
@@ -3157,6 +3204,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                     performanceMonitor: editorPerformanceMonitor.enabled ? editorPerformanceMonitor : null,
                     onCaretChange: snapshot => {
                         if (activeNotepadLoaded) saveEditorCaretForNotepad(currentNotepadId, snapshot);
+                    },
+                    onHistoryChange: state => {
+                        updateMobileHistoryUi(state);
                     },
                     input: (value) => {
                         pendingEditorValue = value || '';

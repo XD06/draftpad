@@ -258,6 +258,74 @@ async function main() {
         assert(nestedResult.nestedText.includes('嵌套子项'), `expected nested text, got: ${nestedResult.nestedText}`);
         console.log('PASS mobile Android 229/beforeinput + IME "- " creates nested list');
 
+        // 3.2. Mobile edit-mode header replaces filename with theme-colored undo/redo buttons;
+        //      reading mode, thoughts, today drafts keep filename unchanged.
+        const headerHistoryState = await page.evaluate(() => {
+            const titleEl = document.querySelector('#header-title h1');
+            const historyEl = document.getElementById('mobile-header-history');
+            const undoBtn = document.getElementById('mobile-undo-btn');
+            const redoBtn = document.getElementById('mobile-redo-btn');
+            const refBtn = document.getElementById('new-notepad-header');
+            return {
+                titleDisplay: getComputedStyle(titleEl).display,
+                historyDisplay: getComputedStyle(historyEl).display,
+                undoDisabled: undoBtn.disabled,
+                redoDisabled: redoBtn.disabled,
+                undoColor: getComputedStyle(undoBtn).color,
+                refColor: getComputedStyle(refBtn).color,
+                textBefore: document.querySelector('.tiptap')?.textContent || '',
+            };
+        });
+        assert.equal(headerHistoryState.titleDisplay, 'none', 'mobile edit mode hides header filename');
+        assert(headerHistoryState.historyDisplay === 'flex' || headerHistoryState.historyDisplay === 'inline-flex',
+            `mobile edit mode shows undo/redo group (got ${headerHistoryState.historyDisplay})`);
+        assert.equal(headerHistoryState.undoDisabled, false, 'undo button enables after edits');
+        assert.equal(headerHistoryState.redoDisabled, true, 'redo button stays disabled before undo');
+        assert.equal(headerHistoryState.undoColor, headerHistoryState.refColor, 'undo icon uses theme primary color');
+
+        await page.evaluate(() => document.querySelector('.tiptap')?.blur?.());
+        await page.locator('#mobile-undo-btn').click();
+        await page.waitForTimeout(120);
+        const afterMobileUndo = await page.evaluate(() => ({
+            text: document.querySelector('.tiptap')?.textContent || '',
+            redoDisabled: document.getElementById('mobile-redo-btn').disabled,
+            activeIsEditor: document.activeElement === document.querySelector('.tiptap'),
+        }));
+        assert.notEqual(afterMobileUndo.text, headerHistoryState.textBefore, 'clicking mobile undo reverts latest edit');
+        assert.equal(afterMobileUndo.redoDisabled, false, 'redo button enables after undo');
+        assert.equal(afterMobileUndo.activeIsEditor, false, 'mobile undo while unfocused does not steal focus/open keyboard');
+
+        await page.locator('#mobile-redo-btn').click();
+        await page.waitForTimeout(120);
+        const afterMobileRedo = await page.evaluate(() => ({
+            text: document.querySelector('.tiptap')?.textContent || '',
+            redoDisabled: document.getElementById('mobile-redo-btn').disabled,
+        }));
+        assert.equal(afterMobileRedo.text, headerHistoryState.textBefore, 'clicking mobile redo restores undone edit');
+        assert.equal(afterMobileRedo.redoDisabled, true, 'redo button disables once redo stack is empty');
+
+        const otherModesCheck = await page.evaluate(() => {
+            const titleEl = document.querySelector('#header-title h1');
+            const historyEl = document.getElementById('mobile-header-history');
+            document.body.classList.add('reading-mode-active');
+            const reading = { title: getComputedStyle(titleEl).display, history: getComputedStyle(historyEl).display };
+            document.body.classList.remove('reading-mode-active');
+            document.body.classList.add('thoughts-mode');
+            const thoughts = { title: getComputedStyle(titleEl).display, history: getComputedStyle(historyEl).display };
+            document.body.classList.remove('thoughts-mode');
+            document.body.classList.add('today-drafts-mode');
+            const today = { title: getComputedStyle(titleEl).display, history: getComputedStyle(historyEl).display };
+            document.body.classList.remove('today-drafts-mode');
+            return { reading, thoughts, today };
+        });
+        assert(otherModesCheck.reading.title !== 'none' && otherModesCheck.reading.history === 'none',
+            `reading mode keeps filename: ${JSON.stringify(otherModesCheck.reading)}`);
+        assert(otherModesCheck.thoughts.title !== 'none' && otherModesCheck.thoughts.history === 'none',
+            `thoughts mode keeps filename: ${JSON.stringify(otherModesCheck.thoughts)}`);
+        assert(otherModesCheck.today.title !== 'none' && otherModesCheck.today.history === 'none',
+            `today drafts mode keeps filename: ${JSON.stringify(otherModesCheck.today)}`);
+        console.log('PASS mobile edit-mode header undo/redo replaces filename without affecting other modes');
+
         // 3.5. Mobile & Desktop Typora-aligned list / taskList geometry
         const measureEditorListAlignment = async (targetPage) => targetPage.evaluate(() => {
             const root = document.querySelector('.tiptap');

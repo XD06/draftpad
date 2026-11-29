@@ -851,6 +851,13 @@ header {
     white-space: nowrap;
 }
 
+.mobile-header-history {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+}
+
 .startup-sync-status {
     --sync-status-color: var(--muted-text);
     position: relative;

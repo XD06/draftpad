@@ -956,6 +956,54 @@ main {
         stroke-width: 2;
     }
 
+    /* 移动端文章编辑模式：顶栏中间用撤销/重做替换截断文件名；阅读模式、Thought、即时草稿与桌面端保持不变 */
+    html:not([data-initial-workspace="thoughts"]):not([data-initial-workspace="today"]) body:not(.thoughts-mode):not(.today-drafts-mode):not(.reading-mode-active) #header-title h1 {
+        display: none;
+    }
+
+    html:not([data-initial-workspace="thoughts"]):not([data-initial-workspace="today"]) body:not(.thoughts-mode):not(.today-drafts-mode):not(.reading-mode-active) #header-title .mobile-header-history {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        height: 34px;
+        padding: 0 4px;
+        border-radius: 999px;
+        background: rgba(118, 118, 128, 0.08);
+    }
+
+    html[data-theme="dark"]:not([data-initial-workspace="thoughts"]):not([data-initial-workspace="today"]) body:not(.thoughts-mode):not(.today-drafts-mode):not(.reading-mode-active) #header-title .mobile-header-history {
+        background: rgba(118, 118, 128, 0.16);
+    }
+
+    header .mobile-header-history .mobile-history-btn {
+        min-width: 36px;
+        width: 36px;
+        min-height: 32px;
+        height: 32px;
+        padding: 5px;
+        color: var(--primary-color);
+        background: transparent;
+        opacity: 0.95;
+        transition: opacity 0.15s ease, background 0.15s ease, transform 0.12s ease;
+    }
+
+    header .mobile-header-history .mobile-history-btn svg {
+        width: 19px;
+        height: 19px;
+    }
+
+    header .mobile-header-history .mobile-history-btn:active:not(:disabled) {
+        background: rgba(118, 118, 128, 0.14);
+        transform: scale(0.92);
+    }
+
+    header .mobile-header-history .mobile-history-btn:disabled {
+        opacity: 0.28;
+        pointer-events: none;
+        cursor: default;
+    }
+
     body.mobile-sidebar-open {
         overflow: hidden !important;
         touch-action: none;

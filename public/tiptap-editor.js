@@ -71,6 +71,8 @@ import {
     TiptapPointerFocusGuard,
     isMobileKeyboardOpen,
     isTouchOrMobileViewport,
+    preserveViewportScroll,
+    releaseEditorFocus,
 } from './managers/tiptap-pointer-focus.js';
 import { DumbPadMedia } from './managers/tiptap-media.js';
 import { buildMarkdownHeadingIndex } from './managers/heading-index.js';
@@ -243,7 +245,7 @@ export class HybridMarkdownEditor {
      * 开关打开时生效，关闭时 measure/count 直接透传、不读时钟——所以这里不需要
      * 再判 enabled 分支。
      */
-    constructor(container, { input, performanceMonitor = null, onCaretChange = null } = {}) {
+    constructor(container, { input, performanceMonitor = null, onCaretChange = null, onHistoryChange = null } = {}) {
         if (!globalThis.DumbPadTiptap) {
             throw new Error('Tiptap failed to load.');
         }
@@ -252,6 +254,14 @@ export class HybridMarkdownEditor {
         this.container.classList.add('typora-editor-shell', 'vditor');
         this.onInput = input || (() => {});
         this.onCaretChange = typeof onCaretChange === 'function' ? onCaretChange : (() => {});
+        this.onHistoryChange = typeof onHistoryChange === 'function' ? onHistoryChange : (() => {});
+        this._lastHistoryKey = '';
+        this._historyPlugin = null;
+        this._historyUndoBaseline = 0;
+        this._historyRedoBaseline = 0;
+        this._sourceUndoCount = 0;
+        this._sourceRedoCount = 0;
+        this._inSourceHistoryCommand = false;
         this.performanceMonitor = performanceMonitor;
         this.listeners = new Map();
         this.isReadingMode = false;
@@ -474,6 +484,7 @@ export class HybridMarkdownEditor {
                 });
             }
             if (dom) this.bindMobileKeyboardCaretComfort(dom);
+            this.notifyHistoryStateChanged(true);
         });
 
         this.editor.on('update', ({ transaction }) => {
@@ -510,6 +521,7 @@ export class HybridMarkdownEditor {
             }
             // /file 挂起位置的随事务重映射（上传期间用户继续编辑）。
             if (transaction?.docChanged) this.fileCommand?.handleTransaction(transaction);
+            this.notifyHistoryStateChanged();
         });
 
         this.editor.on('destroy', () => {
@@ -650,6 +662,12 @@ export class HybridMarkdownEditor {
         } else {
             this._lastValue = nextValue;
         }
+        const depths = this._getHistoryDepths();
+        this._historyUndoBaseline = depths ? depths.done : 0;
+        this._historyRedoBaseline = depths ? depths.undone : 0;
+        this._sourceUndoCount = 0;
+        this._sourceRedoCount = 0;
+        this.notifyHistoryStateChanged(true);
     }
 
     _exemptDecorationMarksFromCode() {
@@ -1016,6 +1034,7 @@ export class HybridMarkdownEditor {
         this.container.classList.toggle('is-reading-mode', this.isReadingMode);
         // 可编辑状态变了但不会产事务：让 mermaid 的 NodeView 重新判定该显示源码还是图。
         this.notifyMermaidModeChange();
+        this.notifyHistoryStateChanged(true);
     }
 
     focus({ preventScroll = true } = {}) {
@@ -1038,6 +1057,130 @@ export class HybridMarkdownEditor {
 
     editorHasFocus() {
         return this.editor.isFocused;
+    }
+
+    _getHistoryDepths() {
+        const state = this.editor?.state;
+        if (!state?.plugins) return null;
+        if (!this._historyPlugin) {
+            this._historyPlugin = state.plugins.find(
+                (plugin) => typeof plugin?.key === 'string' && plugin.key.startsWith('history$')
+            ) || null;
+        }
+        const historyState = this._historyPlugin?.getState?.(state);
+        if (!historyState) return null;
+        return {
+            done: Number(historyState.done?.eventCount || 0),
+            undone: Number(historyState.undone?.eventCount || 0),
+        };
+    }
+
+    getHistoryState() {
+        if (!this.editor || this.editor.isDestroyed || this.isReadingMode) {
+            return { canUndo: false, canRedo: false };
+        }
+        if (this.sourceMode) {
+            return {
+                canUndo: this._sourceUndoCount > 0,
+                canRedo: this._sourceRedoCount > 0,
+            };
+        }
+        const depths = this._getHistoryDepths();
+        if (depths) {
+            if (depths.done < this._historyUndoBaseline) {
+                this._historyUndoBaseline = depths.done;
+            }
+            if (depths.undone < this._historyRedoBaseline) {
+                this._historyRedoBaseline = depths.undone;
+            }
+            return {
+                canUndo: Boolean(this.editor.can?.().undo?.()) && depths.done > this._historyUndoBaseline,
+                canRedo: Boolean(this.editor.can?.().redo?.()) && depths.undone > this._historyRedoBaseline,
+            };
+        }
+        return {
+            canUndo: Boolean(this.editor.can?.().undo?.()),
+            canRedo: Boolean(this.editor.can?.().redo?.()),
+        };
+    }
+
+    notifyHistoryStateChanged(force = false) {
+        const state = this.getHistoryState();
+        const key = `${state.canUndo ? 1 : 0}:${state.canRedo ? 1 : 0}`;
+        if (!force && key === this._lastHistoryKey) return;
+        this._lastHistoryKey = key;
+        this.onHistoryChange(state);
+        this.dispatch('historychange', state);
+    }
+
+    undo() {
+        if (!this.editor || this.editor.isDestroyed || this.isReadingMode) return false;
+        if (this.sourceMode) {
+            const textarea = this.getSourceTextarea();
+            if (!textarea || this._sourceUndoCount <= 0) return false;
+            textarea.focus({ preventScroll: true });
+            this._inSourceHistoryCommand = true;
+            let ok = false;
+            try {
+                ok = typeof document.execCommand === 'function' ? Boolean(document.execCommand('undo')) : false;
+            } finally {
+                this._inSourceHistoryCommand = false;
+            }
+            if (ok) {
+                this._sourceUndoCount = Math.max(0, this._sourceUndoCount - 1);
+                this._sourceRedoCount += 1;
+                this.notifyHistoryStateChanged(true);
+            }
+            return ok;
+        }
+        if (!this.getHistoryState().canUndo) return false;
+        const view = this.editor.view;
+        const keepKeyboard = isMobileKeyboardOpen(view);
+        const wasFocused = Boolean(view?.hasFocus?.());
+        const runUndo = () => Boolean(this.editor.commands?.undo?.());
+        const ok = keepKeyboard ? runUndo() : preserveViewportScroll(view, runUndo);
+        if (!keepKeyboard && !wasFocused && isTouchOrMobileViewport()) {
+            releaseEditorFocus(view);
+        } else if (keepKeyboard && ok) {
+            this.scheduleMobileKeyboardCaretComfort({ reason: 'edit' });
+        }
+        this.notifyHistoryStateChanged(true);
+        return ok;
+    }
+
+    redo() {
+        if (!this.editor || this.editor.isDestroyed || this.isReadingMode) return false;
+        if (this.sourceMode) {
+            const textarea = this.getSourceTextarea();
+            if (!textarea || this._sourceRedoCount <= 0) return false;
+            textarea.focus({ preventScroll: true });
+            this._inSourceHistoryCommand = true;
+            let ok = false;
+            try {
+                ok = typeof document.execCommand === 'function' ? Boolean(document.execCommand('redo')) : false;
+            } finally {
+                this._inSourceHistoryCommand = false;
+            }
+            if (ok) {
+                this._sourceRedoCount = Math.max(0, this._sourceRedoCount - 1);
+                this._sourceUndoCount += 1;
+                this.notifyHistoryStateChanged(true);
+            }
+            return ok;
+        }
+        if (!this.getHistoryState().canRedo) return false;
+        const view = this.editor.view;
+        const keepKeyboard = isMobileKeyboardOpen(view);
+        const wasFocused = Boolean(view?.hasFocus?.());
+        const runRedo = () => Boolean(this.editor.commands?.redo?.());
+        const ok = keepKeyboard ? runRedo() : preserveViewportScroll(view, runRedo);
+        if (!keepKeyboard && !wasFocused && isTouchOrMobileViewport()) {
+            releaseEditorFocus(view);
+        } else if (keepKeyboard && ok) {
+            this.scheduleMobileKeyboardCaretComfort({ reason: 'edit' });
+        }
+        this.notifyHistoryStateChanged(true);
+        return ok;
     }
 
     /* ---------------- 值变更通知 ---------------- */
@@ -1924,6 +2067,11 @@ export class HybridMarkdownEditor {
                     this.notifyEditorValueChanged(textarea.value);
                     this.autosizeSourceTextarea(textarea);
                     this.trackSourceCaret(textarea);
+                    if (!this._inSourceHistoryCommand) {
+                        this._sourceUndoCount += 1;
+                        this._sourceRedoCount = 0;
+                        this.notifyHistoryStateChanged();
+                    }
                 });
                 // 光标移动不产生 input：键盘、鼠标点选、程序化选区都要单独跟。
                 ['keyup', 'click', 'select', 'focus'].forEach(eventName => {
@@ -1961,11 +2109,14 @@ export class HybridMarkdownEditor {
             }
             textarea.value = this._lastValue;
             this.autosizeSourceTextarea(textarea);
+            this._sourceUndoCount = 0;
+            this._sourceRedoCount = 0;
         } else if (textarea) {
             const nextValue = textarea.value;
             this.setValue(nextValue, false);
         }
         this.restoreCaretAfterModeSwitch(caretOffset, scrollFraction);
+        this.notifyHistoryStateChanged(true);
     }
 
     /**

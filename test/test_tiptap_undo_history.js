@@ -252,6 +252,52 @@ async function main() {
             wrapper.getValue() === '', wrapper.getValue());
     }
 
+    /* 9. 移动端顶栏撤销/重做 API（getHistoryState / undo / redo / onHistoryChange / 切文清零） */
+    {
+        const snapshots = [];
+        const { wrapper, type, caretAtEnd } = await makeEditor({
+            onHistoryChange: (state) => snapshots.push(state),
+        });
+        wrapper.setValue('初始正文', false);
+        await wait(200);
+        check('history API: initial state after setValue has canUndo=false & canRedo=false',
+            wrapper.getHistoryState().canUndo === false && wrapper.getHistoryState().canRedo === false,
+            wrapper.getHistoryState());
+
+        caretAtEnd();
+        type('追加内容');
+        await wait(300);
+        check('history API: typing enables canUndo and notifies onHistoryChange',
+            wrapper.getHistoryState().canUndo === true
+            && wrapper.getHistoryState().canRedo === false
+            && snapshots.some((s) => s.canUndo === true),
+            { state: wrapper.getHistoryState(), snapshots: snapshots.slice(-3) });
+
+        // 失焦后直接调 undo()/redo()：无需聚焦即可生效
+        wrapper.editor.view.dom.blur?.();
+        const undone = wrapper.undo();
+        await wait(120);
+        check('history API: undo() reverts text and enables canRedo',
+            undone === true
+            && wrapper.getValue() === '初始正文'
+            && wrapper.getHistoryState().canRedo === true,
+            { undone, value: wrapper.getValue(), state: wrapper.getHistoryState() });
+
+        const redone = wrapper.redo();
+        await wait(120);
+        check('history API: redo() restores text and clears canRedo',
+            redone === true
+            && wrapper.getValue() === '初始正文追加内容'
+            && wrapper.getHistoryState().canRedo === false,
+            { redone, value: wrapper.getValue(), state: wrapper.getHistoryState() });
+
+        wrapper.setValue('切换后的另一篇', false);
+        await wait(150);
+        check('history API: setValue resets canUndo and canRedo to false',
+            wrapper.getHistoryState().canUndo === false && wrapper.getHistoryState().canRedo === false,
+            wrapper.getHistoryState());
+    }
+
     if (failures) {
         console.error(`\n${failures} check(s) failed`);
         process.exit(1);
