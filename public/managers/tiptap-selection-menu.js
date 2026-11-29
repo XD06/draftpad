@@ -17,6 +17,8 @@ import {
     clearTouchPointerActivity,
     collapseEditorTextSelection,
     domHasRangeSelection,
+    focusEditorWithoutScroll,
+    isMobileKeyboardOpen,
     isTouchInteraction,
     markTouchPointerActivity,
     preserveViewportScroll,
@@ -135,6 +137,7 @@ class SelectionMenuView {
         this.timeMarkerMenuCloseCleanup = null;
         this.outsideDismissTap = null;
         this.selectionSyncRaf = null;
+        this.keyboardWasOpenBeforeAnnotation = false;
 
         this.root = document.createElement('div');
         this.root.className = 'selection-menu typora-selection-menu tiptap-selection-menu';
@@ -180,11 +183,15 @@ class SelectionMenuView {
                 this.saveAnnotation();
             }
             if (event.key === 'Escape') {
+                const keepMobileKeyboard = this.keyboardWasOpenBeforeAnnotation;
+                this.keyboardWasOpenBeforeAnnotation = false;
                 this.annoInput.blur?.();
                 this.closeAnnotationInput();
                 this.hide();
                 collapseEditorTextSelection(this.view);
-                if (isTouchInteraction(this.view, event)) {
+                if (keepMobileKeyboard) {
+                    focusEditorWithoutScroll(this.view);
+                } else if (isTouchInteraction(this.view, event)) {
                     releaseEditorFocus(this.view, { clearDomSelection: true });
                 }
             }
@@ -1061,6 +1068,7 @@ class SelectionMenuView {
     }
 
     openAnnotationInput() {
+        this.keyboardWasOpenBeforeAnnotation = isMobileKeyboardOpen(this.view);
         this.annotationInputOpen = true;
         this.btnGroup.style.display = 'none';
         this.inputGroup.style.display = 'flex';
@@ -1077,20 +1085,24 @@ class SelectionMenuView {
 
     saveAnnotation() {
         const comment = this.annoInput.value.trim();
+        const keepMobileKeyboard = this.keyboardWasOpenBeforeAnnotation;
+        this.keyboardWasOpenBeforeAnnotation = false;
         this.annoInput.blur?.();
         this.closeAnnotationInput();
         if (comment) {
-            this.applyMark('annotation', { note: comment });
+            this.applyMark('annotation', { note: comment }, { keepMobileKeyboard });
         } else {
             this.hide();
             collapseEditorTextSelection(this.view);
-            if (isTouchInteraction(this.view)) {
+            if (keepMobileKeyboard) {
+                focusEditorWithoutScroll(this.view);
+            } else if (isTouchInteraction(this.view)) {
                 releaseEditorFocus(this.view, { clearDomSelection: true });
             }
         }
     }
 
-    applyMark(markName, attrs = {}) {
+    applyMark(markName, attrs = {}, { keepMobileKeyboard = isMobileKeyboardOpen(this.view) } = {}) {
         const { from, to } = this.pendingSelection || this.view.state.selection;
         // 选区尾端可能是段首/块边界，落 mark 前收缩到实际文本范围内，
         // 避免 mark 泄到相邻块（与旧 occurrence 校验等价的框架级防线）。
@@ -1099,8 +1111,8 @@ class SelectionMenuView {
             this.view.dispatch(tr);
         });
         this.hide();
-        // 落标记后退出选中状态：桌面将光标折叠到标记起点，移动端取消光标压住键盘。
-        this.collapseTo(from);
+        // 落标记后退出选中状态：桌面将光标折叠到标记起点，移动端若键盘本已唤出则保持，否则取消光标压住键盘。
+        this.collapseTo(from, { keepMobileKeyboard });
         notify(markName === 'draw' ? '已画线' : (markName === 'mdHighlight' ? '已高亮' : '已添加批注'));
     }
 
@@ -1119,6 +1131,7 @@ class SelectionMenuView {
      * （`**前** \`code\` **后**`），这是 Markdown 的正确语义。
      */
     toggleBold() {
+        const keepMobileKeyboard = isMobileKeyboardOpen(this.view);
         const { from, to } = this.pendingSelection || this.view.state.selection;
         const boldType = this.view.state.schema.marks.bold;
         if (!boldType) return;
@@ -1131,18 +1144,22 @@ class SelectionMenuView {
             PM.commands.toggleMark(boldType)(this.view.state, this.view.dispatch, this.view);
         });
         this.hide();
-        this.collapseTo(from);
+        this.collapseTo(from, { keepMobileKeyboard });
         notify(wasBold ? '已取消加粗' : '已加粗', wasBold ? 'info' : 'success');
     }
 
-    /** 动作完成后退出选中状态：桌面光标折叠到标记起点；触屏释放焦点并清选区。 */
-    collapseTo(pos) {
+    /** 动作完成后退出选中状态：桌面或移动端已唤出键盘时保留焦点，否则触屏释放焦点并清选区。 */
+    collapseTo(pos, { keepMobileKeyboard = false } = {}) {
         const clamped = Math.max(0, Math.min(pos, this.view.state.doc.content.size));
         const $from = this.view.state.doc.resolve(clamped);
         const collapsed = TextSelection.near($from, -1);
         preserveViewportScroll(this.view, () => {
             this.view.dispatch(this.view.state.tr.setSelection(collapsed));
         });
+        if (keepMobileKeyboard) {
+            focusEditorWithoutScroll(this.view);
+            return;
+        }
         settleEditorFocusAfterAction(this.view, { keepFocusOnDesktop: true, clearDomSelection: true });
     }
 
@@ -1173,12 +1190,13 @@ class SelectionMenuView {
     }
 
     async copySelection() {
+        const keepMobileKeyboard = isMobileKeyboardOpen(this.view);
         const { from, to } = this.pendingSelection || this.view.state.selection;
         const text = this.view.state.doc.textBetween(from, to, '\n');
         const copied = text ? await this.writeClipboardText(text) : false;
         this.hide();
         // 复制后同样退出选中状态。
-        this.collapseTo(from);
+        this.collapseTo(from, { keepMobileKeyboard });
         if (!text) return;
         notify(copied ? '已复制' : '复制失败：剪贴板不可用', copied ? 'success' : 'error', copied ? 1400 : 2600);
     }
@@ -1188,6 +1206,7 @@ class SelectionMenuView {
             this.hide();
             return;
         }
+        const keepMobileKeyboard = isMobileKeyboardOpen(this.view);
         const { from, to } = this.pendingSelection || this.view.state.selection;
         if (!(to > from)) {
             this.hide();
@@ -1197,7 +1216,7 @@ class SelectionMenuView {
         const copied = text ? await this.writeClipboardText(text) : false;
         if (!copied) {
             this.hide();
-            this.collapseTo(from);
+            this.collapseTo(from, { keepMobileKeyboard });
             if (!text) return;
             notify('剪切失败：剪贴板不可用（内容未删除）', 'error', 2600);
             return;
@@ -1211,7 +1230,7 @@ class SelectionMenuView {
             });
         }
         this.hide();
-        this.collapseTo(clampedFrom);
+        this.collapseTo(clampedFrom, { keepMobileKeyboard });
         notify('已剪切', 'success');
     }
 

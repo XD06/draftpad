@@ -418,6 +418,126 @@ module.exports = async function testMobileFocusGuard(browser) {
         await page.waitForTimeout(250);
         assert((await readFocusState()).value.includes('TEST'), 'typing works after plain text tap');
 
+        // 6) 键盘已经唤出时进行划词与选区菜单动作：不得关闭键盘、不得上锁 inputmode 或失焦
+        await page.evaluate(() => {
+            window.__vkHideCount = 0;
+            Object.defineProperty(navigator, 'virtualKeyboard', {
+                value: {
+                    boundingRect: { height: 300 },
+                    hide() { window.__vkHideCount += 1; },
+                    addEventListener() {},
+                    removeEventListener() {},
+                },
+                configurable: true,
+            });
+            const rootEl = editor.container.querySelector('.tiptap');
+            const p = [...rootEl.querySelectorAll('p')]
+                .find(el => el.textContent.includes('TEST'));
+            const from = editor.editor.view.posAtDOM(p.firstChild, 0);
+            const to = from + 4;
+            const TextSelection = globalThis.DumbPadTiptap.PM.state.TextSelection;
+            editor.editor.view.dispatch(
+                editor.editor.state.tr.setSelection(TextSelection.create(editor.editor.state.doc, from, to))
+            );
+            const domRange = document.createRange();
+            domRange.setStart(p.firstChild, 0);
+            domRange.setEnd(p.firstChild, 4);
+            const domSel = window.getSelection();
+            domSel.removeAllRanges();
+            domSel.addRange(domRange);
+            document.dispatchEvent(new Event('selectionchange'));
+        });
+        await page.waitForTimeout(180);
+        const whileKeyboardOpen = await readFocusState();
+        assert.equal(whileKeyboardOpen.menuVisible, true, 'selection menu opens while soft keyboard is open');
+        assert.equal(whileKeyboardOpen.activeIsEditor, true, 'selecting with open keyboard keeps editor focused');
+        assert.equal(whileKeyboardOpen.inputmode, null, 'selecting with open keyboard does not set inputmode=none');
+        assert.equal(whileKeyboardOpen.virtualKeyboardPolicy, null, 'selecting with open keyboard does not lock virtualkeyboardpolicy');
+        assert.equal(await page.evaluate(() => window.__vkHideCount), 0, 'selecting with open keyboard never calls virtualKeyboard.hide()');
+
+        await tapElementCenter('.tiptap-selection-menu button[data-action="bold"]');
+        await page.waitForTimeout(220);
+        const afterBoldOpenKeyboard = await readFocusState();
+        assert.equal(afterBoldOpenKeyboard.activeIsEditor, true, 'bold action with open keyboard keeps editor focused');
+        assert.equal(afterBoldOpenKeyboard.inputmode, null, 'bold action with open keyboard keeps inputmode unlocked');
+        assert.equal(afterBoldOpenKeyboard.virtualKeyboardPolicy, null, 'bold action with open keyboard keeps virtualkeyboardpolicy unlocked');
+        assert.equal(await page.evaluate(() => window.__vkHideCount), 0, 'bold action with open keyboard never hides keyboard');
+
+        // 7) 软键盘唤出期间的 Notion 式光标舒适区（防压紧键盘 + 末尾粘贴回拉底部灰区）
+        const comfortResult = await page.evaluate(async () => {
+            // 模拟 html.keyboard-open 下底部为键盘留出的可滚空间，并用 visualViewport 高度 484 表示键盘占去 360px
+            document.body.style.paddingBottom = '460px';
+            Object.defineProperty(navigator, 'virtualKeyboard', {
+                value: {
+                    boundingRect: { height: 0 },
+                    hide() {},
+                    addEventListener() {},
+                    removeEventListener() {},
+                },
+                configurable: true,
+            });
+            const vv = window.visualViewport;
+            Object.defineProperty(vv, 'height', { configurable: true, get: () => 484 });
+            Object.defineProperty(vv, 'offsetTop', { configurable: true, get: () => 0 });
+            vv.dispatchEvent(new Event('resize'));
+
+            const view = editor.editor.view;
+            const rootEl = view.dom;
+            const TextSelection = globalThis.DumbPadTiptap.PM.state.TextSelection;
+            rootEl.removeAttribute('inputmode');
+            rootEl.removeAttribute('virtualkeyboardpolicy');
+            rootEl.focus({ preventScroll: true });
+
+            // 7a) 将文末光标位置故意摆到紧贴键盘顶缘（coords.bottom ≈ 480），输入后应自动抬升到舒适区
+            const endPos = editor.editor.state.doc.content.size - 1;
+            view.dispatch(editor.editor.state.tr.setSelection(TextSelection.near(editor.editor.state.doc.resolve(endPos), -1)));
+            const beforeCramp = view.coordsAtPos(view.state.selection.from);
+            window.scrollTo(0, Math.max(0, window.scrollY + (beforeCramp.bottom - 480)));
+            const cramped = view.coordsAtPos(view.state.selection.from);
+            editor.editor.commands.insertContent('继续打字');
+            await new Promise(resolve => setTimeout(resolve, 160));
+            const afterCrampEdit = view.coordsAtPos(view.state.selection.from);
+
+            // 7b) 光标本就在舒适区中部（y ≈ 220）点按不发生多余跳动
+            const curCoords = view.coordsAtPos(view.state.selection.from);
+            window.scrollTo(0, Math.max(0, window.scrollY + (curCoords.bottom - 220)));
+            const scrollBeforeMid = Math.round(window.scrollY);
+            const movedMid = editor.ensureMobileKeyboardCaretComfort({ reason: 'tap' });
+            const scrollAfterMid = Math.round(window.scrollY);
+
+            // 7c) 末尾粘贴长文本（如 SVG）且浏览器过度滚入底部灰区：拉回卡片底缘、保留光标舒适呼吸区
+            const endPos2 = editor.editor.state.doc.content.size - 1;
+            view.dispatch(editor.editor.state.tr.setSelection(TextSelection.near(editor.editor.state.doc.resolve(endPos2), -1)));
+            const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+            window.scrollTo(0, maxScroll);
+            const voidBeforePaste = Math.round(484 - rootEl.getBoundingClientRect().bottom);
+            const svgText = '<svg viewBox="0 0 1024 1024"><path d="M120 240 L480 620 Z"></path></svg>';
+            editor.editor.commands.insertContent(svgText);
+            await new Promise(resolve => setTimeout(resolve, 220));
+            const afterPasteCaret = view.coordsAtPos(view.state.selection.from);
+            const afterPasteCardBottom = Math.round(rootEl.getBoundingClientRect().bottom);
+
+            return {
+                crampedBottom: Math.round(cramped.bottom),
+                afterCrampBottom: Math.round(afterCrampEdit.bottom),
+                movedMid,
+                midDrift: Math.abs(scrollAfterMid - scrollBeforeMid),
+                voidBeforePaste,
+                afterPasteCaretBottom: Math.round(afterPasteCaret.bottom),
+                afterPasteCardBottom,
+            };
+        });
+        assert(comfortResult.crampedBottom >= 470, `precondition cramped caret near keyboard: ${JSON.stringify(comfortResult)}`);
+        assert(comfortResult.afterCrampBottom <= 484 - 56 && comfortResult.afterCrampBottom >= 60,
+            `typing near keyboard must lift caret into comfortable cushion: ${JSON.stringify(comfortResult)}`);
+        assert.equal(comfortResult.movedMid, false, `mid-comfort tap must not scroll: ${JSON.stringify(comfortResult)}`);
+        assert(comfortResult.midDrift <= 1, `mid-comfort tap drift must be <=1px: ${JSON.stringify(comfortResult)}`);
+        assert(comfortResult.voidBeforePaste > 80, `precondition over-scrolled bottom void: ${JSON.stringify(comfortResult)}`);
+        assert(comfortResult.afterPasteCardBottom >= 484 - 90,
+            `end-paste must pull back giant empty void below card: ${JSON.stringify(comfortResult)}`);
+        assert(comfortResult.afterPasteCaretBottom <= 484 - 48 && comfortResult.afterPasteCaretBottom >= 100,
+            `end-paste caret must sit in comfortable zone above keyboard: ${JSON.stringify(comfortResult)}`);
+
         assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join(' | ')}`);
         console.log('Mobile focus guard browser regression passed');
     } finally {

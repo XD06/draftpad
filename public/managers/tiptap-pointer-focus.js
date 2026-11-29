@@ -51,6 +51,7 @@ const KEYBOARD_CLOSE_THRESHOLD_PX = 80;
 
 let lastTouchPointerAt = 0;
 let lastMousePointerAt = 0;
+const guardViewByEditorView = new WeakMap();
 
 /** 记录最近一次触屏指针活动时间戳。 */
 export function markTouchPointerActivity() {
@@ -159,6 +160,15 @@ export function collapseEditorTextSelection(view) {
         view.dispatch(view.state.tr.setSelection(collapsed).setMeta('addToHistory', false));
     });
     return true;
+}
+
+/** 当前移动端编辑器的软键盘是否已处于唤出状态。 */
+export function isMobileKeyboardOpen(view) {
+    const guard = view ? guardViewByEditorView.get(view) : null;
+    if (guard) return guard.isKeyboardActive();
+    if (!view?.editable || !view?.hasFocus?.()) return false;
+    const nav = (typeof window !== 'undefined' && window.navigator) || globalThis.navigator;
+    return Number(nav?.virtualKeyboard?.boundingRect?.height || 0) > 0;
 }
 
 /** 在不将旧光标拖进视野的前提下聚焦编辑器（同时移除 inputmode="none"）。 */
@@ -272,6 +282,7 @@ export function preserveViewportScroll(view, fn) {
 class PointerFocusGuardView {
     constructor(editorView) {
         this.view = editorView;
+        guardViewByEditorView.set(editorView, this);
         this.wasEditable = Boolean(editorView.editable);
         this.pendingPlainTextTap = null;
         this.pendingSelectionDismiss = null;
@@ -306,9 +317,10 @@ class PointerFocusGuardView {
                 lockMobileInputMode(editorView.dom);
                 return;
             }
+            const keyboardActive = this.isKeyboardActive();
             const hasTextSelection = domHasRangeSelection(editorView.dom)
                 || (editorView.state.selection instanceof PM.state.TextSelection && !editorView.state.selection.empty);
-            if (hasTextSelection) {
+            if (hasTextSelection && !keyboardActive) {
                 this.pendingPlainTextTap = null;
                 this.pendingSelectionDismiss = {
                     pointerId: event.pointerId ?? 0,
@@ -321,7 +333,7 @@ class PointerFocusGuardView {
                 return;
             }
             this.pendingSelectionDismiss = null;
-            if (!this.keyboardOpen || !editorView.hasFocus()) {
+            if (!keyboardActive) {
                 lockMobileInputMode(editorView.dom);
             }
             this.lastSelectionDismissAt = 0;
@@ -374,7 +386,7 @@ class PointerFocusGuardView {
             const duration = Date.now() - tap.startTime;
             const hasRangeSelection = domHasRangeSelection(editorView.dom);
             if (tap.moved || duration >= PLAIN_TAP_MAX_DURATION_MS || hasRangeSelection) {
-                if (duration >= PLAIN_TAP_MAX_DURATION_MS || hasRangeSelection) {
+                if ((duration >= PLAIN_TAP_MAX_DURATION_MS || hasRangeSelection) && !this.isKeyboardActive()) {
                     this.lastLongPressAt = Date.now();
                     lockMobileInputMode(editorView.dom);
                     hideVirtualKeyboardIfSupported();
@@ -392,10 +404,12 @@ class PointerFocusGuardView {
 
         this.onContextMenu = (event) => {
             if (isTouchInteraction(editorView, event)) {
-                this.lastLongPressAt = Date.now();
                 this.pendingPlainTextTap = null;
-                lockMobileInputMode(editorView.dom);
-                hideVirtualKeyboardIfSupported();
+                if (!this.isKeyboardActive()) {
+                    this.lastLongPressAt = Date.now();
+                    lockMobileInputMode(editorView.dom);
+                    hideVirtualKeyboardIfSupported();
+                }
             }
         };
 
@@ -426,6 +440,7 @@ class PointerFocusGuardView {
         this.onFocus = () => {
             if (!editorView.editable || editorView.composing) return;
             if (!shouldLockMobileInputMode()) return;
+            if (this.isKeyboardActive()) return;
             if (domHasRangeSelection(editorView.dom)) {
                 lockMobileInputMode(editorView.dom);
                 hideVirtualKeyboardIfSupported();
@@ -435,6 +450,7 @@ class PointerFocusGuardView {
         this.onSelectionChange = () => {
             if (!editorView.editable || editorView.composing) return;
             if (!shouldLockMobileInputMode()) return;
+            if (this.isKeyboardActive()) return;
             if (domHasRangeSelection(editorView.dom)) {
                 this.pendingPlainTextTap = null;
                 this.lastLongPressAt = Date.now();
@@ -444,6 +460,11 @@ class PointerFocusGuardView {
         };
 
         this.onVisualViewportResize = () => {
+            const nav = (typeof window !== 'undefined' && window.navigator) || globalThis.navigator;
+            if (Number(nav?.virtualKeyboard?.boundingRect?.height || 0) > 0) {
+                this.keyboardOpen = true;
+                return;
+            }
             const vvCurrent = typeof window !== 'undefined' ? window.visualViewport : null;
             const curH = Number(vvCurrent?.height || 0);
             const curW = Number(vvCurrent?.width || (typeof window !== 'undefined' ? window.innerWidth : 0) || 0);
@@ -458,7 +479,8 @@ class PointerFocusGuardView {
             if (curH > this.baselineViewportHeight) {
                 this.baselineViewportHeight = curH;
             }
-            const delta = this.baselineViewportHeight - curH;
+            const refH = Math.max(this.baselineViewportHeight, Number((typeof window !== 'undefined' ? window.innerHeight : 0) || 0));
+            const delta = refH - curH;
             if (delta >= KEYBOARD_OPEN_MIN_DELTA_PX) {
                 this.keyboardOpen = true;
             } else if (this.keyboardOpen && delta <= KEYBOARD_CLOSE_THRESHOLD_PX) {
@@ -491,8 +513,30 @@ class PointerFocusGuardView {
             document.addEventListener('selectionchange', this.onSelectionChange);
         }
         if (typeof window !== 'undefined') {
+            window.addEventListener('resize', this.onVisualViewportResize);
             window.visualViewport?.addEventListener?.('resize', this.onVisualViewportResize);
+            window.navigator?.virtualKeyboard?.addEventListener?.('geometrychange', this.onVisualViewportResize);
         }
+    }
+
+    isKeyboardActive() {
+        if (!this.view.editable || !this.view.hasFocus()) return false;
+        const nav = (typeof window !== 'undefined' && window.navigator) || globalThis.navigator;
+        if (Number(nav?.virtualKeyboard?.boundingRect?.height || 0) > 0) return true;
+        const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+        const curH = Number(vv?.height || 0);
+        if (curH > 0) {
+            const refH = Math.max(this.baselineViewportHeight, Number((typeof window !== 'undefined' ? window.innerHeight : 0) || 0));
+            if (refH - curH >= KEYBOARD_OPEN_MIN_DELTA_PX) {
+                this.keyboardOpen = true;
+                return true;
+            }
+            if (refH - curH <= KEYBOARD_CLOSE_THRESHOLD_PX) {
+                this.keyboardOpen = false;
+                return false;
+            }
+        }
+        return Boolean(this.keyboardOpen);
     }
 
     update(view) {
@@ -510,6 +554,7 @@ class PointerFocusGuardView {
     }
 
     destroy() {
+        guardViewByEditorView.delete(this.view);
         const dom = this.view.dom;
         dom.removeEventListener('pointerdown', this.onPointerDown, true);
         dom.removeEventListener('pointermove', this.onPointerMove, true);
@@ -523,7 +568,9 @@ class PointerFocusGuardView {
             document.removeEventListener('selectionchange', this.onSelectionChange);
         }
         if (typeof window !== 'undefined') {
+            window.removeEventListener('resize', this.onVisualViewportResize);
             window.visualViewport?.removeEventListener?.('resize', this.onVisualViewportResize);
+            window.navigator?.virtualKeyboard?.removeEventListener?.('geometrychange', this.onVisualViewportResize);
         }
         unlockMobileInputMode(dom);
     }

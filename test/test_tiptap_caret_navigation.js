@@ -255,6 +255,107 @@ async function main() {
         }
     }
 
+    // 10. 移动端软键盘唤出期间的 Notion 式光标舒适区（防压紧键盘 + 末尾粘贴回拉底部灰区）
+    {
+        const view = editor.editor.view;
+        const origMatchMedia = dom.window.matchMedia;
+        const origInnerHeightDesc = Object.getOwnPropertyDescriptor(dom.window, 'innerHeight');
+        const origVvDesc = Object.getOwnPropertyDescriptor(dom.window, 'visualViewport');
+        const origCoordsAtPos = view.coordsAtPos.bind(view);
+        const origDomRect = view.dom.getBoundingClientRect.bind(view.dom);
+        const mockHeader = document.createElement('header');
+        mockHeader.getBoundingClientRect = () => ({ top: 0, bottom: 56, height: 56, left: 0, right: 390, width: 390 });
+        Object.defineProperty(mockHeader, 'offsetParent', { value: document.body, configurable: true });
+        document.body.appendChild(mockHeader);
+
+        let mockedVvHeight = 480;
+        let mockedCoords = { top: 452, bottom: 478 };
+        let mockedCardBottom = 600;
+        try {
+            dom.window.matchMedia = (q) => ({
+                matches: q === '(max-width: 980px)' || q === '(pointer: coarse)' || q === '(hover: none)',
+                media: q,
+                addListener() {},
+                removeListener() {},
+            });
+            Object.defineProperty(dom.window, 'innerHeight', { value: 844, configurable: true });
+            Object.defineProperty(dom.window, 'visualViewport', {
+                value: {
+                    width: 390,
+                    get height() { return mockedVvHeight; },
+                    offsetTop: 0,
+                    offsetLeft: 0,
+                    addEventListener() {},
+                    removeEventListener() {},
+                },
+                configurable: true,
+            });
+            view.coordsAtPos = () => mockedCoords;
+            view.dom.getBoundingClientRect = () => ({
+                top: 60,
+                bottom: mockedCardBottom,
+                height: Math.max(0, mockedCardBottom - 60),
+                left: 0,
+                right: 390,
+                width: 390,
+            });
+            view.dom.focus();
+            view.dispatch(editor.editor.state.tr.setSelection(TextSelection.near(editor.editor.state.doc.resolve(2))));
+
+            // 10a) 输入行紧压在键盘顶缘（bottom=478, visibleBottom=480）：下滚留出舒适呼吸区
+            pageScroller.scrollTop = 500;
+            mockedCoords = { top: 452, bottom: 478 };
+            const lifted = editor.ensureMobileKeyboardCaretComfort({ reason: 'edit' });
+            check('mobile keyboard comfort lifts cramped caret away from keyboard edge',
+                lifted === true && pageScroller.scrollTop > 550 && pageScroller.scrollTop <= 590,
+                { lifted, scrollTop: pageScroller.scrollTop });
+
+            // 10b) 光标本就在舒适带内（top=200, bottom=228）：零滚动
+            pageScroller.scrollTop = 500;
+            mockedCoords = { top: 200, bottom: 228 };
+            const stayed = editor.ensureMobileKeyboardCaretComfort({ reason: 'tap' });
+            check('mobile keyboard comfort is a no-op when caret is already in comfort zone',
+                stayed === false && pageScroller.scrollTop === 500,
+                { stayed, scrollTop: pageScroller.scrollTop });
+
+            // 10c) 光标被顶栏遮挡（top=40 < safeTop=56）：上滚让出顶栏
+            pageScroller.scrollTop = 500;
+            mockedCoords = { top: 40, bottom: 68 };
+            const clearedHeader = editor.ensureMobileKeyboardCaretComfort({ reason: 'tap' });
+            check('mobile keyboard comfort pushes caret clear of fixed header',
+                clearedHeader === true && pageScroller.scrollTop < 450,
+                { clearedHeader, scrollTop: pageScroller.scrollTop });
+
+            // 10d) 末尾粘贴过度滚入底部灰区（cardBottom=320 < visibleBottom=480）：拉回消除灰区且保留光标呼吸区
+            pageScroller.scrollTop = 900;
+            mockedCoords = { top: 220, bottom: 248 };
+            mockedCardBottom = 312;
+            const pulledBack = editor.ensureMobileKeyboardCaretComfort({ reason: 'paste', alignEndVoid: true });
+            check('mobile end-paste pulls back over-scrolled bottom void while keeping caret cushion',
+                pulledBack === true && pageScroller.scrollTop < 760 && pageScroller.scrollTop >= 730,
+                { pulledBack, scrollTop: pageScroller.scrollTop });
+
+            // 10e) 非空划词或键盘未唤出时不干涉视口
+            pageScroller.scrollTop = 500;
+            mockedCoords = { top: 452, bottom: 478 };
+            view.dispatch(editor.editor.state.tr.setSelection(TextSelection.create(editor.editor.state.doc, 1, 4)));
+            check('mobile keyboard comfort skips when range selection is active',
+                editor.ensureMobileKeyboardCaretComfort({ reason: 'edit' }) === false && pageScroller.scrollTop === 500);
+            view.dispatch(editor.editor.state.tr.setSelection(TextSelection.near(editor.editor.state.doc.resolve(2))));
+            mockedVvHeight = 844;
+            check('mobile keyboard comfort skips when soft keyboard is closed',
+                editor.ensureMobileKeyboardCaretComfort({ reason: 'edit' }) === false && pageScroller.scrollTop === 500);
+        } finally {
+            mockHeader.remove();
+            view.coordsAtPos = origCoordsAtPos;
+            view.dom.getBoundingClientRect = origDomRect;
+            dom.window.matchMedia = origMatchMedia;
+            if (origInnerHeightDesc) Object.defineProperty(dom.window, 'innerHeight', origInnerHeightDesc);
+            if (origVvDesc) Object.defineProperty(dom.window, 'visualViewport', origVvDesc);
+            else delete dom.window.visualViewport;
+        }
+    }
+
     if (failures) {
         console.error(`\n${failures} check(s) failed`);
         process.exit(1);

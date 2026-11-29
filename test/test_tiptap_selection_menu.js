@@ -853,6 +853,74 @@ async function main() {
             await new Promise((resolve) => setTimeout(resolve, 35));
             check('touch selectionchange collapsing DOM selection hides menu and collapses PM selection',
                 menuRoot().style.display === 'none' && editor.editor.state.selection.empty === true);
+
+            // 键盘已唤出状态下（visualViewport 收缩且编辑器持有焦点）：划词菜单动作保留焦点与键盘，不主动关闭键盘
+            const origVvDesc = Object.getOwnPropertyDescriptor(dom.window, 'visualViewport');
+            const origClipDesc = Object.getOwnPropertyDescriptor(dom.window.navigator, 'clipboard');
+            const openVv = { width: 390, height: 500, offsetTop: 0, offsetLeft: 0 };
+            Object.defineProperty(dom.window, 'visualViewport', { value: openVv, configurable: true });
+            Object.defineProperty(dom.window.navigator, 'clipboard', {
+                value: { writeText: async () => {} },
+                configurable: true,
+            });
+            try {
+                await setValueAndSelect('键盘已开划词加粗与剪切', 1, 5);
+                rootEl.removeAttribute('inputmode');
+                rootEl.removeAttribute('virtualkeyboardpolicy');
+                rootEl.focus();
+                const boldBtn = [...menuRoot().querySelectorAll('button')].find(b => b.textContent === '加粗');
+                boldBtn.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch' }));
+                boldBtn.dispatchEvent(pointerEvent('click', { pointerType: 'touch' }));
+                await new Promise((resolve) => setTimeout(resolve, 35));
+                check('touch bold while keyboard is open preserves focus and does not lock inputmode',
+                    document.activeElement === rootEl
+                    && rootEl.getAttribute('inputmode') === null
+                    && rootEl.getAttribute('virtualkeyboardpolicy') === null);
+
+                await setValueAndSelect('键盘已开划词剪切测试', 1, 5);
+                rootEl.removeAttribute('inputmode');
+                rootEl.removeAttribute('virtualkeyboardpolicy');
+                rootEl.focus();
+                const cutBtnOpen = [...menuRoot().querySelectorAll('button')].find(b => b.textContent === '剪切');
+                cutBtnOpen.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch' }));
+                cutBtnOpen.dispatchEvent(pointerEvent('click', { pointerType: 'touch' }));
+                await new Promise((resolve) => setTimeout(resolve, 40));
+                check('touch cut while keyboard is open preserves focus and keeps keyboard open',
+                    document.activeElement === rootEl
+                    && rootEl.getAttribute('inputmode') === null);
+
+                // 键盘本已开启时点「批注」并保存，完成后应回到编辑器保持键盘；键盘本未开时则释放焦点
+                await setValueAndSelect('键盘已开批注保留测试', 1, 5);
+                rootEl.removeAttribute('inputmode');
+                rootEl.removeAttribute('virtualkeyboardpolicy');
+                rootEl.focus();
+                const annoBtnOpen = [...menuRoot().querySelectorAll('button')].find(b => b.textContent === '批注');
+                annoBtnOpen.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch' }));
+                annoBtnOpen.dispatchEvent(pointerEvent('click', { pointerType: 'touch' }));
+                const annoTextarea = menuRoot().querySelector('.menu-input-group textarea');
+                annoTextarea.value = '保留键盘批注';
+                menuRoot().querySelector('.save-anno-btn').dispatchEvent(pointerEvent('click', { pointerType: 'touch' }));
+                await new Promise((resolve) => setTimeout(resolve, 35));
+                check('annotation saved when keyboard was already open keeps editor focused and unlocked',
+                    document.activeElement === rootEl && rootEl.getAttribute('inputmode') === null);
+
+                openVv.height = 844;
+                await setValueAndSelect('键盘未开批注收起测试', 1, 5);
+                rootEl.focus();
+                const annoBtnClosed = [...menuRoot().querySelectorAll('button')].find(b => b.textContent === '批注');
+                annoBtnClosed.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch' }));
+                annoBtnClosed.dispatchEvent(pointerEvent('click', { pointerType: 'touch' }));
+                annoTextarea.value = '收起键盘批注';
+                menuRoot().querySelector('.save-anno-btn').dispatchEvent(pointerEvent('click', { pointerType: 'touch' }));
+                await new Promise((resolve) => setTimeout(resolve, 35));
+                check('annotation saved when keyboard was closed blurs editor and locks inputmode',
+                    document.activeElement !== rootEl && rootEl.getAttribute('inputmode') === 'none');
+            } finally {
+                if (origVvDesc) Object.defineProperty(dom.window, 'visualViewport', origVvDesc);
+                else delete dom.window.visualViewport;
+                if (origClipDesc) Object.defineProperty(dom.window.navigator, 'clipboard', origClipDesc);
+                else delete dom.window.navigator.clipboard;
+            }
         } finally {
             _resetPointerFocusStateForTests();
             dom.window.matchMedia = origMatchMedia;

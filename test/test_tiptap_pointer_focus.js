@@ -68,6 +68,7 @@ async function main() {
         _resetPointerFocusStateForTests,
         focusEditorWithoutScroll,
         isChromePointerTarget,
+        isMobileKeyboardOpen,
         isTouchNoKeyboardTarget,
         isTouchOrMobileViewport,
         releaseEditorFocus,
@@ -352,8 +353,19 @@ async function main() {
             mobileRoot.getAttribute('inputmode') === 'none'
             && mobileRoot.getAttribute('virtualkeyboardpolicy') === 'manual');
 
-        // 10h) visualViewport 键盘弹起期间允许重放光标；系统收起键盘且未触发 blur 时自动回锁
+        // 10h) visualViewport 键盘弹起期间划词/长按/点按改光标均不得关闭键盘；系统收起键盘且未触发 blur 时自动回锁
         const origVisualViewportDesc = Object.getOwnPropertyDescriptor(dom.window, 'visualViewport');
+        const origVkDesc10h = Object.getOwnPropertyDescriptor(dom.window.navigator, 'virtualKeyboard');
+        let vkHideCalls10h = 0;
+        Object.defineProperty(dom.window.navigator, 'virtualKeyboard', {
+            value: {
+                boundingRect: { height: 0 },
+                hide() { vkHideCalls10h += 1; },
+                addEventListener() {},
+                removeEventListener() {},
+            },
+            configurable: true,
+        });
         const vvListeners = new Map();
         const mockVv = {
             width: 390,
@@ -374,6 +386,7 @@ async function main() {
         document.body.appendChild(vvContainer);
         const vvEditor = new HybridMarkdownEditor(vvContainer, {});
         await vvEditor.whenReady();
+        const vvView = vvEditor.editor.view;
         const vvRoot = vvContainer.querySelector('.tiptap');
         vvEditor.setValue('视口监听测试段落', false);
         const vvPara = vvRoot.querySelector('p');
@@ -386,16 +399,56 @@ async function main() {
 
             mockVv.height = 500;
             mockVv.dispatchResize();
+            check('isMobileKeyboardOpen reports true while keyboard viewport is shrunk',
+                isMobileKeyboardOpen(vvView) === true);
+
             vvPara.dispatchEvent(pointerEvent('pointerdown', { clientX: 20, clientY: 16, pointerType: 'touch' }));
             vvPara.dispatchEvent(pointerEvent('pointerup', { clientX: 20, clientY: 16, pointerType: 'touch' }));
             check('while soft keyboard is open, pointerdown does not re-lock inputmode',
                 vvRoot.getAttribute('inputmode') === null);
 
+            // 键盘已唤出时划词（selectionchange / contextmenu / 长按 / 段内轻点改光标）均不得上锁或关键盘
+            const vvRange = document.createRange();
+            vvRange.setStart(vvPara.firstChild, 0);
+            vvRange.setEnd(vvPara.firstChild, 4);
+            sel.removeAllRanges();
+            sel.addRange(vvRange);
+            document.dispatchEvent(new dom.window.Event('selectionchange'));
+            vvPara.dispatchEvent(pointerEvent('contextmenu', { clientX: 20, clientY: 16, pointerType: 'touch' }));
+            vvPara.dispatchEvent(pointerEvent('pointerdown', { clientX: 20, clientY: 16, pointerType: 'touch' }));
+            await wait(340);
+            vvPara.dispatchEvent(pointerEvent('pointerup', { clientX: 20, clientY: 16, pointerType: 'touch' }));
+            check('selecting text while soft keyboard is open keeps inputmode unlocked and skips virtualKeyboard.hide()',
+                vvRoot.getAttribute('inputmode') === null
+                && vvRoot.getAttribute('virtualkeyboardpolicy') === null
+                && vkHideCalls10h === 0
+                && document.activeElement === vvRoot,
+                { inputmode: vvRoot.getAttribute('inputmode'), vkHideCalls10h, active: document.activeElement === vvRoot });
+
+            // 键盘已唤出且处于划词态时，点段内文字改光标不得失焦关闭键盘
+            vvPara.dispatchEvent(pointerEvent('pointerdown', { clientX: 40, clientY: 16, pointerType: 'touch' }));
+            sel.removeAllRanges();
+            vvPara.dispatchEvent(pointerEvent('pointerup', { clientX: 40, clientY: 16, pointerType: 'touch' }));
+            check('tapping inside editor while keyboard is open and selected keeps focus and keyboard open',
+                document.activeElement === vvRoot && vvRoot.getAttribute('inputmode') === null && vkHideCalls10h === 0);
+
             mockVv.height = 844;
             mockVv.dispatchResize();
             check('closing keyboard via visualViewport without blur re-locks inputmode and virtualkeyboardpolicy',
-                vvRoot.getAttribute('inputmode') === 'none'
+                isMobileKeyboardOpen(vvView) === false
+                && vvRoot.getAttribute('inputmode') === 'none'
                 && vvRoot.getAttribute('virtualkeyboardpolicy') === 'manual');
+
+            const vvRange2 = document.createRange();
+            vvRange2.setStart(vvPara.firstChild, 0);
+            vvRange2.setEnd(vvPara.firstChild, 4);
+            sel.removeAllRanges();
+            sel.addRange(vvRange2);
+            document.dispatchEvent(new dom.window.Event('selectionchange'));
+            check('selecting text after keyboard closes enforces lock and calls virtualKeyboard.hide()',
+                vvRoot.getAttribute('inputmode') === 'none' && vkHideCalls10h >= 1,
+                { inputmode: vvRoot.getAttribute('inputmode'), vkHideCalls10h });
+            sel.removeAllRanges();
         } finally {
             vvEditor.editor.destroy();
             vvContainer.remove();
@@ -403,6 +456,11 @@ async function main() {
                 Object.defineProperty(dom.window, 'visualViewport', origVisualViewportDesc);
             } else {
                 delete dom.window.visualViewport;
+            }
+            if (origVkDesc10h) {
+                Object.defineProperty(dom.window.navigator, 'virtualKeyboard', origVkDesc10h);
+            } else {
+                delete dom.window.navigator.virtualKeyboard;
             }
         }
 
