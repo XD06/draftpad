@@ -10034,9 +10034,10 @@ body.article-image-lightbox-open {
     table-layout: auto;
 }
 
-/* 关掉全局 `tr:nth-child(even)`（styles.css:5290）的斑马线：
-   它把表头算成第 1 行，第一条正文行反而被染色。 */
-.typora-editor-shell .tiptap table tr {
+/* 关掉全局 `tr:nth-child(even)`（styles.css:5290）与 `vditor/index.css`（`.vditor-reset table tbody tr:nth-child(2n)`，特异性 0,2,3）的斑马线：
+   避免把表头算成第 1 行，或让任何数据行出现额外底色。 */
+.typora-editor-shell .tiptap table tr,
+.typora-editor-shell .tiptap table tbody tr:nth-child(n) {
     background-color: transparent;
 }
 
@@ -10098,17 +10099,9 @@ body.article-image-lightbox-open {
     vertical-align: middle;
 }
 
-/* 正文数据行：清晰 1px 行分割线 + 隔行极浅柔染 + 桌面悬停微高亮（用 linear-gradient 兼容移动端冻结首列不透底） */
+/* 正文数据行：清晰 1px 行分割线 + 桌面悬停微高亮（用 linear-gradient 兼容移动端冻结首列不透底） */
 .typora-editor-shell .tiptap table tbody tr:not(:last-child) td {
     border-bottom: 1px solid color-mix(in srgb, var(--text-color) 10%, var(--border-color));
-}
-
-.typora-editor-shell .tiptap table:not(:has(td.dumbpad-stacked-cell)):has(> tbody > tr:first-child > th) tbody tr:nth-child(odd) > td,
-.typora-editor-shell .tiptap table:not(:has(td.dumbpad-stacked-cell)):not(:has(> tbody > tr:first-child > th)) tbody tr:nth-child(even) > td {
-    background-image: linear-gradient(
-        color-mix(in srgb, var(--text-color) 2.2%, transparent),
-        color-mix(in srgb, var(--text-color) 2.2%, transparent)
-    );
 }
 
 @media (hover: hover) and (pointer: fine) {
