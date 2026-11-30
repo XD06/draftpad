@@ -108,6 +108,9 @@ button.today-drafts-eyebrow:not([disabled]):active {
     outline-offset: 2px;
 }
 
+/* 文本整体贴近底部横线（44px 纸纹底线在 y=43px）：padding-top 下推 9px + 等额负 margin-bottom
+   保证行高与 textarea 贡献仍严格是 44px 的整数倍，只下移墨迹而不引发累计漂移；
+   overflow-y: clip 拦住透明底部行距外溢进 list.scrollHeight，同时保留水平方向可见。 */
 .today-drafts-input-row {
     position: relative;
     display: grid;
@@ -117,8 +120,16 @@ button.today-drafts-eyebrow:not([disabled]):active {
     align-items: start;
     margin: 0;
     padding-bottom: 3px;
+    overflow: hidden;
     /*border-bottom: 1px solid color-mix(in srgb, var(--border-color) 74%, transparent);*/
     box-sizing: border-box;
+}
+
+@supports (overflow-y: clip) {
+    .today-drafts-input-row {
+        overflow-x: visible;
+        overflow-y: clip;
+    }
 }
 
 .today-drafts-input-marker {
@@ -127,6 +138,8 @@ button.today-drafts-eyebrow:not([disabled]):active {
     display: flex;
     width: 36px;
     height: 44px;
+    padding-top: 18px;
+    box-sizing: border-box;
     align-items: center;
     justify-content: center;
     color: var(--primary-color);
@@ -158,8 +171,9 @@ button.today-drafts-eyebrow:not([disabled]):active {
 .today-drafts-input-row textarea {
     display: block;
     width: 100%;
-    min-height: 44px;
-    padding: 0;
+    min-height: 53px;
+    padding: 9px 0 0;
+    margin-bottom: -9px;
     box-sizing: border-box;
     resize: none;
     overflow: hidden;
@@ -197,6 +211,18 @@ button.today-drafts-eyebrow:not([disabled]):active {
     overscroll-behavior-y: contain;
     -webkit-overflow-scrolling: touch;
     background-attachment: local;
+}
+
+@supports (overflow-y: clip) {
+    .today-drafts-writing-area {
+        overflow-x: visible;
+        overflow-y: clip;
+    }
+
+    .today-drafts-writing-area.is-overflowing {
+        overflow-x: hidden;
+        overflow-y: auto;
+    }
 }
 
 /* 整页仿真折角卷曲翻页：#today-drafts-base 是平铺在文档流里的整张纸卡
@@ -416,8 +442,16 @@ button.today-drafts-eyebrow:not([disabled]):active {
     min-height: 44px;
     align-items: start;
     box-sizing: border-box;
+    overflow: hidden;
     touch-action: pan-y;
     transition: opacity 160ms ease, background-color 400ms ease;
+}
+
+@supports (overflow-y: clip) {
+    .today-draft-row {
+        overflow-x: visible;
+        overflow-y: clip;
+    }
 }
 
 .today-draft-row.is-copied {
@@ -469,6 +503,8 @@ button.today-drafts-eyebrow:not([disabled]):active {
     display: inline-flex;
     width: 36px;
     height: 44px;
+    padding-top: 18px;
+    box-sizing: border-box;
     align-items: center;
     justify-content: center;
     cursor: pointer;
@@ -517,8 +553,8 @@ button.today-drafts-eyebrow:not([disabled]):active {
 
 .today-draft-text {
     width: 100%;
-    min-height: 44px;
-    padding: 0 6px;
+    min-height: 53px;
+    padding: 9px 6px 0;
     box-sizing: border-box;
 }
 
@@ -527,13 +563,13 @@ button.today-drafts-eyebrow:not([disabled]):active {
     grid-row: 1;
     display: block;
     height: auto;
-    min-height: 44px;
+    min-height: 53px;
     min-width: 0;
     cursor: text;
     line-height: 44px;
     text-indent: 36px;
-    padding: 0 6px;
-    margin: 0;
+    padding: 9px 6px 0;
+    margin: 0 0 -9px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     word-break: break-all;
@@ -542,12 +578,12 @@ button.today-drafts-eyebrow:not([disabled]):active {
 
 /* 只在首行让出时间戳的位置：float 只压得短它与自身底边之间的那几行，
    第二行起正文就重新吃满纸宽——左右同时顶到纸纹线两端。
-   网格项本身就是独立格式化上下文，这个 44px 的浮块不会把行撑高。 */
+   padding-top 已吃掉 9px，浮块取 35px 刚好在首行结束（9+35=44），绝不挤窄第二行。 */
 .today-draft-text-display::before {
     content: '';
     float: right;
     width: var(--today-draft-time-gutter);
-    height: 44px;
+    height: 35px;
 }
 
 textarea.today-draft-text {
@@ -555,11 +591,11 @@ textarea.today-draft-text {
     grid-row: 1;
     display: block;
     width: 100%;
-    min-height: 44px;
+    min-height: 53px;
     line-height: 44px;
     text-indent: 36px;
-    padding: 0 6px;
-    margin: 0;
+    padding: 9px 6px 0;
+    margin: 0 0 -9px;
     border: 0;
     outline: 0;
     background: transparent;
@@ -576,35 +612,66 @@ textarea.today-draft-text {
 
 .today-draft-text-display:focus-visible {
     outline: 2px solid color-mix(in srgb, var(--primary-color) 55%, transparent);
-    outline-offset: 1px;
+    outline-offset: -2px;
 }
 
+/* 与文章/预览/分享页统一链接风格：无下划线、前置矢量链环标（mask-image 继承主题色）。 */
 .today-draft-link {
     color: var(--primary-color);
     cursor: pointer;
     text-decoration: none;
+    padding: 0 2px;
+    margin: 0 -1px;
+    border-radius: 3px;
     overflow-wrap: anywhere;
     word-break: break-all;
+    transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.today-draft-link:not(:empty)::before {
+    content: "";
+    display: inline-block;
+    width: 0.84em;
+    height: 0.84em;
+    margin-right: 0.22em;
+    vertical-align: -0.11em;
+    text-indent: 0;
+    background-color: currentColor;
+    opacity: 0.84;
+    pointer-events: none;
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/%3E%3Cpath d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/%3E%3Cpath d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/%3E%3C/svg%3E");
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-position: center;
+    mask-position: center;
+    -webkit-mask-size: contain;
+    mask-size: contain;
 }
 
 .today-draft-link:hover,
 .today-draft-link:focus-visible {
     color: color-mix(in srgb, var(--primary-color) 76%, var(--text-color));
-    background: color-mix(in srgb, var(--primary-color) 10%, transparent);
+    background: color-mix(in srgb, var(--primary-color) 11%, transparent);
     border-radius: 3px;
+}
+
+.today-draft-link:hover::before,
+.today-draft-link:focus-visible::before {
+    opacity: 1;
 }
 
 /* 时间戳是纸边批注，不是正文的一列：绝对定位挂在右上角，右边界与正文内容区
    同一条线（都是行内边距 6px），正文因此能吃满整幅纸宽。 */
 .today-draft-time {
     position: absolute;
-    top: 0;
+    top: 18px;
     right: 0px;
     min-width: 3.2em;
     color: color-mix(in srgb, var(--muted-text) 82%, transparent);
     font-size: 11px;
     font-variant-numeric: tabular-nums;
-    line-height: 44px;
+    line-height: 26px;
     text-align: right;
     white-space: nowrap;
 }
@@ -617,7 +684,8 @@ textarea.today-draft-text {
 
 /* 行尾复制按钮：inline 跟在正文末尾（正是「每条待办的尾部位置」），平时隐藏且
    不参与命中（防止在它该出现的位置摸黑点成复制），桌面 hover 行或键盘聚焦时亮出。
-   历史只读行同样可用——复制非破坏。触摸端不亮它：长按归操作菜单，菜单里自带复制。 */
+   margin-right: -24px 抵消自身宽度（2px+22px），满行末尾绝不会把隐形按钮挤到下一行
+   形成空行；触摸端（含移动端 PWA）完全不渲染它（长按归操作菜单，菜单里自带复制）。 */
 .today-draft-copy {
     display: inline-flex;
     width: 22px;
@@ -627,6 +695,7 @@ textarea.today-draft-text {
     box-sizing: border-box;
     padding: 0;
     margin-left: 2px;
+    margin-right: -24px;
     vertical-align: middle;
     border: 0;
     border-radius: 5px;
@@ -639,6 +708,12 @@ textarea.today-draft-text {
     opacity: 0;
     pointer-events: none;
     transition: opacity 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+@media (hover: none), (pointer: coarse) {
+    .today-draft-copy {
+        display: none;
+    }
 }
 
 .today-draft-row:hover .today-draft-copy,

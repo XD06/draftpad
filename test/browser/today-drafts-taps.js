@@ -41,6 +41,7 @@ async function main() {
         deletes.push({ id: req.params.id, body: req.body });
         res.json({ success: true, deleted: true, draft: draft(req.params.id) });
     });
+    app.use('/font', express.static(path.resolve(__dirname, '../..', 'font')));
     app.use(express.static(path.resolve(__dirname, '../..', 'public')));
 
     const listener = await new Promise(resolve => {
@@ -222,6 +223,99 @@ async function main() {
         return opened;
     });
     assert.equal(dragCancel, false, 'moving past the tolerance must cancel the long-press instead of opening the menu');
+
+    // ---- 5. 链接图标 + 贴近纸纹基线 + 满行复制按钮不产生多余空行（桌面与移动端触屏） ----
+    const desktopLayout = await page.evaluate(async () => {
+        await document.fonts.ready;
+        const list = document.getElementById('today-drafts-list');
+        // 构造一条包含链接的草稿和一条写满到右侧边缘的草稿
+        const row1 = document.querySelector('#today-drafts-base [data-today-draft-id="t1"]');
+        const disp1 = row1.querySelector('[data-today-draft-text-display]');
+        const copy1 = row1.querySelector('[data-today-draft-copy]');
+        const link = document.createElement('a');
+        link.className = 'today-draft-link';
+        link.dataset.todayDraftLink = '';
+        link.href = 'https://example.com';
+        link.textContent = 'https://example.com';
+        disp1.insertBefore(link, copy1);
+
+        const row2 = document.querySelector('#today-drafts-base [data-today-draft-id="t2"]');
+        const disp2 = row2.querySelector('[data-today-draft-text-display]');
+        const copy2 = row2.querySelector('[data-today-draft-copy]');
+        let txt = '桌面端写满到最后一像素看看复制按钮是否会折出空行桌面端写满到最后一像素看看复制按钮是否会折出空行';
+        while (txt.length < 150) {
+            disp2.firstChild.textContent = txt;
+            const tr = document.createRange();
+            tr.setStart(disp2, 0);
+            tr.setEndBefore(copy2);
+            const rects = [...tr.getClientRects()].filter(x => x.width > 0);
+            if (rects.length === 2 && disp2.getBoundingClientRect().right - 6 - rects[1].right < 14) break;
+            if (rects.length > 2) { txt = txt.slice(0, -1); disp2.firstChild.textContent = txt; break; }
+            txt += '字';
+        }
+
+        const r1Rect = row1.getBoundingClientRect();
+        const r2Rect = row2.getBoundingClientRect();
+        const tr1 = document.createRange();
+        tr1.selectNodeContents(disp1);
+        const line1Bottom = tr1.getClientRects()[0].bottom - r1Rect.top;
+        const check1Center = row1.querySelector('.today-draft-check span').getBoundingClientRect().top + 8 - r1Rect.top;
+        const beforeMask = getComputedStyle(link, '::before').maskImage || getComputedStyle(link, '::before').webkitMaskImage;
+        return {
+            linkMask: beforeMask,
+            row1Height: r1Rect.height,
+            row2Height: r2Rect.height,
+            line1Bottom,
+            check1Center,
+            listScrollHeight: list.scrollHeight,
+            listClientHeight: list.clientHeight
+        };
+    });
+    assert.ok(desktopLayout.linkMask && desktopLayout.linkMask.includes('data:image/svg+xml'),
+        `instant draft links must render the shared vector link icon, got ${desktopLayout.linkMask}`);
+    assert.equal(desktopLayout.row1Height % 44, 0, 'link icon must keep ruled row height a multiple of 44px');
+    assert.equal(desktopLayout.row2Height, 88, 'a full-width desktop line must not wrap the invisible copy button into a 3rd blank line');
+    assert.ok(desktopLayout.line1Bottom >= 38 && desktopLayout.line1Bottom <= 43,
+        `text line should sit close to the 43px ruled line (got bottom=${desktopLayout.line1Bottom})`);
+    assert.ok(desktopLayout.check1Center >= 28 && desktopLayout.check1Center <= 33,
+        `checkbox should shift down together with the ruled text (got center=${desktopLayout.check1Center})`);
+    assert.equal(desktopLayout.listScrollHeight, desktopLayout.listClientHeight,
+        'shifted ink padding must not leak into list.scrollHeight');
+
+    // 移动端 PWA（触摸上下文）：满行末尾不折出空行，且相邻行上沿点击仍能准确命中该行
+    const mobileContext = await browser.newContext({
+        viewport: { width: 393, height: 852 },
+        hasTouch: true,
+        isMobile: true
+    });
+    const mobilePage = await mobileContext.newPage();
+    mobilePage.on('pageerror', error => errors.push(error.message));
+    await mobilePage.goto(`http://127.0.0.1:${listener.address().port}/#today`);
+    await mobilePage.evaluate(() => document.fonts.ready);
+    await mobilePage.waitForTimeout(350);
+    const mobileState = await mobilePage.evaluate(() => {
+        const row = document.querySelector('#today-drafts-base [data-today-draft-id="t2"]');
+        const disp = row.querySelector('[data-today-draft-text-display]');
+        const copy = row.querySelector('[data-today-draft-copy]');
+        disp.firstChild.textContent = '即时草稿本也增加链接🔗符号，统一风格，另外文本位置离文本线太远了，不够仿真，正常书写都是靠近文本线的位置书写✍️吧？';
+        return {
+            copyDisplay: getComputedStyle(copy).display,
+            rowHeight: row.getBoundingClientRect().height
+        };
+    });
+    assert.equal(mobileState.copyDisplay, 'none', 'touch devices must hide the desktop-only copy button from layout');
+    assert.equal(mobileState.rowHeight, 132, 'a 3-line draft reaching the right edge on mobile must stay 3 lines (132px), never 4 lines (176px)');
+
+    // 点击第二行最顶部 2px 区域仍应进入第二行编辑态（不被第一行负外边距干扰）
+    const mobileRow2Box = await mobilePage.locator('#today-drafts-base [data-today-draft-id="t2"]').boundingBox();
+    await mobilePage.mouse.click(mobileRow2Box.x + 120, mobileRow2Box.y + 2);
+    await mobilePage.waitForTimeout(150);
+    assert.equal(
+        await mobilePage.evaluate(() => Boolean(document.querySelector('#today-drafts-base [data-today-draft-id="t2"] [data-today-draft-text]'))),
+        true,
+        'tapping the top margin of row 2 must edit row 2 rather than being hijacked by row 1'
+    );
+    await mobileContext.close();
 
     assert.deepEqual(errors, [], 'no page errors expected');
     await browser.close();

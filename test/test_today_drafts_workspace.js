@@ -352,6 +352,16 @@ function run() {
     assert(todayManagerSource.includes('this.isRendering'), 'instant drafts manager should guard against reentrant renders');
     assert(todayManagerSource.includes('if (this.isRendering) return;'), 'focusout during DOM replacement must be ignored');
     assert(!todayManagerSource.includes('if (this.pendingRender) this.render();'), 'compositionend must not teardown inline editor');
+    assert(/\.today-draft-link:not\(:empty\)::before\s*\{[^}]*mask-image:\s*url\("data:image\/svg\+xml/.test(todayStyles) &&
+        /\.today-draft-link:not\(:empty\)::before\s*\{[^}]*text-indent:\s*0;/.test(todayStyles),
+        'instant draft links should render the shared vector link glyph without inheriting the row text-indent');
+    assert(/\.today-draft-text-display\s*\{[^}]*padding:\s*9px\s+6px\s+0;[^}]*margin:\s*0\s+0\s+-9px;/.test(todayStyles) &&
+        /textarea\.today-draft-text\s*\{[^}]*padding:\s*9px\s+6px\s+0;[^}]*margin:\s*0\s+0\s+-9px;/.test(todayStyles) &&
+        /\.today-drafts-input-row textarea\s*\{[^}]*padding:\s*9px\s+0\s+0;[^}]*margin-bottom:\s*-9px;/.test(todayStyles),
+        'instant draft text and composers should sit closer to the ruled baseline while preserving exact 44px row steps');
+    assert(/\.today-draft-copy\s*\{[^}]*margin-right:\s*-24px;/.test(todayStyles) &&
+        /@media \(hover: none\), \(pointer: coarse\)\s*\{\s*\.today-draft-copy\s*\{\s*display:\s*none;\s*\}\s*\}/.test(todayStyles),
+        'the tail copy button must take zero net inline width and hide on touch devices so full lines never wrap a blank line');
 
     console.log('Instant drafts workspace checks passed');
 }
