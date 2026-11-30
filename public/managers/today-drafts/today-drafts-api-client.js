@@ -37,6 +37,18 @@ export default class InstantDraftsApiClient {
         return this.request(this.baseUrl);
     }
 
+    listArchive({ day = '', from = '', to = '', limit = 200 } = {}) {
+        const params = new URLSearchParams();
+        if (day) params.set('day', String(day));
+        if (from) params.set('from', String(from));
+        if (to) params.set('to', String(to));
+        if (Number.isSafeInteger(Number(limit)) && Number(limit) > 0) {
+            params.set('limit', String(limit));
+        }
+        const qs = params.toString();
+        return this.request(`${this.baseUrl}/archive${qs ? `?${qs}` : ''}`);
+    }
+
     get(id) {
         return this.request(this.draftUrl(id));
     }

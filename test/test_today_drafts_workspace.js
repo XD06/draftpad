@@ -187,8 +187,8 @@ function run() {
     assert(todayManagerSource.includes("document.createElement('textarea')"), 'row editing should swap the display for a wrapping textarea');
     assert(todayManagerSource.includes('scrollHeight'), 'both composers should auto-grow with their content');
     assert(todayManagerSource.includes('event.isComposing'), 'IME confirm Enter must not submit or split drafts');
-    assert(indexSource.includes('<p class="today-drafts-subtitle">保留最近 3 天 · 左右滑动翻页 · 长按草稿操作</p>'), 'instant drafts should explain the 3-day window, paging and the long-press menu under the title');
-    assert(todayManagerSource.includes('<p class="today-drafts-subtitle">保留最近 3 天 · 左右滑动翻页 · 长按草稿操作</p>'), 'the flip card mirror must repeat the same subtitle as the live page');
+    assert(indexSource.includes('<p class="today-drafts-subtitle">近 3 天 · 滑页/长按操作</p>'), 'instant drafts should explain the 3-day window, paging and the long-press menu concisely under the title');
+    assert(todayManagerSource.includes('<p class="today-drafts-subtitle">近 3 天 · 滑页/长按操作</p>'), 'the flip card mirror must repeat the same subtitle as the live page');
     assert(indexSource.includes('id="today-drafts-pager"') && indexSource.includes('id="today-drafts-flip-static"') && indexSource.includes('id="today-drafts-flip-flap"'),
         'the flip pager should own the whole paper card plus the static and mirrored curl copies');
     const pagerIndex = indexSource.indexOf('id="today-drafts-pager"');
@@ -362,6 +362,28 @@ function run() {
     assert(/\.today-draft-copy\s*\{[^}]*margin-right:\s*-24px;/.test(todayStyles) &&
         /@media \(hover: none\), \(pointer: coarse\)\s*\{\s*\.today-draft-copy\s*\{\s*display:\s*none;\s*\}\s*\}/.test(todayStyles),
         'the tail copy button must take zero net inline width and hide on touch devices so full lines never wrap a blank line');
+
+    // 新增 5 项体验优化与样式系统契约校验
+    assert(indexSource.includes('id="today-drafts-day-pills"') &&
+        ['2d', 'yest', 'today'].every(tab => indexSource.includes(`data-today-day-tab="${tab}"`)),
+        'instant drafts header must expose 3-day capsule tabs');
+    assert(indexSource.includes('id="today-drafts-submit"'), 'instant drafts composer must expose the inline submit button');
+    assert(indexSource.includes('id="today-drafts-archive-btn"') && indexSource.includes('id="today-drafts-archive-modal"'),
+        'instant drafts must provide the icon-only history button and read-only modal');
+    const archStart = indexSource.indexOf('<button type="button" class="today-drafts-archive-btn"');
+    const archBlock = indexSource.slice(archStart, indexSource.indexOf('</button>', archStart));
+    assert(archBlock.includes('<svg') && !archBlock.includes('归档'),
+        'the history vault trigger button must be pure SVG icon without visible "归档" label text');
+    assert(rendered.includes('data-today-draft-more') && readonlyRendered.includes('data-today-draft-more'),
+        'rendered rows must expose the desktop hover more button alongside the tail copy action');
+    assert(/data-draft-line="dashed"/.test(todayStyles) &&
+        /data-draft-line="dot"/.test(todayStyles) &&
+        /data-draft-line="grid"/.test(todayStyles) &&
+        /data-draft-line="blank"/.test(todayStyles) &&
+        /data-draft-paper="cream"/.test(todayStyles) &&
+        /data-draft-paper="sage"/.test(todayStyles) &&
+        /data-draft-paper="legal"/.test(todayStyles),
+        'today-drafts.css must support all 5 text line types and 4 paper styles');
 
     console.log('Instant drafts workspace checks passed');
 }

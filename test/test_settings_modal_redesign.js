@@ -183,6 +183,18 @@ function runDomAndCssContractTests() {
         /\.settings-heatmap-canvas\s*\{[\s\S]*?padding:\s*2px\s+4px\s+2px\s+2px;/,
         'heatmap canvas must maintain safe padding to avoid scaling clipping on edge cells'
     );
+    assert.ok(
+        indexHtml.includes('class="settings-appearance-preview-badge"'),
+        'settings live preview should carry a non-option badge to distinguish it from clickable cards'
+    );
+    assert.ok(
+        indexHtml.includes('class="settings-preview-draft-card"'),
+        'settings live preview should embed an instant-draft paper preview strip'
+    );
+    assert.ok(
+        indexHtml.includes('id="settings-appearance-drafts-details"'),
+        'settings appearance tab should fold instant-draft paper/line options inside an advanced collapsible block'
+    );
 }
 
 runActivityStatsUnitTests();

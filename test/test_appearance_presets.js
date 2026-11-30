@@ -29,7 +29,7 @@ function runPresetResolutionTests() {
         'null settings normalize to defaults'
     );
     assert.deepEqual(
-        normalizeAppearanceSettings({ accent: 'unknown', drawColor: 'teal', highlightColor: 42, calloutStyle: 'nope', headingStyle: 'section', listStyle: 'dash' }),
+        normalizeAppearanceSettings({ accent: 'unknown', drawColor: 'teal', highlightColor: 42, calloutStyle: 'nope', headingStyle: 'section', listStyle: 'dash', draftLineStyle: 'dashed', draftPaperStyle: 'nope' }),
         {
             accent: 'default',
             drawColor: 'teal',
@@ -37,7 +37,9 @@ function runPresetResolutionTests() {
             annotationColor: 'default',
             calloutStyle: 'default',
             headingStyle: 'section',
-            listStyle: 'default'
+            listStyle: 'default',
+            draftLineStyle: 'dashed',
+            draftPaperStyle: 'default'
         },
         'invalid keys fall back to default while preserving valid ones'
     );
@@ -56,6 +58,14 @@ function runPresetResolutionTests() {
     assert.deepEqual(
         Object.keys(APPEARANCE_GROUP_REGISTRY.listStyle),
         ['default', 'tinted', 'geometric', 'guide']
+    );
+    assert.deepEqual(
+        Object.keys(APPEARANCE_GROUP_REGISTRY.draftLineStyle),
+        ['default', 'dashed', 'dot', 'grid', 'blank']
+    );
+    assert.deepEqual(
+        Object.keys(APPEARANCE_GROUP_REGISTRY.draftPaperStyle),
+        ['default', 'cream', 'sage', 'legal']
     );
 
     assert.deepEqual(
@@ -189,6 +199,9 @@ function runDomAndSettingsManagerTests() {
     const typographyDetails = dom.window.document.getElementById('settings-appearance-typography-details');
     assert.ok(typographyDetails, 'index.html should render collapsible typography appearance details');
     assert.equal(typographyDetails.hasAttribute('open'), false, 'typography swatches should be collapsed by default');
+    const draftsDetails = dom.window.document.getElementById('settings-appearance-drafts-details');
+    assert.ok(draftsDetails, 'index.html should render collapsible instant-drafts paper appearance details');
+    assert.equal(draftsDetails.hasAttribute('open'), false, 'instant-drafts paper swatches should be collapsed by default');
     const customDetails = dom.window.document.getElementById('settings-appearance-custom-details');
     assert.ok(customDetails, 'index.html should render collapsible custom appearance details');
     assert.equal(customDetails.hasAttribute('open'), false, 'custom single-color swatches should be collapsed by default');
@@ -236,6 +249,12 @@ function runDomAndSettingsManagerTests() {
     assert.equal(dom.window.document.documentElement.getAttribute('data-callout-style'), 'tint');
     assert.equal(dom.window.document.documentElement.getAttribute('data-heading-style'), 'bookmark');
     assert.equal(dom.window.document.documentElement.getAttribute('data-list-style'), 'guide');
+    assert.equal(dom.window.document.documentElement.getAttribute('data-draft-line'), 'dashed');
+    assert.equal(dom.window.document.documentElement.getAttribute('data-draft-paper'), null);
+    assert.equal(
+        dom.window.document.querySelector('[data-appearance-drafts-summary]')?.textContent,
+        '细虚线 · 随主题素卡'
+    );
 
     // Tweaking single swatch inside advanced switches bundle badge to 自定义微调
     const roseBtn = dom.window.document.querySelector('[data-appearance-group="drawColor"][data-appearance-value="rose"]');
@@ -279,15 +298,47 @@ function runDomAndSettingsManagerTests() {
         '几何方菱'
     );
 
-    // Clicking another bundle applies its paired layout styles too (warm-paper -> quote + section + tinted)
+    // Clicking another bundle applies its paired layout styles too (warm-paper -> quote + section + tinted + cream paper)
     const warmPaperBtn = dom.window.document.querySelector('[data-appearance-bundle="warm-paper"]');
     warmPaperBtn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
     assert.equal(dom.window.document.documentElement.getAttribute('data-callout-style'), 'quote');
     assert.equal(dom.window.document.documentElement.getAttribute('data-heading-style'), 'section');
     assert.equal(dom.window.document.documentElement.getAttribute('data-list-style'), 'tinted');
+    assert.equal(dom.window.document.documentElement.getAttribute('data-draft-line'), null);
+    assert.equal(dom.window.document.documentElement.getAttribute('data-draft-paper'), 'cream');
+    assert.equal(
+        dom.window.document.querySelector('[data-appearance-drafts-summary]')?.textContent,
+        '细实线 · 暖茶奶油纸'
+    );
     assert.equal(
         dom.window.document.querySelector('[data-appearance-bundle-status]')?.textContent,
         '落日暖茶'
+    );
+
+    // Clicking sage-forest applies dot + sage instant-draft paper styles together
+    const sageBtn = dom.window.document.querySelector('[data-appearance-bundle="sage-forest"]');
+    sageBtn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    assert.equal(dom.window.document.documentElement.getAttribute('data-draft-line'), 'dot');
+    assert.equal(dom.window.document.documentElement.getAttribute('data-draft-paper'), 'sage');
+    assert.equal(
+        dom.window.document.querySelector('[data-appearance-drafts-summary]')?.textContent,
+        '点阵 · 护眼淡青纸'
+    );
+
+    // Tweaking instant-draft line/paper independently inside folded advanced section updates attrs, summary & badge
+    const gridBtn = dom.window.document.querySelector('[data-appearance-group="draftLineStyle"][data-appearance-value="grid"]');
+    const legalBtn = dom.window.document.querySelector('[data-appearance-group="draftPaperStyle"][data-appearance-value="legal"]');
+    gridBtn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    legalBtn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    assert.equal(dom.window.document.documentElement.getAttribute('data-draft-line'), 'grid');
+    assert.equal(dom.window.document.documentElement.getAttribute('data-draft-paper'), 'legal');
+    assert.equal(
+        dom.window.document.querySelector('[data-appearance-drafts-summary]')?.textContent,
+        '方格 · 康奈尔装订线'
+    );
+    assert.equal(
+        dom.window.document.querySelector('[data-appearance-bundle-status]')?.textContent,
+        '自定义微调'
     );
 
     // Re-apply calm-study -> restores blue palette + tint/bookmark/guide together before save
@@ -295,6 +346,12 @@ function runDomAndSettingsManagerTests() {
     assert.equal(dom.window.document.documentElement.getAttribute('data-callout-style'), 'tint');
     assert.equal(dom.window.document.documentElement.getAttribute('data-heading-style'), 'bookmark');
     assert.equal(dom.window.document.documentElement.getAttribute('data-list-style'), 'guide');
+    assert.equal(dom.window.document.documentElement.getAttribute('data-draft-line'), 'dashed');
+    assert.equal(dom.window.document.documentElement.getAttribute('data-draft-paper'), null);
+    assert.equal(
+        dom.window.document.querySelector('[data-appearance-drafts-summary]')?.textContent,
+        '细虚线 · 随主题素卡'
+    );
 
     assert.equal(
         dom.window.document.querySelector('[data-appearance-active-label="accent"]')?.textContent,
@@ -324,6 +381,12 @@ function runDomAndSettingsManagerTests() {
     assert.equal(dom.window.document.documentElement.getAttribute('data-callout-style'), null);
     assert.equal(dom.window.document.documentElement.getAttribute('data-heading-style'), null);
     assert.equal(dom.window.document.documentElement.getAttribute('data-list-style'), null);
+    assert.equal(dom.window.document.documentElement.getAttribute('data-draft-line'), null);
+    assert.equal(dom.window.document.documentElement.getAttribute('data-draft-paper'), null);
+    assert.equal(
+        dom.window.document.querySelector('[data-appearance-drafts-summary]')?.textContent,
+        '细实线 · 随主题素卡'
+    );
     assert.equal(
         dom.window.document.querySelector('[data-appearance-bundle-status]')?.textContent,
         '琥珀经典'
@@ -346,7 +409,9 @@ function runDomAndSettingsManagerTests() {
         annotationColor: 'default',
         calloutStyle: 'quote',
         headingStyle: 'section',
-        listStyle: 'geometric'
+        listStyle: 'geometric',
+        draftLineStyle: 'dashed',
+        draftPaperStyle: 'cream'
     };
     foucDom.window.localStorage.setItem('dumbpad_theme', JSON.stringify('dark'));
     foucDom.window.localStorage.setItem('dumbpad_settings', JSON.stringify({ appearance: appCfg }));
@@ -382,6 +447,8 @@ function runDomAndSettingsManagerTests() {
     assert.equal(foucDom.window.document.documentElement.getAttribute('data-callout-style'), 'quote');
     assert.equal(foucDom.window.document.documentElement.getAttribute('data-heading-style'), 'section');
     assert.equal(foucDom.window.document.documentElement.getAttribute('data-list-style'), 'geometric');
+    assert.equal(foucDom.window.document.documentElement.getAttribute('data-draft-line'), 'dashed');
+    assert.equal(foucDom.window.document.documentElement.getAttribute('data-draft-paper'), 'cream');
 
     delete global.document;
     delete global.window;

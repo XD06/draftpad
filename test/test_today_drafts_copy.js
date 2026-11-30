@@ -39,13 +39,26 @@ async function run() {
     <div id="today-drafts-view">
         <button id="today-drafts-toggle"></button>
         <span id="today-drafts-eyebrow"></span>
+        <div id="today-drafts-day-pills">
+            <button type="button" class="today-day-pill" data-today-day-tab="2d" aria-pressed="false">前天</button>
+            <button type="button" class="today-day-pill" data-today-day-tab="yest" aria-pressed="false">昨天</button>
+            <button type="button" class="today-day-pill is-active" data-today-day-tab="today" aria-pressed="true">今天</button>
+        </div>
+        <button type="button" id="today-drafts-archive-btn"><svg viewBox="0 0 1024 1024"></svg></button>
         <div id="today-drafts-writing-area">
             <div id="today-drafts-base">
                 <ol id="today-drafts-list"></ol>
                 <form id="today-drafts-form">
                     <textarea id="today-drafts-input"></textarea>
+                    <button type="submit" id="today-drafts-submit" class="today-drafts-submit"></button>
                 </form>
             </div>
+        </div>
+        <div id="today-drafts-archive-modal" hidden>
+            <button type="button" data-today-archive-close></button>
+            <input id="today-drafts-archive-search" type="search">
+            <span id="today-drafts-archive-count"></span>
+            <div id="today-drafts-archive-list"></div>
         </div>
     </div>
 </body>
@@ -58,6 +71,7 @@ async function run() {
     Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true, writable: true });
     globalThis.HTMLElement = dom.window.HTMLElement;
     globalThis.Event = dom.window.Event;
+    globalThis.KeyboardEvent = dom.window.KeyboardEvent;
     globalThis.requestAnimationFrame = fn => setTimeout(fn, 0);
     globalThis.cancelAnimationFrame = id => clearTimeout(id);
     globalThis.performance = dom.window.performance;
@@ -110,7 +124,21 @@ async function run() {
         retry: async () => ({ saved: [], failed: [] }),
         hasPending: () => false
     };
-    const fakeApi = { list: async () => ({ day: localDayKey(), items: [] }) };
+    let archiveFailOnce = true;
+    const archiveItems = [
+        { id: 'arch-1', text: '旧日记链接 https://example.org', completed: false, day: '2026-07-01', createdAt: 1000 },
+        { id: 'arch-2', text: '已完成历史记录', completed: true, day: '2026-07-02', createdAt: 2000 }
+    ];
+    const fakeApi = {
+        list: async () => ({ day: localDayKey(), items: [] }),
+        listArchive: async () => {
+            if (archiveFailOnce) {
+                archiveFailOnce = false;
+                throw new Error('network temporary error');
+            }
+            return { total: archiveItems.length, items: archiveItems };
+        }
+    };
 
     const thoughtCalls = [];
     const manager = new InstantDraftsManager({
@@ -278,6 +306,73 @@ async function run() {
     document.getElementById('today-drafts-writing-area').dispatchEvent(pointerEvent(dom, 'pointerdown', { clientX: 500, clientY: 300 }));
     assert(manager.pagerInteraction, 'blank paper start must still arm the pager gesture');
     document.getElementById('today-drafts-view').dispatchEvent(pointerEvent(dom, 'pointerup', { clientX: 500, clientY: 300 }));
+
+    // ---- 6. 桌面端 ··· 按钮：开关行菜单但不进入行编辑、不留下残余 click 抑制 ----
+    const moreBtn = targetRow.querySelector('[data-today-draft-more]');
+    assert(moreBtn, 'row must render desktop more button');
+    assert(moreBtn.closest('.today-draft-text-display'), 'more button sits inline alongside tail copy action');
+    moreBtn.click();
+    assert.strictEqual(manager.menu.isOpen, true, 'clicking more button must open the row action menu');
+    assert.strictEqual(manager.suppressDraftClick, false, 'opening via click must not arm long-press click suppression');
+    moreBtn.click();
+    assert.strictEqual(manager.menu.isOpen, false, 'clicking the same more button again must toggle menu closed');
+
+    // ---- 7. 头部 3 天胶囊切换与状态同步 ----
+    const yestPill = document.querySelector('[data-today-day-tab="yest"]');
+    const todayPill = document.querySelector('[data-today-day-tab="today"]');
+    const agoPill = document.querySelector('[data-today-day-tab="2d"]');
+    yestPill.click();
+    assert.strictEqual(yestPill.classList.contains('is-active') && yestPill.getAttribute('aria-pressed') === 'true', true);
+    assert.strictEqual(todayPill.classList.contains('is-active'), false);
+    assert.strictEqual(manager.viewDay, manager.pageDays[1], 'clicking yest pill switches viewDay to yesterday');
+    agoPill.click();
+    assert.strictEqual(manager.viewDay, manager.pageDays[0], 'clicking 2d pill switches viewDay to 2 days ago');
+    todayPill.click();
+    assert.strictEqual(manager.viewDay, manager.pageDays[2], 'clicking today pill returns to today');
+
+    // ---- 8. 输入行内提交按钮：输入后高亮 .has-value，提交清空并新增 ----
+    const form = document.getElementById('today-drafts-form');
+    const input = document.getElementById('today-drafts-input');
+    input.value = '通过行内按钮提交的新草稿';
+    input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    assert.strictEqual(form.classList.contains('has-value'), true, 'inputting text activates .has-value state');
+    form.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+    assert(manager.items.some(item => item.text === '通过行内按钮提交的新草稿'), 'submitting form creates the draft');
+    assert.strictEqual(input.value, '', 'submitting clears the composer');
+    assert.strictEqual(form.classList.contains('has-value'), false, 'submitting clears .has-value');
+
+    // ---- 9. 历史只读归档抽屉：失败重试、检索筛选、复制与保留状态加入今日 ----
+    const archBtn = document.getElementById('today-drafts-archive-btn');
+    const archModal = document.getElementById('today-drafts-archive-modal');
+    await manager.openArchiveModal();
+    assert.strictEqual(archModal.hidden, false, 'archive button opens the history modal');
+    const retryBtn = archModal.querySelector('[data-today-archive-retry]');
+    assert(retryBtn, 'archive load failure must surface an explicit retry button');
+    retryBtn.click();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.strictEqual(document.getElementById('today-drafts-archive-count').textContent, '共 2 条');
+    assert.strictEqual(archModal.querySelectorAll('[data-today-archive-id]').length, 2);
+
+    const searchInput = document.getElementById('today-drafts-archive-search');
+    searchInput.value = '已完成';
+    searchInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    assert.strictEqual(archModal.querySelectorAll('[data-today-archive-id]').length, 1, 'archive search filters matching rows');
+    assert.strictEqual(document.getElementById('today-drafts-archive-count').textContent, '匹配 1 / 2 条');
+
+    clipboardWrites.length = 0;
+    archModal.querySelector('[data-today-archive-copy="arch-2"]').click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepStrictEqual(clipboardWrites, ['已完成历史记录'], 'archive copy action copies text cleanly');
+
+    const countBeforeReadd = manager.items.length;
+    archModal.querySelector('[data-today-archive-readd="arch-2"]').click();
+    assert.strictEqual(manager.items.length, countBeforeReadd + 1, 're-adding archive item inserts a new draft for today');
+    assert.strictEqual(manager.items.at(-1).text, '已完成历史记录');
+    assert.strictEqual(manager.items.at(-1).completed, true, 're-adding preserves archive completed status');
+    assert.strictEqual(archiveItems.length, 2, 'archive items remain untouched and read-only');
+
+    document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.strictEqual(archModal.hidden, true, 'pressing Escape closes the history modal');
 
     console.log('Instant drafts copy button and deferred blur checks passed');
 }

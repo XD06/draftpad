@@ -4617,16 +4617,19 @@ html[data-list-style="guide"] .typora-editor-shell .vditor-reset :is(ul, ol) :is
 
 .settings-appearance-preview {
     flex: 0 0 auto;
-    padding: 10px 14px;
-    border-radius: 13px;
-    border: 1px solid var(--border-color);
-    background: var(--textarea-bg);
+    padding: 11px 14px;
+    border-radius: 14px;
+    border: 1px dashed color-mix(in srgb, var(--primary-color) 32%, var(--border-color));
+    background-color: color-mix(in srgb, var(--bg-color) 78%, var(--header-bg));
+    background-image: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--muted-text) 10%, transparent) 0.7px, transparent 0.9px);
+    background-size: 12px 12px;
+    box-shadow: inset 0 1px 4px rgba(15, 23, 42, 0.05);
     font-size: 13.5px;
-    line-height: 1.65;
+    line-height: 1.6;
     color: var(--text-color);
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 7px;
 }
 
 .settings-appearance-scroll {
@@ -4874,10 +4877,190 @@ html[data-list-style="guide"] .typora-editor-shell .vditor-reset :is(ul, ol) :is
     border-color: rgba(255, 255, 255, 0.22);
 }
 
+.settings-appearance-preview-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
 .settings-appearance-preview-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text-color);
+}
+
+.settings-appearance-preview-badge {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: rgba(var(--primary-rgb), 0.14);
+    color: var(--primary-color);
+}
+
+.settings-appearance-preview-hint {
     font-size: 11px;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--muted-text);
+}
+
+.settings-preview-draft-card {
+    position: relative;
+    overflow: hidden;
+    border-radius: 9px;
+    border: 1px solid color-mix(in srgb, var(--border-color) 86%, transparent);
+    background-color: color-mix(in srgb, var(--header-bg) 84%, var(--bg-color));
+    padding: 6px 10px 4px;
+    color: var(--text-color);
+    --preview-rule: color-mix(in srgb, var(--muted-text) 34%, transparent);
+    --preview-subgrid: color-mix(in srgb, var(--muted-text) 14%, transparent);
+}
+
+html[data-draft-paper="cream"] .settings-preview-draft-card {
+    background-color: #fbf7ee;
+    border-color: rgba(180, 145, 92, 0.34);
+    color: #3d3426;
+    --preview-rule: rgba(162, 128, 78, 0.28);
+    --preview-subgrid: rgba(162, 128, 78, 0.12);
+}
+
+html[data-theme="dark"][data-draft-paper="cream"] .settings-preview-draft-card {
+    background-color: #28241d;
+    border-color: rgba(214, 178, 120, 0.24);
+    color: #efe7d6;
+    --preview-rule: rgba(218, 188, 138, 0.22);
+    --preview-subgrid: rgba(218, 188, 138, 0.09);
+}
+
+html[data-draft-paper="sage"] .settings-preview-draft-card {
+    background-color: #f1f7f2;
+    border-color: rgba(74, 128, 96, 0.28);
+    color: #233329;
+    --preview-rule: rgba(66, 120, 88, 0.24);
+    --preview-subgrid: rgba(66, 120, 88, 0.1);
+}
+
+html[data-theme="dark"][data-draft-paper="sage"] .settings-preview-draft-card {
+    background-color: #1d2822;
+    border-color: rgba(116, 182, 142, 0.24);
+    color: #dbe8df;
+    --preview-rule: rgba(132, 198, 158, 0.22);
+    --preview-subgrid: rgba(132, 198, 158, 0.09);
+}
+
+html[data-draft-paper="legal"] .settings-preview-draft-card {
+    background-color: #fdf9e6;
+    border-color: rgba(182, 154, 72, 0.36);
+    color: #38321e;
+    --preview-rule: rgba(96, 136, 196, 0.3);
+    --preview-subgrid: rgba(96, 136, 196, 0.12);
+    padding-left: 18px;
+}
+
+html[data-theme="dark"][data-draft-paper="legal"] .settings-preview-draft-card {
+    background-color: #2b2719;
+    border-color: rgba(210, 180, 96, 0.26);
+    color: #f0ead2;
+    --preview-rule: rgba(128, 168, 224, 0.22);
+    --preview-subgrid: rgba(128, 168, 224, 0.09);
+}
+
+html[data-draft-paper="legal"] .settings-preview-draft-card::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 10px;
+    width: 3px;
+    border-left: 1px solid rgba(220, 76, 76, 0.45);
+    border-right: 1px solid rgba(220, 76, 76, 0.45);
+    pointer-events: none;
+}
+
+.settings-preview-draft-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    font-size: 11px;
+    margin-bottom: 1px;
+}
+
+.settings-preview-draft-head strong {
+    font-weight: 700;
+}
+
+.settings-preview-draft-day {
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--primary-color);
+    letter-spacing: 0.04em;
+}
+
+.settings-preview-draft-line {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 30px;
+    padding-top: 6px;
+    box-sizing: border-box;
+    font-size: 12px;
+    line-height: 1;
+    background-image: repeating-linear-gradient(
+        to bottom,
+        transparent 0,
+        transparent 29px,
+        var(--preview-rule) 29px,
+        var(--preview-rule) 30px
+    );
+    background-size: 100% 30px;
+}
+
+html[data-draft-line="dashed"] .settings-preview-draft-line {
+    background-image: conic-gradient(from 180deg at 5px 29px, var(--preview-rule) 0 90deg, transparent 90deg 360deg);
+    background-size: 9px 30px;
+}
+
+html[data-draft-line="dot"] .settings-preview-draft-line {
+    background-image:
+        radial-gradient(circle at 1px 29px, var(--preview-rule) 1px, transparent 1.25px),
+        radial-gradient(circle at 1px 14px, var(--preview-subgrid) 0.85px, transparent 1.1px);
+    background-size: 16px 30px, 16px 30px;
+}
+
+html[data-draft-line="grid"] .settings-preview-draft-line {
+    background-image:
+        repeating-linear-gradient(to bottom, transparent 0, transparent 29px, var(--preview-rule) 29px, var(--preview-rule) 30px),
+        repeating-linear-gradient(to bottom, transparent 0, transparent 14px, var(--preview-subgrid) 14px, var(--preview-subgrid) 15px),
+        repeating-linear-gradient(to right, var(--preview-subgrid) 0, var(--preview-subgrid) 1px, transparent 1px, transparent 16px);
+    background-size: 100% 30px, 100% 30px, 16px 30px;
+}
+
+html[data-draft-line="blank"] .settings-preview-draft-line {
+    background-image: none;
+}
+
+.settings-preview-draft-box {
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+    border: 1.5px solid color-mix(in srgb, var(--muted-text) 68%, transparent);
+    flex: 0 0 auto;
+}
+
+.settings-line-glyph {
+    width: 18px;
+    height: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.85;
+    flex-shrink: 0;
 }
 
 .settings-appearance-preview-row {

@@ -22,7 +22,7 @@
 | Thought 用户标签 | `thought.tags` | 用户数据 | 是 | 否 | 标签由用户最终确认，AI 只能建议。 |
 | Thought 子任务 | `thought.subItems` | 用户数据 | 是 | 否 | 子任务文本和完成状态属于 Thought 本体。 |
 | 即时草稿 | `today-drafts.json` | 用户数据 | 是 | 否 | 保存服务端 3 天窗口（今天 + 前 2 天）内的单行事项；读写时滑出窗口的项移入归档，不再删除。 |
-| 即时草稿归档 | `instant-drafts-archive.json` | 用户数据 | 是 | 否 | 滑出 3 天窗口的草稿，只读长期保留（`archivedAt` 记录归档时间）；`GET /api/instant-drafts/archive` 读取，界面不展示，不进垃圾桶/AI/搜索。 |
+| 即时草稿归档 | `instant-drafts-archive.json` | 用户数据 | 是 | 否 | 滑出 3 天窗口的草稿，只读长期保留（`archivedAt` 记录归档时间）；通过 `GET /api/instant-drafts/archive` 与前端只读历史记录抽屉查看（可复制或重新加入今日），不进垃圾桶/AI/全文搜索。 |
 | 手动 relation | `relations/*.json` 中 `source=manual` | 用户数据 | 是 | 否 | 双向写入，AI rebuild 不得删除。 |
 | suppressed relation | `relations.suppressed/*.json` | 用户数据 | 是 | 否 | 用户删除关系后的“不要再推荐”记忆。 |
 | 垃圾桶 | `trash/index.json`、`trash/notepads/*.json`、`trash/thoughts/*.json` | 用户数据 | 是 | 否 | 保存已删除文章和 Thought 的恢复 payload；永久删除后才移除。 |

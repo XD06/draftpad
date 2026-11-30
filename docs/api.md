@@ -703,7 +703,7 @@ curl -X PUT http://localhost:3000/api/assets/f2f621c1-5d64-462f-8e3a-5bc1dd4c16a
 
 ## 即时草稿 API
 
-即时草稿（Instant Draft）是“用完即走”的单行记录，不是永久笔记或待办历史。服务端按自己的本地日历分区，把 **3 天窗口**（今天 + 前 2 天）内的记录放进即时草稿视图；滑出窗口的记录不会被删除，而是移入**归档**（本地后端 `instant-drafts-archive.json`，S3 后端同名 key），界面上不再展示，可通过 `GET /api/instant-drafts/archive` 按日期翻查。窗口内的历史日仅供查看，编辑器只开放给今天。需要长期、可检索的内容仍建议转成 Thought 或文章。
+即时草稿（Instant Draft）是“用完即走”的单行记录，不是永久笔记或待办历史。服务端按自己的本地日历分区，把 **3 天窗口**（今天 + 前 2 天）内的记录放进即时草稿主视图；滑出窗口的记录不会被删除，而是移入**归档**（本地后端 `instant-drafts-archive.json`，S3 后端同名 key），可在前端即时草稿右上角历史按钮打开只读抽屉查看（也可直接调用 `GET /api/instant-drafts/archive` 按日期翻查）。窗口内的历史日仅供查看，编辑器只开放给今天；过往只读记录支持复制全文与重新“加入今日”。需要长期、可检索的内容仍建议转成 Thought 或文章。
 
 > **路径兼容**：本节所有端点都以 `/api/instant-drafts` 为规范路径；改名前的 `/api/today-drafts` 由同一组 handler 长期挂载为 alias，两者响应逐字节一致。新代码请只用规范路径。
 

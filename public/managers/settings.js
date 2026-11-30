@@ -284,6 +284,10 @@ export default class SettingsManager {
       if (!group) return;
       labelEl.textContent = getPresetLabel(group, norm[group]);
     });
+    const draftsSummaryEl = this.appearanceRoot.querySelector('[data-appearance-drafts-summary]');
+    if (draftsSummaryEl) {
+      draftsSummaryEl.textContent = `${getPresetLabel('draftLineStyle', norm.draftLineStyle)} · ${getPresetLabel('draftPaperStyle', norm.draftPaperStyle)}`;
+    }
   }
 
   getSettings() {

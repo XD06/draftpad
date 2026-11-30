@@ -1,5 +1,5 @@
 import { createInstantDraft, dayWindowKeys, localDayKey, InstantDraftsStore } from './today-drafts-store.js';
-import { escapeInstantDraftHtml, renderInstantDrafts } from './today-drafts-renderer.js';
+import { escapeInstantDraftHtml, renderArchivedDraftItems, renderInstantDrafts } from './today-drafts-renderer.js';
 import { isInstantDraftPagerEdge } from './today-drafts-swipe.js';
 import { INSTANT_DRAFT_LINE_UNIT, findInstantDraftPageByRow, flattenInstantDraftPages, paginateInstantDraftRows } from './today-drafts-paging.js';
 import InstantDraftsApiClient from './today-drafts-api-client.js';
@@ -7,6 +7,8 @@ import InstantDraftsOutbox from './today-drafts-outbox.js';
 import { InstantDraftActionMenu } from './today-draft-action-menu.js';
 
 const DAY_LABELS = ['2d ago', 'yest', 'today'];
+const DAY_TAB_KEYS = ['2d', 'yest', 'today'];
+const DAY_TAB_TEXT = { '2d': '前天', yest: '昨天', today: '今天' };
 // 行程达纸宽 25% 判落页（older 折痕左缘→右缘、newer 反向）
 const FLIP_COMMIT_RATIO = 0.25;
 const FLIP_RELEASE_MS = 340;
@@ -64,6 +66,16 @@ export class InstantDraftsManager {
         this.flipShadow = document.getElementById('today-drafts-flip-shadow');
         this.flipCrease = document.getElementById('today-drafts-flip-crease');
         this.eyebrow = document.getElementById('today-drafts-eyebrow');
+        this.dayPillsRoot = document.getElementById('today-drafts-day-pills');
+        this.archiveBtn = document.getElementById('today-drafts-archive-btn');
+        this.archiveModal = document.getElementById('today-drafts-archive-modal');
+        this.archiveSearch = document.getElementById('today-drafts-archive-search');
+        this.archiveCount = document.getElementById('today-drafts-archive-count');
+        this.archiveList = document.getElementById('today-drafts-archive-list');
+        this.archiveItems = [];
+        this.archiveLoaded = false;
+        this.archiveLoading = false;
+        this.archiveError = '';
         this.items = this.store.load().items;
         // 翻页的当前视图日；历史日只读（长按菜单里的「加入今日」可复制回今天），只有今天可以编辑。
         this.viewDay = localDayKey();
@@ -159,11 +171,25 @@ export class InstantDraftsManager {
         // 页眉的「N/M」是翻页入口：草稿铺满整页时，纸边热区之外还需要一个看得见、
         // 点得中的落点，方向与左滑一致（翻向更新的一页）。
         this.eyebrow?.addEventListener('click', () => this.flipToAdjacentPage());
+        this.dayPillsRoot?.addEventListener('click', event => {
+            const button = event.target.closest('[data-today-day-tab]');
+            if (button) this.switchToDayTab(button.dataset.todayDayTab);
+        });
+        this.archiveBtn?.addEventListener('click', () => void this.openArchiveModal());
+        this.archiveModal?.addEventListener('click', event => this.handleArchiveModalClick(event));
+        this.archiveSearch?.addEventListener('input', () => this.renderArchiveList());
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && this.archiveModal && !this.archiveModal.hidden) {
+                event.preventDefault();
+                this.closeArchiveModal();
+            }
+        });
         // 新增草稿输入框是 textarea：随内容自动增高，输入时实时软换行。
         const autoResizeInput = () => {
             if (!this.input) return;
             this.input.style.height = 'auto';
             this.input.style.height = `${Math.max(44, this.input.scrollHeight)}px`;
+            this.form?.classList.toggle('has-value', Boolean(this.input.value.trim()));
             // 分页预算按折叠高度预留，输入行自己长高时靠这一页纵向滚动兜底。
             this.syncPageOverflow();
         };
@@ -181,15 +207,35 @@ export class InstantDraftsManager {
         });
         this.form?.addEventListener('submit', event => {
             event.preventDefault();
-            this.add(this.input?.value || '');
+            const value = this.input?.value || '';
+            if (!value.trim()) {
+                this.input?.focus();
+                return;
+            }
+            this.add(value);
         });
         this.list?.addEventListener('click', event => {
             if (event.target.closest('[data-today-draft-link]')) return;
-            // 复制按钮就长在展示态正文末尾（inline），点它不能顺势进入编辑。
-            if (event.target.closest('[data-today-draft-copy]')) return;
+            // 复制与「···」按钮不顺势进入编辑。
+            if (event.target.closest('[data-today-draft-copy], [data-today-draft-more]')) return;
             const display = event.target.closest('[data-today-draft-text-display]');
             const row = display?.closest('[data-today-draft-id]');
             if (row) this.beginEditingDraft(row);
+        });
+        // 桌面端悬停「···」按钮：点一次开行操作菜单，再点同一行「···」收起。
+        this.list?.addEventListener('click', event => {
+            const button = event.target.closest('[data-today-draft-more]');
+            if (!button) return;
+            const row = button.closest('[data-today-draft-id]');
+            const id = row?.dataset.todayDraftId;
+            if (!row || !id) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (this.menu.isOpen && this.menuAnchorId === id) {
+                this.menu.close();
+                return;
+            }
+            this.openDraftMenu({ row, id, fromLongPress: false });
         });
         // 行尾复制按钮：点击把草稿全文写进剪贴板（历史只读行同样可用）。
         this.list?.addEventListener('click', event => {
@@ -205,11 +251,11 @@ export class InstantDraftsManager {
         // 桌面端右键（含键盘 ContextMenu 键 / Shift+F10）唤出与长按同一套操作菜单：
         // 长按是触摸端入口、右键是桌面端入口，两条路径都落到 openDraftMenu。
         this.list?.addEventListener('contextmenu', event => {
-            if (event.target.closest('input, textarea, a, [data-today-draft-copy], [data-today-draft-check]')) return;
+            if (event.target.closest('input, textarea, a, [data-today-draft-copy], [data-today-draft-more], [data-today-draft-check]')) return;
             const row = event.target.closest('[data-today-draft-id]');
             if (!row) return;
             event.preventDefault();
-            this.openDraftMenu({ row, id: row.dataset.todayDraftId });
+            this.openDraftMenu({ row, id: row.dataset.todayDraftId, fromLongPress: false });
         });
         this.list?.addEventListener('change', event => {
             const row = event.target.closest('[data-today-draft-id]');
@@ -469,7 +515,7 @@ pagerBox() {
         press.timer = setTimeout(() => {
             if (this.draftPress !== press) return;
             this.draftPress = null;
-            this.openDraftMenu(press);
+            this.openDraftMenu({ ...press, fromLongPress: true });
         }, DRAFT_LONG_PRESS_MS);
         this.draftPress = press;
     }
@@ -512,7 +558,7 @@ pagerBox() {
                 this.clearDraftClickSuppression();
             }
         });
-        this.suppressTrailingDraftClick();
+        if (press.fromLongPress) this.suppressTrailingDraftClick();
         this.menuRow = press.row;
         press.row.classList.add('is-menu-target');
     }
@@ -772,7 +818,7 @@ pagerBox() {
             : '';
     }
 
-    // 状态栏统计跟随当前查看的日期（翻到昨天就显示昨天的完成度），不再永远显示今天。
+    // 状态栏统计与 3 天胶囊高亮同步到当前查看的日期。
     setHeaderStats(day) {
         const items = this.itemsForDay(day);
         const completed = items.filter(item => item.completed).length;
@@ -780,26 +826,65 @@ pagerBox() {
         if (count) count.textContent = items.length ? `${completed}/${items.length} 已完成` : '用完即走';
     }
 
+    syncDayTabs(day) {
+        if (!this.dayPillsRoot) return;
+        const activeTab = DAY_TAB_KEYS[dayWindowKeys().indexOf(day)] || 'today';
+        this.dayPillsRoot.querySelectorAll('[data-today-day-tab]').forEach(btn => {
+            const active = btn.dataset.todayDayTab === activeTab;
+            btn.classList.toggle('is-active', active);
+            btn.setAttribute('aria-pressed', String(active));
+        });
+    }
+
+    switchToDayTab(tabId) {
+        const idx = DAY_TAB_KEYS.indexOf(tabId);
+        if (idx < 0) return false;
+        const targetDay = dayWindowKeys()[idx];
+        if (!targetDay) return false;
+        if (this.pagerInteraction || this.flipAnim || this.flipFrameRaf) return false;
+        if (this.viewDay === targetDay && this.viewPageIndex === 0) return false;
+        this.cancelDraftLongPress();
+        this.menu.close();
+        this.viewDay = targetDay;
+        this.viewPageIndex = 0;
+        this.render({ force: true });
+        return true;
+    }
+
     // 翻页拷贝用的整卡静态 HTML：与 index.html 的纸卡同构（页眉 + 书写区），
     // 但不带任何 id、不绑事件——纯视觉镜像，指针事件由图层 pointer-events 关掉。
-    buildFlipCardHtml(page) {
+    buildFlipCardHtml(page, { activeDay = page.day } = {}) {
         const isToday = page.day === localDayKey();
         const dayItems = this.itemsForDay(page.day);
         const items = page.indexes.map(index => dayItems[index]).filter(Boolean);
         const completed = items.filter(item => item.completed).length;
         const countText = items.length ? `${completed}/${items.length} 已完成` : '用完即走';
+        const activeTab = DAY_TAB_KEYS[dayWindowKeys().indexOf(activeDay)] || 'today';
+        const hasDraftValue = Boolean(this.input?.value?.trim());
+        const pillsHtml = `<div class="today-day-pills" aria-hidden="true">${DAY_TAB_KEYS.map(key =>
+            `<span class="today-day-pill${key === activeTab ? ' is-active' : ''}">${DAY_TAB_TEXT[key]}</span>`
+        ).join('')}</div>`;
+        const archiveBtnHtml = this.archiveBtn
+            ? `<span class="today-drafts-archive-btn" aria-hidden="true">${this.archiveBtn.innerHTML}</span>`
+            : '';
         const inputRow = isToday
-            ? `<div class="today-drafts-input-row" aria-hidden="true">
+            ? `<div class="today-drafts-input-row${hasDraftValue ? ' has-value' : ''}" aria-hidden="true">
                     <span class="today-drafts-input-marker" aria-hidden="true">+</span>
                     <textarea rows="1" readonly tabindex="-1" placeholder="写下一件现在要做的事"${this.input?.style.height ? ` style="height:${this.input.style.height}"` : ''}>${escapeInstantDraftHtml(this.input?.value || '')}</textarea>
+                    <span class="today-drafts-submit" aria-hidden="true">${this.form?.querySelector('.today-drafts-submit')?.innerHTML || ''}</span>
                 </div>`
             : '';
         return `<div class="today-drafts-header">
-                <div>
+                <div class="today-drafts-title-row">
                     <h2>即时草稿<span class="today-drafts-eyebrow">${escapeInstantDraftHtml(this.eyebrowText(page))}</span></h2>
-                    <p class="today-drafts-subtitle">保留最近 3 天 · 左右滑动翻页 · 长按草稿操作</p>
+                    <div class="today-drafts-meta">
+                        <span>${escapeInstantDraftHtml(countText)}</span>${archiveBtnHtml}
+                    </div>
                 </div>
-                <div class="today-drafts-status"><span>${escapeInstantDraftHtml(countText)}</span></div>
+                <div class="today-drafts-sub-row">
+                    <p class="today-drafts-subtitle">近 3 天 · 滑页/长按操作</p>
+                    ${pillsHtml}
+                </div>
             </div>
             <div class="today-drafts-writing-area${items.length === 0 ? ' is-empty' : ''}">
                 <ol class="today-drafts-list">${renderInstantDrafts(items, isToday ? {} : { readonly: true })}</ol>
@@ -871,7 +956,7 @@ pagerBox() {
         // 动页：older 掀起的是当前页（露出底下的目标页），newer 拉回来盖的是目标页
         const movingPage = current.dir === 'older' ? this.currentPage() : targetPage;
         const isHistory = movingPage.day !== localDayKey();
-        const cardHtml = this.buildFlipCardHtml(movingPage);
+        const cardHtml = this.buildFlipCardHtml(movingPage, { activeDay: this.viewDay });
         const liteFlap = cardHtml.length > FLIP_LITE_CARD_HTML_LIMIT;
         this.flipStatic.hidden = false;
         this.flipStatic.innerHTML = cardHtml;
@@ -891,7 +976,9 @@ pagerBox() {
         this.flipFlap.style.clipPath = '';
         this.flipFlap.style.transform = '';
         if (current.dir === 'older') {
-            // 掀页前先把目标整卡（含页眉）铺进文档流底层，随折痕推进逐渐露出
+            // 掀页前先把目标整卡（含页眉）铺进文档流底层，随折痕推进逐渐露出；
+            // 3 天胶囊高亮留在当前页（this.viewDay），等落页 finishFlip 再统一切过去，
+            // 避免左扫刚过半格就提前露底或双边同亮、回弹时跳闪。
             this.applyPageToBase(targetPage);
             this.setEyebrow(targetPage);
             this.setHeaderStats(targetDay);
@@ -1025,6 +1112,7 @@ pagerBox() {
         this.pagerInteraction = null;
         this.cancelDraftLongPress();
         this.menu.close();
+        this.closeArchiveModal();
         if (this.pager) {
             this.pager.style.transform = '';
             this.pager.style.transition = '';
@@ -1121,12 +1209,13 @@ pagerBox() {
             this.input.value = '';
             this.input.style.height = '';
         }
+        this.form?.classList.remove('has-value');
         // 新条目可能被排到下一页（当天写满时），跟着跳过去，否则用户会觉得
         // 「按了回车什么都没发生」。copyDraftToToday 传 keepView，留在历史页不打断浏览。
         if (!keepView) this.goToDraft(draft.id);
         if (focus) {
             requestAnimationFrame(() => this.beginEditingDraft(this.list?.querySelector(`[data-today-draft-id="${draft.id}"]`)));
-        } else {
+        } else if (!this.archiveModal || this.archiveModal.hidden) {
             this.input?.focus();
         }
         return draft;
@@ -1451,10 +1540,10 @@ pagerBox() {
             this.pendingRender = true;
             return;
         }
-        // 翻页手势进行中不重铺底页：beginFlip 已把目标页整卡铺进底层等待露出，
+        // 翻页手势或释放动画进行中不重铺底页：beginFlip 已铺好底层等待露出，
         // 此时任何异步刷新（远端合并/outbox 回填）进来 render 都会把它刷回
-        // 当前页，掀开的角底下露出同一页。先记账，手势结束 finishFlip 会重绘。
-        if (this.pagerInteraction) {
+        // 当前页或提前掀动胶囊。先记账，手势与动画结束 finishFlip 会重绘。
+        if (this.pagerInteraction || this.flipAnim || this.flipFrameRaf) {
             this.pendingRender = true;
             return;
         }
@@ -1487,6 +1576,7 @@ pagerBox() {
             const todayItems = this.items.filter(item => (item.day || today) === today);
             this.writingArea?.classList.toggle('is-empty', todayItems.length === 0);
             this.setHeaderStats(this.viewDay);
+            this.syncDayTabs(this.viewDay);
             this.syncPageOverflow();
             // 菜单锚在行上，整页重铺会替换掉那一行：按 id 把浮层重新锚到同一行上，
             // 而不是收掉菜单——收掉会把正在被点击的按钮一起清掉，click 直接丢失
@@ -1504,6 +1594,107 @@ pagerBox() {
             }
         } finally {
             this.isRendering = false;
+        }
+    }
+
+    // ---- 过往只读记录抽屉（服务端 3 天外只读记录） -------------------------
+
+    async openArchiveModal() {
+        if (!this.archiveModal) return;
+        this.cancelDraftLongPress();
+        this.menu.close();
+        this.archiveModal.hidden = false;
+        if (this.archiveSearch) this.archiveSearch.value = '';
+        this.renderArchiveList();
+        requestAnimationFrame(() => this.archiveSearch?.focus());
+        await this.loadArchive({ force: true });
+    }
+
+    closeArchiveModal() {
+        if (!this.archiveModal || this.archiveModal.hidden) return false;
+        this.archiveModal.hidden = true;
+        return true;
+    }
+
+    async loadArchive({ force = false } = {}) {
+        if (!this.archiveModal || this.archiveLoading) return;
+        if (this.archiveLoaded && !force) return;
+        this.archiveLoading = true;
+        this.archiveError = '';
+        if (!this.archiveLoaded) this.renderArchiveList();
+        try {
+            if (typeof this.apiClient?.listArchive !== 'function') {
+                throw new Error('Archive API is unavailable');
+            }
+            const result = await this.apiClient.listArchive({ limit: 200 });
+            this.archiveItems = Array.isArray(result?.items) ? result.items : [];
+            this.archiveLoaded = true;
+        } catch (error) {
+            this.archiveError = error?.message || '读取过往记录失败';
+        } finally {
+            this.archiveLoading = false;
+            this.renderArchiveList();
+        }
+    }
+
+    renderArchiveList() {
+        if (!this.archiveList) return;
+        const query = (this.archiveSearch?.value || '').trim().toLowerCase();
+        const total = this.archiveItems.length;
+        if (this.archiveLoading && !this.archiveLoaded) {
+            if (this.archiveCount) this.archiveCount.textContent = '载入中…';
+            this.archiveList.innerHTML = '<div class="today-drafts-archive-empty">正在从服务端载入过往记录…</div>';
+            return;
+        }
+        if (this.archiveError && total === 0) {
+            if (this.archiveCount) this.archiveCount.textContent = '载入失败';
+            this.archiveList.innerHTML = `<div class="today-drafts-archive-empty">
+                <div>无法读取过往记录：${escapeInstantDraftHtml(this.archiveError)}</div>
+                <button type="button" class="today-drafts-archive-retry" data-today-archive-retry>重试</button>
+            </div>`;
+            return;
+        }
+        const filtered = query
+            ? this.archiveItems.filter(item =>
+                String(item.text || '').toLowerCase().includes(query)
+                || String(item.day || '').toLowerCase().includes(query))
+            : this.archiveItems;
+        if (this.archiveCount) {
+            this.archiveCount.textContent = query ? `匹配 ${filtered.length} / ${total} 条` : `共 ${total} 条`;
+        }
+        if (!filtered.length) {
+            const msg = total === 0
+                ? '暂无滑出最近 3 天窗口的历史草稿'
+                : `未找到包含 “${escapeInstantDraftHtml(this.archiveSearch?.value || '')}” 的历史记录`;
+            this.archiveList.innerHTML = `<div class="today-drafts-archive-empty">${msg}</div>`;
+            return;
+        }
+        this.archiveList.innerHTML = renderArchivedDraftItems(filtered);
+    }
+
+    handleArchiveModalClick(event) {
+        if (event.target === this.archiveModal || event.target.closest('[data-today-archive-close]')) {
+            this.closeArchiveModal();
+            return;
+        }
+        if (event.target.closest('[data-today-archive-retry]')) {
+            void this.loadArchive({ force: true });
+            return;
+        }
+        const copyBtn = event.target.closest('[data-today-archive-copy]');
+        if (copyBtn) {
+            const item = this.archiveItems.find(candidate => candidate.id === copyBtn.dataset.todayArchiveCopy);
+            if (item) void this.copyDraftText(item.text);
+            return;
+        }
+        const readdBtn = event.target.closest('[data-today-archive-readd]');
+        if (readdBtn) {
+            const item = this.archiveItems.find(candidate => candidate.id === readdBtn.dataset.todayArchiveReadd);
+            if (!item) return;
+            const added = this.add(item.text, { keepView: true, completed: item.completed === true });
+            if (added) {
+                this.toaster?.show(item.completed ? '已重新加入即时草稿（已完成）' : '已重新加入即时草稿', 'success', false, 2200);
+            }
         }
     }
 }

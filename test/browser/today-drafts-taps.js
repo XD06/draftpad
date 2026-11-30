@@ -25,10 +25,20 @@ async function main() {
     const puts = [];
     const deletes = [];
     const draft = id => ({ id, text: `草稿 ${id}`, completed: false, day: localDayKey(0), version: 1, createdAt: Date.now(), updatedAt: Date.now() });
+    const archiveItems = [
+        { id: 'arch-1', text: '三天前的只读历史草稿', completed: false, day: localDayKey(4), createdAt: Date.now() - 4 * 86400000, updatedAt: Date.now() - 4 * 86400000, archivedAt: Date.now() },
+        { id: 'arch-2', text: '过往链接参考 https://example.org', completed: true, day: localDayKey(5), createdAt: Date.now() - 5 * 86400000, updatedAt: Date.now() - 5 * 86400000, archivedAt: Date.now() }
+    ];
     app.get('/api/config', (_req, res) => res.json({ hiddenFloatingActions: [] }));
+    app.get('/api/spaces', (_req, res) => res.json({ spaces: [] }));
+    app.get('/api/assets', (_req, res) => res.json({ assets: [] }));
+    app.get('/api/trash', (_req, res) => res.json({ trash: [] }));
+    app.get('/api/notepads', (_req, res) => res.json({ notepads: [] }));
+    app.get('/api/instant-drafts/archive', (_req, res) => res.json({ total: archiveItems.length, items: archiveItems }));
     app.get('/api/instant-drafts', (_req, res) => res.json({
         day: localDayKey(0),
         items: [
+            { id: 'y1', text: '昨天的草稿记录', completed: false, day: localDayKey(1), createdAt: Date.now() - 86400000 },
             { id: 't1', text: '测试一下', completed: false, day: localDayKey(0), createdAt: Date.now() - 120000 },
             { id: 't2', text: 'WiFi和我', completed: false, day: localDayKey(0), createdAt: Date.now() - 60000 }
         ]
@@ -282,6 +292,112 @@ async function main() {
     assert.equal(desktopLayout.listScrollHeight, desktopLayout.listClientHeight,
         'shifted ink padding must not leak into list.scrollHeight');
 
+    // ---- 6. 桌面端 ··· 按钮、头部 3 天胶囊、行内提交按钮、纯图标历史抽屉与主题设置联动 ----
+    // 6a. hover t1 露出 ··· 且时间戳保持可见，点击开菜单不进编辑
+    const row1Box = await page.locator('#today-drafts-base [data-today-draft-id="t1"]').boundingBox();
+    await page.mouse.move(row1Box.x + row1Box.width / 2, row1Box.y + row1Box.height / 2);
+    await page.waitForTimeout(200);
+    const hoverMoreState = await page.$eval('#today-drafts-base [data-today-draft-id="t1"]', row => ({
+        moreOpacity: Number(getComputedStyle(row.querySelector('[data-today-draft-more]')).opacity),
+        timeOpacity: Number(getComputedStyle(row.querySelector('.today-draft-time')).opacity)
+    }));
+    assert.equal(hoverMoreState.moreOpacity, 1, 'desktop row hover reveals the ··· menu trigger');
+    assert.ok(hoverMoreState.timeOpacity > 0.5, 'inline ··· preserves top-right timestamp visibility');
+
+    await page.click('#today-drafts-base [data-today-draft-id="t1"] [data-today-draft-more]');
+    await page.waitForTimeout(150);
+    assert.equal(await page.evaluate(() => {
+        const menu = document.querySelector('.today-draft-action-menu');
+        return Boolean(menu && !menu.hidden && !document.querySelector('#today-drafts-base [data-today-draft-id="t1"] [data-today-draft-text]'));
+    }), true, 'clicking ··· opens the action menu without entering inline edit');
+    await page.click('#today-drafts-base [data-today-draft-id="t1"] [data-today-draft-more]');
+    await page.waitForTimeout(100);
+
+    // 6b. 头部 3 天胶囊切换昨天与返回今天
+    await page.click('[data-today-day-tab="yest"]');
+    await page.waitForTimeout(200);
+    assert.equal(
+        await page.$eval('#today-drafts-eyebrow', el => el.textContent.includes('yest')),
+        true,
+        'clicking 昨天 capsule switches to yesterday view'
+    );
+    await page.click('[data-today-day-tab="today"]');
+    await page.waitForTimeout(200);
+
+    // 6c. 输入行内 ↵ 提交按钮
+    await page.fill('#today-drafts-input', '通过行内按钮创建草稿');
+    assert.equal(await page.$eval('#today-drafts-form', f => f.classList.contains('has-value')), true);
+    await page.click('#today-drafts-submit');
+    await page.waitForTimeout(250);
+    assert.equal(
+        await page.$$eval('#today-drafts-base [data-today-draft-id]', els => els.some(el => el.textContent.includes('通过行内按钮创建草稿'))),
+        true,
+        'clicking the inline submit button creates a new draft row'
+    );
+
+    // 6d. 纯 SVG 历史按钮（无「归档」字样）+ 只读历史抽屉检索与加入今日
+    const archBtnCheck = await page.$eval('#today-drafts-archive-btn', btn => ({
+        hasSvg: Boolean(btn.querySelector('svg')),
+        text: (btn.textContent || '').trim()
+    }));
+    assert.equal(archBtnCheck.hasSvg, true);
+    assert.equal(archBtnCheck.text.includes('归档'), false, 'archive button must render SVG icon only without visible "归档" label');
+    await page.click('#today-drafts-archive-btn');
+    await page.waitForTimeout(300);
+    assert.equal(await page.$eval('#today-drafts-archive-modal', el => el.hidden), false, 'archive modal opens on icon click');
+    assert.equal(await page.$$eval('#today-drafts-archive-list [data-today-archive-id]', els => els.length), 2);
+    await page.fill('#today-drafts-archive-search', '过往链接');
+    assert.equal(await page.$$eval('#today-drafts-archive-list [data-today-archive-id]', els => els.length), 1);
+    await page.click('#today-drafts-archive-list [data-today-archive-readd="arch-2"]');
+    await page.waitForTimeout(200);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+    assert.equal(await page.$eval('#today-drafts-archive-modal', el => el.hidden), true, 'Escape closes archive modal');
+    assert.equal(
+        await page.$$eval('#today-drafts-base [data-today-draft-id]', els => els.some(el => el.textContent.includes('过往链接参考'))),
+        true,
+        're-adding from history vault inserts draft into today'
+    );
+
+    // 6e. 设置 -> 主题与外观：预览舞台视觉分离、6套搭配联动纸面、高级折叠无裁剪
+    await page.click('#settings-button');
+    await page.waitForTimeout(200);
+    await page.click('[data-settings-tab="appearance"]');
+    await page.waitForTimeout(200);
+    const appearanceCheck = await page.evaluate(() => {
+        const preview = document.querySelector('.settings-appearance-preview');
+        const card = document.querySelector('.settings-bundle-card');
+        const details = document.getElementById('settings-appearance-drafts-details');
+        const label = document.querySelector('.settings-appearance-preview-label');
+        return {
+            previewBg: getComputedStyle(preview).backgroundColor,
+            cardBg: getComputedStyle(card).backgroundColor,
+            previewFontWeight: Number(getComputedStyle(label).fontWeight),
+            hasBadge: Boolean(document.querySelector('.settings-appearance-preview-badge')),
+            hasMiniDraft: Boolean(document.querySelector('.settings-preview-draft-card')),
+            detailsOpenInitially: details.open
+        };
+    });
+    assert.notEqual(appearanceCheck.previewBg, appearanceCheck.cardBg, 'live preview canvas must have distinct background from option cards');
+    assert.ok(appearanceCheck.previewFontWeight >= 700, 'preview title must be bold');
+    assert.equal(appearanceCheck.hasBadge && appearanceCheck.hasMiniDraft, true);
+    assert.equal(appearanceCheck.detailsOpenInitially, false, 'instant drafts paper panel starts folded');
+
+    await page.click('[data-appearance-bundle="sage-forest"]');
+    await page.click('#settings-appearance-drafts-details > summary');
+    await page.waitForTimeout(200);
+    const afterBundle = await page.evaluate(() => ({
+        draftLine: document.documentElement.dataset.draftLine,
+        draftPaper: document.documentElement.dataset.draftPaper,
+        paperBg: getComputedStyle(document.getElementById('today-drafts-base')).backgroundColor,
+        summaryHeight: document.querySelector('#settings-appearance-drafts-details > summary').getBoundingClientRect().height
+    }));
+    assert.equal(afterBundle.draftLine, 'dot');
+    assert.equal(afterBundle.draftPaper, 'sage');
+    assert.ok(afterBundle.summaryHeight >= 34, 'expanded advanced summary must not be clipped');
+    await page.click('#settings-cancel');
+    await page.waitForTimeout(150);
+
     // 移动端 PWA（触摸上下文）：满行末尾不折出空行，且相邻行上沿点击仍能准确命中该行
     const mobileContext = await browser.newContext({
         viewport: { width: 393, height: 852 },
@@ -297,13 +413,18 @@ async function main() {
         const row = document.querySelector('#today-drafts-base [data-today-draft-id="t2"]');
         const disp = row.querySelector('[data-today-draft-text-display]');
         const copy = row.querySelector('[data-today-draft-copy]');
+        const more = row.querySelector('[data-today-draft-more]');
         disp.firstChild.textContent = '即时草稿本也增加链接🔗符号，统一风格，另外文本位置离文本线太远了，不够仿真，正常书写都是靠近文本线的位置书写✍️吧？';
         return {
             copyDisplay: getComputedStyle(copy).display,
-            rowHeight: row.getBoundingClientRect().height
+            moreDisplay: getComputedStyle(more).display,
+            rowHeight: row.getBoundingClientRect().height,
+            overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth
         };
     });
     assert.equal(mobileState.copyDisplay, 'none', 'touch devices must hide the desktop-only copy button from layout');
+    assert.equal(mobileState.moreDisplay, 'none', 'touch devices must hide the desktop-only ··· button from layout');
+    assert.equal(mobileState.overflowX, 0, 'mobile today drafts header + controls must not overflow horizontally');
     assert.equal(mobileState.rowHeight, 132, 'a 3-line draft reaching the right edge on mobile must stay 3 lines (132px), never 4 lines (176px)');
 
     // 点击第二行最顶部 2px 区域仍应进入第二行编辑态（不被第一行负外边距干扰）

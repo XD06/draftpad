@@ -12,7 +12,9 @@ export const DEFAULT_APPEARANCE = Object.freeze({
     annotationColor: 'default',
     calloutStyle: 'default',
     headingStyle: 'default',
-    listStyle: 'default'
+    listStyle: 'default',
+    draftLineStyle: 'default',
+    draftPaperStyle: 'default'
 });
 
 export const ACCENT_PRESETS = Object.freeze({
@@ -208,6 +210,21 @@ export const LIST_STYLE_PRESETS = Object.freeze({
     guide: Object.freeze({ id: 'guide', label: '嵌套引导线' })
 });
 
+export const DRAFT_LINE_STYLE_PRESETS = Object.freeze({
+    default: Object.freeze({ id: 'default', label: '细实线' }),
+    dashed: Object.freeze({ id: 'dashed', label: '细虚线' }),
+    dot: Object.freeze({ id: 'dot', label: '点阵' }),
+    grid: Object.freeze({ id: 'grid', label: '方格' }),
+    blank: Object.freeze({ id: 'blank', label: '素纸无纹' })
+});
+
+export const DRAFT_PAPER_STYLE_PRESETS = Object.freeze({
+    default: Object.freeze({ id: 'default', label: '随主题素卡' }),
+    cream: Object.freeze({ id: 'cream', label: '暖茶奶油纸' }),
+    sage: Object.freeze({ id: 'sage', label: '护眼淡青纸' }),
+    legal: Object.freeze({ id: 'legal', label: '康奈尔装订线' })
+});
+
 export const APPEARANCE_GROUP_REGISTRY = Object.freeze({
     accent: ACCENT_PRESETS,
     drawColor: DRAW_PRESETS,
@@ -215,14 +232,16 @@ export const APPEARANCE_GROUP_REGISTRY = Object.freeze({
     annotationColor: ANNOTATION_PRESETS,
     calloutStyle: CALLOUT_STYLE_PRESETS,
     headingStyle: HEADING_STYLE_PRESETS,
-    listStyle: LIST_STYLE_PRESETS
+    listStyle: LIST_STYLE_PRESETS,
+    draftLineStyle: DRAFT_LINE_STYLE_PRESETS,
+    draftPaperStyle: DRAFT_PAPER_STYLE_PRESETS
 });
 
 export const APPEARANCE_BUNDLES = Object.freeze([
     Object.freeze({
         id: 'amber-classic',
         label: '琥珀经典',
-        subtitle: 'DumbPad 默认原味',
+        subtitle: 'DumbPad 原味 · 细实线素卡',
         appearance: Object.freeze({
             accent: 'default',
             drawColor: 'default',
@@ -230,13 +249,15 @@ export const APPEARANCE_BUNDLES = Object.freeze([
             annotationColor: 'default',
             calloutStyle: 'default',
             headingStyle: 'default',
-            listStyle: 'default'
+            listStyle: 'default',
+            draftLineStyle: 'default',
+            draftPaperStyle: 'default'
         })
     }),
     Object.freeze({
         id: 'calm-study',
         label: '海盐研读',
-        subtitle: '冷静专注 · Notion 风',
+        subtitle: 'Notion 风 · 细虚线素卡',
         appearance: Object.freeze({
             accent: 'blue',
             drawColor: 'cobalt',
@@ -244,13 +265,15 @@ export const APPEARANCE_BUNDLES = Object.freeze([
             annotationColor: 'indigo',
             calloutStyle: 'tint',
             headingStyle: 'bookmark',
-            listStyle: 'guide'
+            listStyle: 'guide',
+            draftLineStyle: 'dashed',
+            draftPaperStyle: 'default'
         })
     }),
     Object.freeze({
         id: 'sage-forest',
         label: '鼠尾草护眼',
-        subtitle: '柔和自然 · 久读不累',
+        subtitle: '柔和自然 · 点阵淡青纸',
         appearance: Object.freeze({
             accent: 'sage',
             drawColor: 'teal',
@@ -258,13 +281,15 @@ export const APPEARANCE_BUNDLES = Object.freeze([
             annotationColor: 'teal',
             calloutStyle: 'tint',
             headingStyle: 'underline',
-            listStyle: 'tinted'
+            listStyle: 'tinted',
+            draftLineStyle: 'dot',
+            draftPaperStyle: 'sage'
         })
     }),
     Object.freeze({
         id: 'warm-paper',
         label: '落日暖茶',
-        subtitle: '温润纸感 · 无冷蓝刺激',
+        subtitle: '温润纸感 · 奶油实线纸',
         appearance: Object.freeze({
             accent: 'default',
             drawColor: 'amber',
@@ -272,13 +297,15 @@ export const APPEARANCE_BUNDLES = Object.freeze([
             annotationColor: 'amber',
             calloutStyle: 'quote',
             headingStyle: 'section',
-            listStyle: 'tinted'
+            listStyle: 'tinted',
+            draftLineStyle: 'default',
+            draftPaperStyle: 'cream'
         })
     }),
     Object.freeze({
         id: 'mist-lavender',
         label: '柔雾暮紫',
-        subtitle: '雅致层次 · 重点分明',
+        subtitle: '雅致层次 · 细虚线素卡',
         appearance: Object.freeze({
             accent: 'plum',
             drawColor: 'cobalt',
@@ -286,13 +313,15 @@ export const APPEARANCE_BUNDLES = Object.freeze([
             annotationColor: 'berry',
             calloutStyle: 'quote',
             headingStyle: 'diamond',
-            listStyle: 'tinted'
+            listStyle: 'tinted',
+            draftLineStyle: 'dashed',
+            draftPaperStyle: 'default'
         })
     }),
     Object.freeze({
         id: 'nordic-slate',
         label: '极简水墨',
-        subtitle: '低噪中性 · 标注点睛',
+        subtitle: '低噪中性 · 极淡方格纸',
         appearance: Object.freeze({
             accent: 'slate',
             drawColor: 'teal',
@@ -300,7 +329,9 @@ export const APPEARANCE_BUNDLES = Object.freeze([
             annotationColor: 'default',
             calloutStyle: 'default',
             headingStyle: 'underline',
-            listStyle: 'geometric'
+            listStyle: 'geometric',
+            draftLineStyle: 'grid',
+            draftPaperStyle: 'default'
         })
     })
 ]);
@@ -320,6 +351,8 @@ export function findMatchingBundleId(appearance) {
         && bundle.appearance.calloutStyle === norm.calloutStyle
         && bundle.appearance.headingStyle === norm.headingStyle
         && bundle.appearance.listStyle === norm.listStyle
+        && bundle.appearance.draftLineStyle === norm.draftLineStyle
+        && bundle.appearance.draftPaperStyle === norm.draftPaperStyle
     ));
     return hit ? hit.id : 'custom';
 }
@@ -360,7 +393,9 @@ export function normalizeAppearanceSettings(raw) {
         annotationColor: normalizePresetId(ANNOTATION_PRESETS, src.annotationColor),
         calloutStyle: normalizePresetId(CALLOUT_STYLE_PRESETS, src.calloutStyle),
         headingStyle: normalizePresetId(HEADING_STYLE_PRESETS, src.headingStyle),
-        listStyle: normalizePresetId(LIST_STYLE_PRESETS, src.listStyle)
+        listStyle: normalizePresetId(LIST_STYLE_PRESETS, src.listStyle),
+        draftLineStyle: normalizePresetId(DRAFT_LINE_STYLE_PRESETS, src.draftLineStyle),
+        draftPaperStyle: normalizePresetId(DRAFT_PAPER_STYLE_PRESETS, src.draftPaperStyle)
     };
 }
 
@@ -372,7 +407,9 @@ export function serializeAppearanceKey(appearance) {
 const LAYOUT_STYLE_ATTRS = Object.freeze([
     ['calloutStyle', 'data-callout-style'],
     ['headingStyle', 'data-heading-style'],
-    ['listStyle', 'data-list-style']
+    ['listStyle', 'data-list-style'],
+    ['draftLineStyle', 'data-draft-line'],
+    ['draftPaperStyle', 'data-draft-paper']
 ]);
 
 export function getPresetLabel(group, id) {

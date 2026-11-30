@@ -1,5 +1,10 @@
 /* Instant drafts deliberately use a continuous writing surface rather than cards. */
 .today-drafts-view {
+    --draft-paper-bg: color-mix(in srgb, var(--header-bg) 84%, var(--bg-color));
+    --draft-paper-border: color-mix(in srgb, var(--border-color) 88%, transparent);
+    --draft-rule-color: color-mix(in srgb, var(--muted-text) 38%, transparent);
+    --draft-grid-sub-color: color-mix(in srgb, var(--muted-text) 16%, transparent);
+    --draft-margin-line: rgba(220, 76, 76, 0.36);
     width: min(100%, 820px);
     min-height: calc(100vh - 98px);
     margin: 0 auto;
@@ -11,25 +16,117 @@
 .today-drafts-sheet {
     min-height: min(620px, calc(100vh - 122px));
     padding: 26px 36px 20px;
-    border: 1px solid color-mix(in srgb, var(--border-color) 88%, transparent);
+    border: 1px solid var(--draft-paper-border);
     border-radius: 1rem;
-    background-color: color-mix(in srgb, var(--header-bg) 84%, var(--bg-color));
+    background-color: var(--draft-paper-bg);
     box-shadow: 0 10px 30px rgba(15, 23, 42, 0.045);
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
 }
 
+html[data-draft-paper="cream"] .today-drafts-view {
+    --draft-paper-bg: #fbf7ee;
+    --draft-paper-border: rgba(180, 145, 92, 0.32);
+    --draft-rule-color: rgba(162, 128, 78, 0.28);
+    --draft-grid-sub-color: rgba(162, 128, 78, 0.12);
+}
+
+html[data-theme="dark"][data-draft-paper="cream"] .today-drafts-view {
+    --draft-paper-bg: #28241d;
+    --draft-paper-border: rgba(214, 178, 120, 0.22);
+    --draft-rule-color: rgba(218, 188, 138, 0.22);
+    --draft-grid-sub-color: rgba(218, 188, 138, 0.09);
+}
+
+html[data-draft-paper="sage"] .today-drafts-view {
+    --draft-paper-bg: #f1f7f2;
+    --draft-paper-border: rgba(74, 128, 96, 0.26);
+    --draft-rule-color: rgba(66, 120, 88, 0.24);
+    --draft-grid-sub-color: rgba(66, 120, 88, 0.10);
+}
+
+html[data-theme="dark"][data-draft-paper="sage"] .today-drafts-view {
+    --draft-paper-bg: #1d2822;
+    --draft-paper-border: rgba(116, 182, 142, 0.22);
+    --draft-rule-color: rgba(132, 198, 158, 0.21);
+    --draft-grid-sub-color: rgba(132, 198, 158, 0.09);
+}
+
+html[data-draft-paper="legal"] .today-drafts-view {
+    --draft-paper-bg: #fdf9e6;
+    --draft-paper-border: rgba(182, 154, 72, 0.34);
+    --draft-rule-color: rgba(96, 136, 196, 0.32);
+    --draft-grid-sub-color: rgba(96, 136, 196, 0.13);
+    --draft-margin-line: rgba(220, 76, 76, 0.36);
+}
+
+html[data-theme="dark"][data-draft-paper="legal"] .today-drafts-view {
+    --draft-paper-bg: #2b2719;
+    --draft-paper-border: rgba(210, 180, 96, 0.24);
+    --draft-rule-color: rgba(128, 168, 224, 0.24);
+    --draft-grid-sub-color: rgba(128, 168, 224, 0.09);
+    --draft-margin-line: rgba(248, 113, 113, 0.34);
+}
+
+/* 康奈尔装订双红线画在卡片左外边距槽，绝不切入正文或换行文字。 */
+html[data-draft-paper="legal"] .today-drafts-sheet::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 26px;
+    width: 4px;
+    border-left: 1px solid var(--draft-margin-line);
+    border-right: 1px solid var(--draft-margin-line);
+    pointer-events: none;
+}
+
+@media (max-width: 980px) {
+    html[data-draft-paper="legal"] .today-drafts-sheet {
+        padding-left: 26px;
+    }
+
+    html[data-draft-paper="legal"] .today-drafts-sheet::before {
+        left: 10px;
+    }
+}
+
 .today-drafts-header {
     display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 20px;
+    flex-direction: column;
+    gap: 5px;
     margin: 0;
     padding: 0 0 4px;
     border-bottom: 0;
     background: transparent;
     box-shadow: none;
+}
+
+.today-drafts-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.today-drafts-meta {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 7px;
+    color: var(--muted-text);
+    font-size: 12px;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.today-drafts-sub-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    flex-wrap: wrap;
 }
 
 /* 当前页日期做成标题右下角的下标小字，不占独立行、不抢标题的视觉重量。 */
@@ -59,6 +156,13 @@ button.today-drafts-eyebrow {
     -webkit-tap-highlight-color: transparent;
 }
 
+span.today-drafts-eyebrow {
+    display: inline-block;
+    padding: 10px 8px;
+    margin: -10px -8px -10px -1px;
+    box-sizing: border-box;
+}
+
 button.today-drafts-eyebrow:not([disabled]) {
     cursor: pointer;
 }
@@ -82,20 +186,79 @@ button.today-drafts-eyebrow:not([disabled]):active {
 }
 
 .today-drafts-subtitle {
-    margin: 6px 0 0;
+    margin: 0;
     color: color-mix(in srgb, var(--muted-text) 82%, transparent);
-    font-size: 12px;
-    line-height: 1.45;
+    font-size: 11.5px;
+    line-height: 1.35;
 }
 
-.today-drafts-status {
+/* 所有切换胶囊显式固定 inline-flex + height，避免翻页克隆层用 <span> 时折叠为 inline 行高、文字上浮。 */
+.today-day-pills {
     display: inline-flex;
-    min-height: 36px;
+    flex: 0 0 auto;
     align-items: center;
-    gap: 7px;
+    padding: 2px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--border-color) 85%, transparent);
+    background: color-mix(in srgb, var(--bg-color) 62%, transparent);
+    box-sizing: border-box;
+}
+
+.today-day-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 22px;
+    min-height: 22px;
+    padding: 0 8px;
+    box-sizing: border-box;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
     color: var(--muted-text);
-    font-size: 12px;
-    white-space: nowrap;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 550;
+    line-height: 1;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.today-day-pill:hover {
+    color: var(--text-color);
+}
+
+.today-day-pill.is-active {
+    background: color-mix(in srgb, var(--primary-color) 15%, var(--header-bg));
+    color: var(--primary-color);
+    font-weight: 650;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary-color) 28%, transparent);
+}
+
+.today-drafts-archive-btn {
+    display: inline-flex;
+    flex: 0 0 auto;
+    width: 26px;
+    height: 26px;
+    box-sizing: border-box;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 1px solid color-mix(in srgb, var(--border-color) 86%, transparent);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--bg-color) 56%, transparent);
+    color: var(--muted-text);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.today-drafts-archive-btn:hover,
+.today-drafts-archive-btn:focus-visible {
+    border-color: color-mix(in srgb, var(--primary-color) 42%, var(--border-color));
+    background: color-mix(in srgb, var(--primary-color) 11%, transparent);
+    color: var(--primary-color);
 }
 
 .today-draft-row:focus-within,
@@ -181,6 +344,49 @@ button.today-drafts-eyebrow:not([disabled]):active {
     overflow-wrap: anywhere;
 }
 
+.today-drafts-input-row > textarea {
+    padding-right: 34px;
+}
+
+.today-drafts-submit {
+    position: absolute;
+    right: 2px;
+    bottom: 10px;
+    z-index: 2;
+    display: inline-flex;
+    width: 26px;
+    height: 26px;
+    box-sizing: border-box;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: color-mix(in srgb, var(--muted-text) 78%, transparent);
+    cursor: pointer;
+    opacity: 0.42;
+    -webkit-tap-highlight-color: transparent;
+    transition: opacity 140ms ease, background-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+
+.today-drafts-input-row.has-value .today-drafts-submit,
+.today-drafts-submit:focus-visible {
+    opacity: 1;
+    background: color-mix(in srgb, var(--primary-color) 15%, transparent);
+    color: var(--primary-color);
+}
+
+.today-drafts-submit:hover {
+    opacity: 1;
+    background: color-mix(in srgb, var(--primary-color) 20%, transparent);
+    color: var(--primary-color);
+}
+
+.today-drafts-submit:active {
+    transform: scale(0.94);
+}
+
 .today-drafts-writing-area {
     display: flex;
     min-height: 250px;
@@ -194,13 +400,68 @@ button.today-drafts-eyebrow:not([disabled]):active {
             to bottom,
             transparent 0,
             transparent 43px,
-            color-mix(in srgb, var(--muted-text) 38%, transparent) 43px,
-            color-mix(in srgb, var(--muted-text) 38%, transparent) 44px
+            var(--draft-rule-color, color-mix(in srgb, var(--muted-text) 38%, transparent)) 43px,
+            var(--draft-rule-color, color-mix(in srgb, var(--muted-text) 38%, transparent)) 44px
         ),
         radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--muted-text) 8%, transparent) 0.5px, transparent 0.8px),
         radial-gradient(circle at 6px 5px, color-mix(in srgb, var(--muted-text) 4%, transparent) 0.45px, transparent 0.7px);
     background-size: 100% 44px, 9px 9px, 13px 13px;
     background-attachment: scroll;
+}
+
+/* 非默认文本线风格：5 类（实线 default / 虚线 dashed / 点阵 dot / 方格 grid / 素纸 blank），
+   统一与轻量纸背共用同一套底纹，确保 44px 行节奏零偏移。 */
+html[data-draft-line="dashed"] .today-drafts-writing-area,
+html[data-draft-line="dashed"] .today-drafts-flip-layer.is-lite {
+    background-image:
+        conic-gradient(from 180deg at 5px 43px, var(--draft-rule-color) 0 90deg, transparent 90deg 360deg),
+        radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--muted-text) 8%, transparent) 0.5px, transparent 0.8px),
+        radial-gradient(circle at 6px 5px, color-mix(in srgb, var(--muted-text) 4%, transparent) 0.45px, transparent 0.7px);
+    background-size: 9px 44px, 9px 9px, 13px 13px;
+}
+
+html[data-draft-line="dot"] .today-drafts-writing-area,
+html[data-draft-line="dot"] .today-drafts-flip-layer.is-lite {
+    background-image:
+        radial-gradient(circle at 1px 43px, var(--draft-rule-color) 1.05px, transparent 1.35px),
+        radial-gradient(circle at 1px 21px, var(--draft-grid-sub-color) 0.9px, transparent 1.15px),
+        radial-gradient(circle at 6px 5px, color-mix(in srgb, var(--muted-text) 4%, transparent) 0.45px, transparent 0.7px);
+    background-size: 22px 44px, 22px 44px, 13px 13px;
+}
+
+html[data-draft-line="grid"] .today-drafts-writing-area,
+html[data-draft-line="grid"] .today-drafts-flip-layer.is-lite {
+    background-image:
+        repeating-linear-gradient(
+            to bottom,
+            transparent 0,
+            transparent 43px,
+            var(--draft-rule-color) 43px,
+            var(--draft-rule-color) 44px
+        ),
+        repeating-linear-gradient(
+            to bottom,
+            transparent 0,
+            transparent 21px,
+            var(--draft-grid-sub-color) 21px,
+            var(--draft-grid-sub-color) 22px
+        ),
+        repeating-linear-gradient(
+            to right,
+            var(--draft-grid-sub-color) 0,
+            var(--draft-grid-sub-color) 1px,
+            transparent 1px,
+            transparent 22px
+        );
+    background-size: 100% 44px, 100% 44px, 22px 44px;
+}
+
+html[data-draft-line="blank"] .today-drafts-writing-area,
+html[data-draft-line="blank"] .today-drafts-flip-layer.is-lite {
+    background-image:
+        radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--muted-text) 7%, transparent) 0.5px, transparent 0.8px),
+        radial-gradient(circle at 6px 5px, color-mix(in srgb, var(--muted-text) 3.5%, transparent) 0.45px, transparent 0.7px);
+    background-size: 9px 9px, 13px 13px;
 }
 
 /* 一条草稿比整页还高（粘贴长文）时不再把内容吞掉：这一页允许纵向滚动兜底。
@@ -276,14 +537,14 @@ button.today-drafts-eyebrow:not([disabled]):active {
 
 /* 超长页的轻量纸背不复制正文节点，但保留与正面一致的纸纹。 */
 .today-drafts-flip-layer.is-lite {
-    background-color: color-mix(in srgb, var(--header-bg) 84%, var(--bg-color));
+    background-color: var(--draft-paper-bg, color-mix(in srgb, var(--header-bg) 84%, var(--bg-color)));
     background-image:
         repeating-linear-gradient(
             to bottom,
             transparent 0,
             transparent 43px,
-            color-mix(in srgb, var(--muted-text) 38%, transparent) 43px,
-            color-mix(in srgb, var(--muted-text) 38%, transparent) 44px
+            var(--draft-rule-color, color-mix(in srgb, var(--muted-text) 38%, transparent)) 43px,
+            var(--draft-rule-color, color-mix(in srgb, var(--muted-text) 38%, transparent)) 44px
         ),
         radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--muted-text) 8%, transparent) 0.5px, transparent 0.8px),
         radial-gradient(circle at 6px 5px, color-mix(in srgb, var(--muted-text) 4%, transparent) 0.45px, transparent 0.7px);
@@ -491,8 +752,10 @@ button.today-drafts-eyebrow:not([disabled]):active {
     cursor: default;
 }
 
-.today-drafts-page.is-history {
-    opacity: 0.92;
+.today-drafts-page.is-history .today-drafts-list,
+.today-drafts-page.is-history .today-drafts-eyebrow,
+.today-drafts-page.is-history .today-drafts-meta {
+    opacity: 0.9;
 }
 
 .today-draft-check {
@@ -546,9 +809,18 @@ button.today-drafts-eyebrow:not([disabled]):active {
 }
 
 .today-draft-row.is-completed .today-draft-text {
-    color: var(--muted-text);
+    color: color-mix(in srgb, var(--muted-text) 78%, transparent);
     text-decoration: line-through;
     text-decoration-thickness: 1px;
+    text-decoration-color: color-mix(in srgb, var(--muted-text) 62%, transparent);
+}
+
+.today-draft-row.is-completed .today-draft-check input:checked + span {
+    opacity: 0.78;
+}
+
+.today-draft-row.is-completed .today-draft-time {
+    opacity: 0.68;
 }
 
 .today-draft-text {
@@ -680,6 +952,58 @@ textarea.today-draft-text {
    避免正文从时间戳底下穿过。 */
 .today-draft-row:has(textarea) .today-draft-time {
     opacity: 0;
+}
+
+/* 桌面端悬停「···」操作触发器：紧跟复制按钮之后落在正文末尾（margin-left 越过
+   前面零占位的 copy 按钮，margin-right: -48px 抵消自身全部占位），满行绝不折出空行，
+   也不占右上角翻页边缘热区；触摸端完全隐藏（长按归菜单）。 */
+.today-draft-more {
+    display: inline-flex;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    margin-left: 26px;
+    margin-right: -48px;
+    vertical-align: middle;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: color-mix(in srgb, var(--muted-text) 88%, var(--text-color));
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .today-draft-row:hover .today-draft-more,
+    .today-draft-row.is-menu-target .today-draft-more,
+    .today-draft-more:focus-visible {
+        opacity: 1;
+        pointer-events: auto;
+    }
+}
+
+.today-draft-more:hover {
+    background: color-mix(in srgb, var(--muted-text) 14%, transparent);
+    color: var(--text-color);
+}
+
+.today-draft-row.is-menu-target .today-draft-more {
+    background: color-mix(in srgb, var(--primary-color) 14%, transparent);
+    color: var(--primary-color);
+}
+
+@media (hover: none), (pointer: coarse) {
+    .today-draft-more {
+        display: none;
+    }
 }
 
 /* 行尾复制按钮：inline 跟在正文末尾（正是「每条待办的尾部位置」），平时隐藏且
@@ -1102,5 +1426,258 @@ body.clipboard-import-open {
 @media (prefers-reduced-motion: reduce) {
     .selection-menu.typora-selection-menu.today-draft-action-menu {
         animation: none;
+    }
+}
+
+/* ================= 过往只读记录抽屉弹窗 ================= */
+.today-drafts-archive-dialog {
+    position: fixed;
+    z-index: 3100;
+    inset: 0;
+    display: grid;
+    padding: 20px;
+    place-items: center;
+    background: rgba(15, 23, 42, 0.38);
+    backdrop-filter: blur(5px);
+    -webkit-backdrop-filter: blur(5px);
+}
+
+.today-drafts-archive-dialog[hidden] {
+    display: none;
+}
+
+.today-drafts-archive-panel {
+    width: min(100%, 620px);
+    max-height: min(760px, calc(100dvh - 40px));
+    display: flex;
+    flex-direction: column;
+    padding: 20px 22px 18px;
+    border: 1px solid color-mix(in srgb, var(--border-color) 84%, transparent);
+    border-radius: 14px;
+    background: var(--modal-bg, var(--header-bg));
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.24);
+    box-sizing: border-box;
+    overflow: hidden;
+}
+
+.today-drafts-archive-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.today-drafts-archive-header p {
+    margin: 0 0 4px;
+    color: var(--primary-color);
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: 0.08em;
+    line-height: 1;
+}
+
+.today-drafts-archive-header h2 {
+    margin: 0;
+    color: var(--text-color);
+    font-size: 18px;
+    font-weight: 650;
+    line-height: 1.25;
+}
+
+.today-drafts-archive-header span {
+    display: block;
+    margin-top: 4px;
+    color: var(--muted-text);
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.today-drafts-archive-close {
+    display: inline-flex;
+    width: 34px;
+    height: 34px;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted-text);
+    cursor: pointer;
+}
+
+.today-drafts-archive-close:hover,
+.today-drafts-archive-close:focus-visible {
+    background: color-mix(in srgb, var(--primary-color) 10%, transparent);
+    color: var(--primary-color);
+}
+
+.today-drafts-archive-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+#today-drafts-archive-search {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 9px;
+    outline: none;
+    background: color-mix(in srgb, var(--bg-color) 72%, transparent);
+    color: var(--text-color);
+    font: inherit;
+    font-size: 13.5px;
+    box-sizing: border-box;
+}
+
+#today-drafts-archive-search:focus {
+    border-color: var(--primary-color);
+    box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.12);
+}
+
+.today-drafts-archive-count {
+    flex: 0 0 auto;
+    color: var(--muted-text);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.today-drafts-archive-list {
+    flex: 1 1 auto;
+    min-height: 160px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-right: 2px;
+}
+
+.today-draft-archive-item {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 13px;
+    border: 1px solid color-mix(in srgb, var(--border-color) 85%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--bg-color) 62%, transparent);
+}
+
+.today-draft-archive-item-body {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.today-draft-archive-item-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 4px;
+    color: var(--muted-text);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+}
+
+.today-draft-archive-badge {
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--primary-color) 12%, transparent);
+    color: var(--primary-color);
+    font-size: 10.5px;
+    font-weight: 600;
+}
+
+.today-draft-archive-item-text {
+    color: var(--text-color);
+    font-family: "DumbPad Reading", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 14.5px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.today-draft-archive-item.is-completed .today-draft-archive-item-text {
+    color: color-mix(in srgb, var(--muted-text) 82%, transparent);
+    text-decoration: line-through;
+}
+
+.today-draft-archive-item-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+}
+
+.today-draft-archive-action {
+    min-height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-color);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.today-draft-archive-action:hover,
+.today-draft-archive-action:focus-visible {
+    border-color: color-mix(in srgb, var(--primary-color) 40%, var(--border-color));
+    color: var(--primary-color);
+}
+
+.today-draft-archive-action.is-primary {
+    border-color: color-mix(in srgb, var(--primary-color) 36%, var(--border-color));
+    background: color-mix(in srgb, var(--primary-color) 10%, transparent);
+    color: var(--primary-color);
+    font-weight: 600;
+}
+
+.today-drafts-archive-empty {
+    padding: 36px 16px;
+    text-align: center;
+    color: var(--muted-text);
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+.today-drafts-archive-retry {
+    margin-top: 10px;
+    min-height: 32px;
+    padding: 0 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--primary-color);
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+}
+
+@media (max-width: 640px) {
+    .today-drafts-archive-dialog {
+        padding: 12px;
+        place-items: end center;
+    }
+
+    .today-drafts-archive-panel {
+        max-height: calc(100dvh - 24px);
+        padding: 18px 16px;
+    }
+
+    .today-draft-archive-item {
+        flex-direction: column;
+    }
+
+    .today-draft-archive-item-actions {
+        width: 100%;
+        justify-content: flex-end;
     }
 }

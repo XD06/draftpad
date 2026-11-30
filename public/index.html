@@ -44,6 +44,12 @@
                     if (app.listStyle && app.listStyle !== 'default') {
                         document.documentElement.setAttribute('data-list-style', String(app.listStyle));
                     }
+                    if (app.draftLineStyle && app.draftLineStyle !== 'default') {
+                        document.documentElement.setAttribute('data-draft-line', String(app.draftLineStyle));
+                    }
+                    if (app.draftPaperStyle && app.draftPaperStyle !== 'default') {
+                        document.documentElement.setAttribute('data-draft-paper', String(app.draftPaperStyle));
+                    }
                     const key = [
                         app.accent || 'default',
                         app.drawColor || 'default',
@@ -578,12 +584,22 @@
             <div id="today-drafts-pager" class="today-drafts-pager">
                 <div id="today-drafts-base" class="today-drafts-sheet today-drafts-page">
                     <div class="today-drafts-header">
-                        <div>
+                        <div class="today-drafts-title-row">
                             <h2>即时草稿<button type="button" class="today-drafts-eyebrow" id="today-drafts-eyebrow">TODAY</button></h2>
-                            <p class="today-drafts-subtitle">保留最近 3 天 · 左右滑动翻页 · 长按草稿操作</p>
+                            <div class="today-drafts-meta">
+                                <span id="today-drafts-count" aria-live="polite">用完即走</span>
+                                <button type="button" class="today-drafts-archive-btn" id="today-drafts-archive-btn" aria-label="查看过往只读记录" title="查看过往只读记录">
+                                    <svg class="icon" viewBox="0 0 1024 1024" width="16" height="16" aria-hidden="true" focusable="false"><path d="M105.472 347.875556l-39.082667 46.904888 39.082667-62.549333L480.711111 566.784c16.696889 9.756444 45.824 9.756444 62.549333 0l375.239112-234.552889 39.082666 62.549333-39.082666-46.904888 39.082666-46.904889-39.082666 62.549333-375.239112-234.524444c-16.696889-9.784889-45.852444-9.756444-62.549333 0L105.472 363.52l-39.082667-62.549333 39.082667 46.904889z m-39.082667 46.904888c-31.601778-27.192889-31.658667-66.56 0-93.809777l375.239111-242.346667c40.049778-21.020444 100.579556-21.077333 140.714667 0l375.239111 242.346667c31.601778 27.221333 31.658667 66.56 0 93.809777l-375.239111 242.346667c-40.049778 21.020444-100.579556 21.077333-140.714667 0l-375.239111-242.346667z m-7.822222 70.371556c-23.352889 29.582222-20.906667 65.450667 7.822222 93.809778l375.239111 242.346666c40.163556 20.935111 100.636444 20.878222 140.714667 0l375.239111-242.346666c28.757333-28.416 31.118222-64.256 7.822222-93.809778-3.072 2.673778-5.461333 5.290667-7.822222 7.822222l-375.239111 242.346667c-40.078222 20.963556-100.551111 20.992-140.714667 0l-375.239111-242.346667c-2.360889-2.56-4.750222-5.176889-7.822222-7.822222z m0 164.181333c-23.352889 29.582222-20.906667 65.450667 7.822222 93.809778l375.239111 242.346667c40.163556 20.935111 100.636444 20.878222 140.714667 0l375.239111-242.346667c28.757333-28.387556 31.118222-64.256 7.822222-93.809778-3.072 2.645333-5.461333 5.262222-7.822222 7.793778L582.343111 879.502222c-40.078222 20.935111-100.551111 20.963556-140.714667 0L66.389333 637.127111c-2.360889-2.531556-4.750222-5.148444-7.822222-7.793778z" fill="currentColor"></path></svg>
+                                </button>
+                            </div>
                         </div>
-                        <div class="today-drafts-status">
-                            <span id="today-drafts-count" aria-live="polite">用完即走</span>
+                        <div class="today-drafts-sub-row">
+                            <p class="today-drafts-subtitle">近 3 天 · 滑页/长按操作</p>
+                            <div class="today-day-pills" id="today-drafts-day-pills" role="group" aria-label="切换近 3 天日期">
+                                <button type="button" class="today-day-pill" data-today-day-tab="2d" aria-pressed="false">前天</button>
+                                <button type="button" class="today-day-pill" data-today-day-tab="yest" aria-pressed="false">昨天</button>
+                                <button type="button" class="today-day-pill is-active" data-today-day-tab="today" aria-pressed="true">今天</button>
+                            </div>
                         </div>
                     </div>
                     <div id="today-drafts-writing-area" class="today-drafts-writing-area">
@@ -591,6 +607,12 @@
                         <form id="today-drafts-form" class="today-drafts-input-row">
                             <span class="today-drafts-input-marker" aria-hidden="true">+</span>
                             <textarea id="today-drafts-input" rows="1" placeholder="写下一件现在要做的事" aria-label="新增即时草稿" autocomplete="off"></textarea>
+                            <button type="submit" id="today-drafts-submit" class="today-drafts-submit" aria-label="提交草稿" title="提交（Enter · Shift+Enter 换行）">
+                                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">
+                                    <polyline points="9 10 4 15 9 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></polyline>
+                                    <path d="M20 4v7a4 4 0 0 1-4 4H4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+                                </svg>
+                            </button>
                         </form>
                     </div>
                 </div>
@@ -603,6 +625,26 @@
                 </div>
             </div>
         </section>
+
+        <div id="today-drafts-archive-modal" class="today-drafts-archive-dialog" role="presentation" hidden>
+            <section class="today-drafts-archive-panel" role="dialog" aria-modal="true" aria-labelledby="today-drafts-archive-title">
+                <div class="today-drafts-archive-header">
+                    <div>
+                        <p>HISTORY VAULT</p>
+                        <h2 id="today-drafts-archive-title">过往只读记录</h2>
+                        <span>滑出最近 3 天窗口的记录永久保留于此，可检索、复制或重新加入今日</span>
+                    </div>
+                    <button class="today-drafts-archive-close" type="button" data-today-archive-close aria-label="关闭过往只读记录" title="关闭">
+                        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path></svg>
+                    </button>
+                </div>
+                <div class="today-drafts-archive-toolbar">
+                    <input id="today-drafts-archive-search" type="search" placeholder="搜索历史内容或日期 (YYYY-MM-DD)…" aria-label="筛选过往记录" autocomplete="off">
+                    <span id="today-drafts-archive-count" class="today-drafts-archive-count" aria-live="polite">0 条</span>
+                </div>
+                <div id="today-drafts-archive-list" class="today-drafts-archive-list" role="region" aria-label="过往草稿列表"></div>
+            </section>
+        </div>
 
         <div id="clipboard-import-dialog" class="clipboard-import-dialog" role="presentation" hidden>
             <section class="clipboard-import-panel" role="dialog" aria-modal="true" aria-labelledby="clipboard-import-title">
@@ -1051,7 +1093,13 @@
                         <div class="settings-tab-panel" data-settings-pane="appearance" hidden>
                             <div id="settings-appearance-section" class="settings-appearance-section">
                                 <div class="settings-appearance-preview" aria-live="polite">
-                                    <div class="settings-appearance-preview-label">即时效果预览（点选下方搭配或微调，Save 后持久化）</div>
+                                    <div class="settings-appearance-preview-head">
+                                        <span class="settings-appearance-preview-label">
+                                            <span>即时效果预览</span>
+                                            <span class="settings-appearance-preview-badge">实时预览 · 非选项</span>
+                                        </span>
+                                        <span class="settings-appearance-preview-hint">点选下方搭配或微调，Save 后持久化</span>
+                                    </div>
                                     <div class="settings-appearance-preview-row">
                                         <span class="settings-preview-accent-chip">强调色</span>
                                         <span class="settings-preview-task-pair" aria-hidden="true">
@@ -1084,11 +1132,21 @@
                                             <span class="settings-preview-callout-text">备注提示块</span>
                                         </span>
                                     </div>
+                                    <div class="settings-preview-draft-card" aria-hidden="true">
+                                        <div class="settings-preview-draft-head">
+                                            <strong>即时草稿纸面预览</strong>
+                                            <span>TODAY</span>
+                                        </div>
+                                        <div class="settings-preview-draft-line">
+                                            <span class="settings-preview-draft-box"></span>
+                                            <span>文本贴线书写，配合不同纸质与线条</span>
+                                        </div>
+                                    </div>
                                 </div>
                                 <div class="settings-appearance-scroll">
                                     <div class="settings-appearance-block">
                                         <div class="settings-appearance-block-head">
-                                            <span class="settings-section-kicker">推荐主题搭配（一键套用）</span>
+                                            <span class="settings-section-kicker">推荐主题搭配（一键套用含草稿纸面）</span>
                                             <span class="settings-appearance-current" data-appearance-bundle-status>琥珀经典</span>
                                         </div>
                                         <div class="settings-bundle-grid" role="group" aria-label="推荐主题搭配">
@@ -1103,7 +1161,7 @@
                                                         <span class="settings-swatch-dot is-mini" style="--swatch-light:#E74C3C;--swatch-dark:#E74C3C;"></span>
                                                     </span>
                                                 </div>
-                                                <span class="settings-bundle-sub">DumbPad 默认原味</span>
+                                                <span class="settings-bundle-sub">DumbPad 原味 · 细实线素卡</span>
                                             </button>
                                             <button type="button" class="settings-bundle-card" aria-pressed="false"
                                                 data-appearance-bundle="calm-study">
@@ -1116,7 +1174,7 @@
                                                         <span class="settings-swatch-dot is-mini" style="--swatch-light:#4F46E5;--swatch-dark:#818CF8;"></span>
                                                     </span>
                                                 </div>
-                                                <span class="settings-bundle-sub">冷静专注 · Notion 风</span>
+                                                <span class="settings-bundle-sub">Notion 风 · 细虚线素卡</span>
                                             </button>
                                             <button type="button" class="settings-bundle-card" aria-pressed="false"
                                                 data-appearance-bundle="sage-forest">
@@ -1129,7 +1187,7 @@
                                                         <span class="settings-swatch-dot is-mini" style="--swatch-light:#0F766E;--swatch-dark:#2DD4BF;"></span>
                                                     </span>
                                                 </div>
-                                                <span class="settings-bundle-sub">柔和自然 · 久读不累</span>
+                                                <span class="settings-bundle-sub">柔和自然 · 点阵淡青纸</span>
                                             </button>
                                             <button type="button" class="settings-bundle-card" aria-pressed="false"
                                                 data-appearance-bundle="warm-paper">
@@ -1142,7 +1200,7 @@
                                                         <span class="settings-swatch-dot is-mini" style="--swatch-light:#EA580C;--swatch-dark:#FB923C;"></span>
                                                     </span>
                                                 </div>
-                                                <span class="settings-bundle-sub">温润纸感 · 无冷蓝刺激</span>
+                                                <span class="settings-bundle-sub">温润纸感 · 奶油实线纸</span>
                                             </button>
                                             <button type="button" class="settings-bundle-card" aria-pressed="false"
                                                 data-appearance-bundle="mist-lavender">
@@ -1155,7 +1213,7 @@
                                                         <span class="settings-swatch-dot is-mini" style="--swatch-light:#DB2777;--swatch-dark:#F472B6;"></span>
                                                     </span>
                                                 </div>
-                                                <span class="settings-bundle-sub">雅致层次 · 重点分明</span>
+                                                <span class="settings-bundle-sub">雅致层次 · 细虚线素卡</span>
                                             </button>
                                             <button type="button" class="settings-bundle-card" aria-pressed="false"
                                                 data-appearance-bundle="nordic-slate">
@@ -1168,7 +1226,7 @@
                                                         <span class="settings-swatch-dot is-mini" style="--swatch-light:#E74C3C;--swatch-dark:#E74C3C;"></span>
                                                     </span>
                                                 </div>
-                                                <span class="settings-bundle-sub">低噪中性 · 标注点睛</span>
+                                                <span class="settings-bundle-sub">低噪中性 · 极淡方格纸</span>
                                             </button>
                                         </div>
                                     </div>
@@ -1281,6 +1339,100 @@
                                                     <button type="button" class="settings-swatch-btn settings-style-chip" aria-pressed="false"
                                                         data-appearance-group="listStyle" data-appearance-value="guide">
                                                         <span>嵌套引导线</span>
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </details>
+
+                                    <details id="settings-appearance-drafts-details" class="settings-cloud-advanced settings-appearance-advanced">
+                                        <summary>
+                                            <span class="settings-appearance-advanced-lead">
+                                                <svg class="settings-appearance-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                                                    stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+                                                    stroke-linejoin="round" aria-hidden="true">
+                                                    <path d="M9 6l6 6l-6 6" />
+                                                </svg>
+                                                <span>即时草稿纸面样式（高级）</span>
+                                            </span>
+                                            <span class="settings-row-subtitle" data-appearance-drafts-summary>细实线 · 随主题素卡</span>
+                                        </summary>
+                                        <div class="settings-pref-group">
+                                            <div class="settings-appearance-row">
+                                                <div class="settings-appearance-row-head">
+                                                    <div class="settings-pref-meta">
+                                                        <span class="settings-pref-icon" aria-hidden="true">
+                                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="7" x2="21" y2="7"/><line x1="3" y1="13" x2="21" y2="13" stroke-dasharray="3 2"/><line x1="3" y1="19" x2="21" y2="19"/></svg>
+                                                        </span>
+                                                        <div class="settings-pref-text">
+                                                            <span class="settings-row-title">文本线类型</span>
+                                                            <span class="settings-row-subtitle">对齐 44px 行节奏，默认随推荐搭配自动切换</span>
+                                                        </div>
+                                                    </div>
+                                                    <span class="settings-appearance-current" data-appearance-active-label="draftLineStyle">细实线</span>
+                                                </div>
+                                                <div class="settings-swatch-list" role="group" aria-label="文本线类型">
+                                                    <button type="button" class="settings-swatch-btn settings-style-chip is-active" aria-pressed="true"
+                                                        data-appearance-group="draftLineStyle" data-appearance-value="default">
+                                                        <span class="settings-line-glyph" aria-hidden="true"><svg width="18" height="12" viewBox="0 0 18 12"><line x1="1" y1="8" x2="17" y2="8" stroke="currentColor" stroke-width="1.4"/></svg></span>
+                                                        <span>细实线（默认）</span>
+                                                    </button>
+                                                    <button type="button" class="settings-swatch-btn settings-style-chip" aria-pressed="false"
+                                                        data-appearance-group="draftLineStyle" data-appearance-value="dashed">
+                                                        <span class="settings-line-glyph" aria-hidden="true"><svg width="18" height="12" viewBox="0 0 18 12"><line x1="1" y1="8" x2="17" y2="8" stroke="currentColor" stroke-width="1.4" stroke-dasharray="3 2"/></svg></span>
+                                                        <span>细虚线</span>
+                                                    </button>
+                                                    <button type="button" class="settings-swatch-btn settings-style-chip" aria-pressed="false"
+                                                        data-appearance-group="draftLineStyle" data-appearance-value="dot">
+                                                        <span class="settings-line-glyph" aria-hidden="true"><svg width="18" height="12" viewBox="0 0 18 12"><circle cx="3" cy="8" r="1.1" fill="currentColor"/><circle cx="9" cy="8" r="1.1" fill="currentColor"/><circle cx="15" cy="8" r="1.1" fill="currentColor"/></svg></span>
+                                                        <span>点阵</span>
+                                                    </button>
+                                                    <button type="button" class="settings-swatch-btn settings-style-chip" aria-pressed="false"
+                                                        data-appearance-group="draftLineStyle" data-appearance-value="grid">
+                                                        <span class="settings-line-glyph" aria-hidden="true"><svg width="18" height="12" viewBox="0 0 18 12"><path d="M1 6h16M1 10h16M6 1v10M12 1v10" stroke="currentColor" stroke-width="1" opacity=".8"/></svg></span>
+                                                        <span>方格</span>
+                                                    </button>
+                                                    <button type="button" class="settings-swatch-btn settings-style-chip" aria-pressed="false"
+                                                        data-appearance-group="draftLineStyle" data-appearance-value="blank">
+                                                        <span class="settings-line-glyph" aria-hidden="true"><svg width="18" height="12" viewBox="0 0 18 12"><rect x="2" y="2" width="14" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".55"/></svg></span>
+                                                        <span>素纸无纹</span>
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            <div class="settings-appearance-row">
+                                                <div class="settings-appearance-row-head">
+                                                    <div class="settings-pref-meta">
+                                                        <span class="settings-pref-icon" aria-hidden="true">
+                                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                                                        </span>
+                                                        <div class="settings-pref-text">
+                                                            <span class="settings-row-title">纸质底色与装订</span>
+                                                            <span class="settings-row-subtitle">浅/暗双模式自动适配护眼对比度</span>
+                                                        </div>
+                                                    </div>
+                                                    <span class="settings-appearance-current" data-appearance-active-label="draftPaperStyle">随主题素卡</span>
+                                                </div>
+                                                <div class="settings-swatch-list" role="group" aria-label="纸质底色与装订">
+                                                    <button type="button" class="settings-swatch-btn settings-style-chip is-active" aria-pressed="true"
+                                                        data-appearance-group="draftPaperStyle" data-appearance-value="default">
+                                                        <span class="settings-swatch-dot" style="--swatch-light:#F7F7FA;--swatch-dark:#242426;" aria-hidden="true"></span>
+                                                        <span>随主题素卡（默认）</span>
+                                                    </button>
+                                                    <button type="button" class="settings-swatch-btn settings-style-chip" aria-pressed="false"
+                                                        data-appearance-group="draftPaperStyle" data-appearance-value="cream">
+                                                        <span class="settings-swatch-dot" style="--swatch-light:#FBF7EE;--swatch-dark:#28241D;" aria-hidden="true"></span>
+                                                        <span>暖茶奶油纸</span>
+                                                    </button>
+                                                    <button type="button" class="settings-swatch-btn settings-style-chip" aria-pressed="false"
+                                                        data-appearance-group="draftPaperStyle" data-appearance-value="sage">
+                                                        <span class="settings-swatch-dot" style="--swatch-light:#F1F7F2;--swatch-dark:#1D2822;" aria-hidden="true"></span>
+                                                        <span>护眼淡青纸</span>
+                                                    </button>
+                                                    <button type="button" class="settings-swatch-btn settings-style-chip" aria-pressed="false"
+                                                        data-appearance-group="draftPaperStyle" data-appearance-value="legal">
+                                                        <span class="settings-swatch-dot" style="--swatch-light:#FDF9E6;--swatch-dark:#2B2719;" aria-hidden="true"></span>
+                                                        <span>康奈尔装订线</span>
                                                     </button>
                                                 </div>
                                             </div>
