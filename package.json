@@ -113,6 +113,8 @@
     "test:caret-trace": "node test/test_caret_trace.js",
     "test:editor-noop-save-guard": "node test/test_editor_noop_save_guard.js",
     "test:scroll-helper": "node test/test_scroll_helper_regression.js",
+    "test:mobile-reading-progress": "node test/test_mobile_reading_progress.js",
+    "test:mobile-reading-progress-browser": "node test/browser/mobile-reading-progress.js",
     "test:search-indexing": "node test/test_search_indexing.js",
     "test:search-providers": "node test/test_search_providers.js",
     "test:command-search": "node test/test_command_search_frontend.js",

@@ -2668,3 +2668,40 @@ body:not(.thoughts-mode) .typora-editor-shell .vditor-reset :not(pre) > code:not
         }
     }
 }
+
+/* 移动端 / PWA 阅读模式顶部阅读进度条（固定贴附于状态栏安全区下方，不随 Headroom 隐藏跳变） */
+.reading-progress-bar[hidden] {
+    display: none !important;
+}
+
+@media (max-width: 767px) {
+    .reading-progress-bar {
+        position: fixed;
+        top: env(safe-area-inset-top, 0px);
+        left: 0;
+        right: 0;
+        height: 2.5px;
+        z-index: 1500;
+        pointer-events: none;
+        background: rgba(var(--primary-rgb, 212, 160, 23), 0.14);
+        overflow: hidden;
+    }
+
+    .reading-progress-fill {
+        display: block;
+        width: 100%;
+        height: 100%;
+        transform-origin: left center;
+        transform: scaleX(var(--reading-progress, 0));
+        background: var(--primary-color, #d4a017);
+        border-top-right-radius: 999px;
+        border-bottom-right-radius: 999px;
+        will-change: transform;
+    }
+}
+
+@media (min-width: 768px) {
+    .reading-progress-bar {
+        display: none !important;
+    }
+}

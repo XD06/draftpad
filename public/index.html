@@ -170,6 +170,9 @@
 </head>
 
 <body>
+    <div id="reading-progress-bar" class="reading-progress-bar" hidden aria-hidden="true">
+        <span class="reading-progress-fill"></span>
+    </div>
     <div id="sidebar-overlay" class="sidebar-overlay"></div>
 
     <!-- Command Palette Overlay -->
@@ -579,7 +582,7 @@
                         if (bootEditor) bootEditor.hidden = true;
                         bootPreview.className = 'hybrid-editor typora-editor-shell vditor boot-preview' + (isReadingMode ? ' is-reading-mode' : '');
                         bootPreviewScroller.className = 'vditor-wysiwyg';
-                        bootPreviewContent.className = 'tiptap ProseMirror vditor-reset';
+                        bootPreviewContent.className = 'tiptap ProseMirror vditor-reset reading-content';
                         bootPreviewContent.innerHTML = snapHtml.replace(/<script\b[\s\S]*?<\/script>/gi, '');
                         bootPreviewContent.querySelectorAll('li[data-doing="true"] input[type="checkbox"]').forEach(function (cb) {
                             if (!cb.checked) cb.indeterminate = true;

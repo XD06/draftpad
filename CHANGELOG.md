@@ -8,6 +8,12 @@
 
 ### 新增 / 优化
 
+- **移动端 / PWA 阅读模式顶部阅读进度条（`≤ 767px`）**：
+  - **独立正文边界进度引擎**：新增 [reading-progress.js](public/managers/reading-progress.js)（纳入 [service-worker.js](public/service-worker.js) `CORE_ASSETS` 预缓存），由 `MobileReadingProgressController` 通过 `{ passive: true }` 监听 `scroll` / `resize` / `visualViewport` 与 `ResizeObserver` + `rAF` 合并驱动 `#reading-progress-bar`（`transform: scaleX(...)` 仅限移动端阅读文章态显示，桌面/平板、编辑态、源码态、Thoughts、即时草稿及空文章自动隐藏）。
+  - **`contain` 进度口径与 Headroom 防跳变**：仅绑定当前显示态正文容器 `.reading-content`（兼容冷启动 0ms `#boot-preview-content` 与 Tiptap `#hybrid-editor .tiptap` 并排除 `.vditor-wysiwyg` 底留白与 `.article-meta` 页脚）；通过固定头部布局框静态偏移（`header.offsetTop + header.offsetHeight`，忽略 Headroom 隐藏时的 `translateY`）对齐 `0%` 基准线，保证向下滚动收起顶部胶囊期间零跳变、到达正文底沿精确 `100%` 并支持反向实时回退；短内容（`height <= viewportHeight`）默认隐藏，纯计算函数 `computeContainReadingProgress` 同步支持 `showShortContent` 按可见占比/完整/不可见兜底。
+  - **安全区与无遮挡固定贴附**：在 [index.html](public/index.html) 挂入独立顶层节点 `#reading-progress-bar`，在 [ios-theme.css](public/Assets/ios-theme.css) 通过 `@media (max-width: 767px)` 固定贴附于 `top: env(safe-area-inset-top, 0px)`（`z-index: 1500`，位于浮动顶栏之上而不受 `Headroom` 滑出影响且规避安全区遮挡）。
+  - **回归**：新增单元测试 [test_mobile_reading_progress.js](test/test_mobile_reading_progress.js)（`npm run test:mobile-reading-progress`，纳入 `npm test`）与真实 Chrome 移动端/桌面端回归 [mobile-reading-progress.js](test/browser/mobile-reading-progress.js)（`npm run test:mobile-reading-progress-browser`）。
+
 - **桌面与平板端思源风全工作区布局重构（`≤ 767px` 移动端 PWA 零侵扰）**：
   - **统一工作台协调器与响应式 CSS 架构**：新增 [desktop-workbench.js](public/managers/desktop-workbench.js)（`DesktopWorkbenchCoordinator`）与 [desktop-workbench.css](public/Assets/desktop-workbench.css)（纳入 [service-worker.js](public/service-worker.js) `CORE_ASSETS`），严格限定 `@media (min-width: 768px)` 生效，并在 [index.html](public/index.html) `<head>` 补齐首帧防闪烁恢复（`localStorage` 键 `dumbpad_desktop_layout_v1`）。桌面大屏与手机视口切换时通过 `Comment` 锚点无损重排/还原原有 `<header>`、`.floating-actions` 与工作区视图节点，完整保留原有按键绑定、图标尺寸与 `DUMBPAD_HIDDEN_FLOATING_ACTIONS` 黑名单语义。
   - **文章工作区通栏重构**：新增 `44px` 极窄左工作区竖轨（含新建 `#rail-workspace-editor` 文章切换入口及各工作区/搜索/设置入口）、独立 `44px` 分栏顶栏（消除右栏大纲标题换行与顶部 64px 留白/悬浮遮挡死区，解除 `ios-theme` `@media (min-width: 981px)` 下 `calc(100vh - 92px)` 对通栏底边的高度封顶限制；左栏顶部保留「搜索文章在左、新建文章靠最右」的手势布局）、左右栏折叠快捷键（`Alt+[` / `Alt+]`）与拖拽分割调宽，`981px–1139px` 窗口化桌面与平板横屏自动收起右栏，`768px–980px` 平板竖屏切换双侧滑出抽屉与 `36px` 触控按钮；正文、`#boot-preview`、`#boot-editor` 与源码视图保持同基准零跳动对齐。

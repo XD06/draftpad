@@ -72,6 +72,7 @@ const CORE_ASSETS = [
   "/managers/article-file-command.js",
   "/managers/article-meta-footer.js",
   "/managers/article-title.js",
+  "/managers/reading-progress.js",
   "/managers/thought-attachments.js",
   "/managers/thought-card-renderer.js",
   "/managers/thought-editor.js",

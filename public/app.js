@@ -41,6 +41,7 @@ import {
 } from './sidebar.js';
 import { ArticleMetaFooter } from './managers/article-meta-footer.js';
 import { collectTocSectionEntries, computeReadingProgress } from './managers/heading-index.js';
+import { MobileReadingProgressController } from './managers/reading-progress.js';
 import { applyFloatingActionsVisibility } from './managers/floating-actions-config.js';
 import { deriveArticleTitle, DEFAULT_NOTEPAD_NAME_RE } from './managers/article-title.js';
 import {
@@ -326,6 +327,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         button.setAttribute('aria-pressed', String(active));
         button.setAttribute('aria-label', active ? '切换回渲染模式' : '切换到 Markdown 源码模式');
         button.setAttribute('data-tooltip', active ? '渲染模式' : '源码模式');
+        readingProgressController?.scheduleSync();
     }
 
     /**
@@ -458,7 +460,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             bootPreviewActive = true;
             bootPreview.className = `hybrid-editor typora-editor-shell vditor boot-preview${reading ? ' is-reading-mode' : ''}`;
             bootPreviewScroller.className = 'vditor-wysiwyg';
-            bootPreviewContent.className = 'tiptap ProseMirror vditor-reset';
+            bootPreviewContent.className = 'tiptap ProseMirror vditor-reset reading-content';
             if (bootEditor) bootEditor.hidden = true;
             bootEditorActive = false;
             if (isMobilePageScrollViewport() && window.scrollY < 2) {
@@ -471,7 +473,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!snap || (content && !snap.html)) return false;
         bootPreview.className = `hybrid-editor typora-editor-shell vditor boot-preview${reading ? ' is-reading-mode' : ''}`;
         bootPreviewScroller.className = 'vditor-wysiwyg';
-        bootPreviewContent.className = 'tiptap ProseMirror vditor-reset';
+        bootPreviewContent.className = 'tiptap ProseMirror vditor-reset reading-content';
         bootPreviewContent.innerHTML = snap.html.replace(/<script\b[\s\S]*?<\/script>/gi, '');
         bootPreviewContent.querySelectorAll('li[data-doing="true"] input[type="checkbox"]').forEach((cb) => {
             if (!cb.checked) cb.indeterminate = true;
@@ -511,15 +513,18 @@ document.addEventListener('DOMContentLoaded', async () => {
             deactivateBootPreview();
             deactivateBootEditor();
             if (hybridEditor) hybridEditor.style.display = 'block';
+            readingProgressController?.scheduleSync();
             return;
         }
         if (activateBootPreview(currentNotepadId, pendingEditorValue)) {
             if (hybridEditor) hybridEditor.style.display = 'none';
+            readingProgressController?.scheduleSync();
             return;
         }
         deactivateBootPreview();
         if (hybridEditor) hybridEditor.style.display = 'block';
         activateBootEditor();
+        readingProgressController?.scheduleSync();
     }
 
     const themeToggle = document.getElementById('theme-toggle');
@@ -679,6 +684,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     let noteConflictToastEl = null;
     let lastSaveTime = Date.now();
     const SAVE_INTERVAL = 2000;
+    let readingProgressController = null;
     let currentNotepadId = 'default';
     let currentNoteVersion = null;
     let currentNotepads = []; 
@@ -2767,9 +2773,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             tocMarkRefs = [];
             updateTocReadingProgress(false);
             updateActiveTocItem();
+            readingProgressController?.scheduleSync();
             return;
         }
-        if (!editorInstance) return;
+        if (!editorInstance) {
+            readingProgressController?.scheduleSync();
+            return;
+        }
 
         const toc = editorInstance.generateToC(pendingEditorValue || undefined);
         if (toc.length === 0) {
@@ -2777,6 +2787,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             tocMarkRefs = [];
             lastGeneratedToc = [];
             updateTocReadingProgress(false);
+            readingProgressController?.scheduleSync();
             return;
         }
 
@@ -2843,6 +2854,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         tocList.innerHTML = markHtml;
         tocMarkRefs = markRefs;
         updateTocReadingProgress(true);
+        readingProgressController?.scheduleSync();
 
         tocList.querySelectorAll('.mark-entry').forEach(el => {
             el.onclick = () => {
@@ -4522,6 +4534,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             onWorkspaceChange: (workspace) => {
                 desktopWorkbench?.syncWorkspace(workspace);
                 applyWorkspaceHeaderTitle(workspace);
+                readingProgressController?.syncNow();
             }
         });
         document.querySelector('#header-title h1')?.addEventListener('click', () => {
@@ -4657,6 +4670,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             hybridEditor.style.display = 'none';
             deactivateBootPreview();
             deactivateBootEditor();
+            readingProgressController?.syncNow();
             // No valid notepad selected — avoid any further loading/rendering
             return;
         }
@@ -5053,6 +5067,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         const readModeBtn = document.getElementById('toggle-reading-mode');
         isReadingMode = localStorage.getItem('dumbpad_reading_mode') === 'true';
 
+        if (!readingProgressController) {
+            readingProgressController = new MobileReadingProgressController({
+                documentRef: document,
+                windowRef: window,
+                isEnabled: () => (
+                    isReadingMode
+                    && Boolean(currentNotepadId)
+                    && (workspaceRouter?.activeWorkspace ?? 'editor') === 'editor'
+                    && !editorInstance?.sourceMode
+                ),
+            });
+            readingProgressController.init();
+        }
+
         function updateReadingMode(showToast = false) {
             if (!readModeBtn) return;
             editor.setReadingMode(isReadingMode);
@@ -5074,6 +5102,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             applyCurrentNotepadTitle();
 
             updateToC(); // Update TOC when toggling mode
+            readingProgressController?.syncNow();
 
             localStorage.setItem('dumbpad_reading_mode', isReadingMode);
             if (showToast) {
@@ -5116,6 +5145,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 // 切回渲染：正文已由 setValue 重解析，目录必须重建。
                 updateToC();
             }
+            readingProgressController?.syncNow();
         }
         applySourceMode = setSourceMode;
 

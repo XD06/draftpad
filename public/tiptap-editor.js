@@ -296,8 +296,8 @@ export class HybridMarkdownEditor {
             element: this.scroller,
             editorProps: {
                 // 复用旧 vditor 的全部内容区样式（styles.css 117 条规则），
-                // 保证切换内核后视觉零变化。
-                attributes: { class: 'tiptap ProseMirror vditor-reset' },
+                // 保证切换内核后视觉零变化；reading-content 供阅读进度条精确绑定正文。
+                attributes: { class: 'tiptap ProseMirror vditor-reset reading-content' },
                 // 自定义 NodeView 不在此处挂载：Tiptap v3 的 createView 只认
                 // 扩展 addNodeView（见 tiptap-extensions.js 的
                 // DumbPadCodeBlock / DumbPadTaskItem）。
