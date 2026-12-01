@@ -196,6 +196,10 @@ export class ThoughtsManager {
         this.openAIStatusPanelIds = new Set();
         this.openAgentPanelIds = new Set();
         this.expandedThoughtIds = new Set();
+        this.quickAddTagsExpanded = false;
+        this.desktopTagFiltersExpanded = false;
+        this.inspectedThoughtId = null;
+        this.desktopInspectorTab = 'ai';
         this.activeThoughtSelection = null;
         this.thoughtSelectionToolbar = null;
         this.markedLoader = null;
@@ -211,6 +215,7 @@ export class ThoughtsManager {
         this._cardPatchBlurBound = false;
         this._lastAddedThoughtId = null;
         this._lastTagFiltersKey = '';
+        this._lastQuickAddTagsKey = '';
         // Serializes server mutations per Thought so overlapping user actions
         // (rapid subtask adds/toggles) never send a stale baseVersion.
         this._thoughtMutationQueues = new Map();
@@ -246,6 +251,7 @@ export class ThoughtsManager {
         this.initQuickAddAttachEvents();
         this.initSearchAndFilterEvents();
         this.initOutboxEvents();
+        this.initDesktopInspectorEvents();
         this.initSocketEvents();
 
     }
@@ -455,6 +461,14 @@ export class ThoughtsManager {
                     return;
                 }
 
+                const expandBtn = e.target.closest('[data-tag-filter-toggle]');
+                if (expandBtn) {
+                    this.desktopTagFiltersExpanded = !this.desktopTagFiltersExpanded;
+                    this._lastTagFiltersKey = '';
+                    this.renderTagFilters();
+                    return;
+                }
+
                 const tagBtn = e.target.closest('[data-tag-filter]');
                 if (!tagBtn) return;
                 const tag = tagBtn.dataset.tagFilter;
@@ -494,6 +508,240 @@ export class ThoughtsManager {
         }
     }
 
+    initDesktopInspectorEvents() {
+        this.inspectorEl = document.getElementById('workbench-thoughts-inspector');
+        this.inspectorRightPanel = document.getElementById('workbench-thoughts-right-panel');
+        this.inspectorExcerpt = document.getElementById('workbench-inspector-excerpt');
+        this.inspectorCloseBtn = document.getElementById('workbench-inspector-close');
+        this.inspectorRelCount = document.getElementById('workbench-inspector-rel-count');
+        this.inspectorAiSlot = document.getElementById('workbench-inspector-ai-slot');
+        this.inspectorRelationsSlot = document.getElementById('workbench-inspector-relations-slot');
+        this.inspectorTabBtns = Array.from(document.querySelectorAll('#workbench-thoughts-inspector [data-inspector-tab]'));
+        this.inspectorPanes = Array.from(document.querySelectorAll('#workbench-thoughts-inspector [data-inspector-pane]'));
+
+        if (!this.inspectorEl) return;
+
+        this.inspectorCloseBtn?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.closeDesktopInspector();
+        });
+
+        this.inspectorTabBtns.forEach((btn) => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const nextTab = btn.dataset.inspectorTab;
+                if (nextTab) this.switchDesktopInspectorTab(nextTab);
+            });
+        });
+    }
+
+    isDesktopInspectorEnabled() {
+        return Boolean(
+            typeof document !== 'undefined'
+            && document.body?.classList?.contains('desktop-workbench-active')
+            && this.inspectorEl
+            && this.inspectorAiSlot
+            && this.inspectorRelationsSlot
+        );
+    }
+
+    isDesktopInspectorActiveFor(thoughtId) {
+        return Boolean(
+            this.isDesktopInspectorEnabled()
+            && thoughtId
+            && this.inspectedThoughtId === thoughtId
+        );
+    }
+
+    isDesktopRightSidebarOpen() {
+        const sidebarRight = document.getElementById('sidebar-right');
+        if (!sidebarRight) return false;
+        if (document.body?.classList?.contains('desktop-workbench-drawer')) {
+            return sidebarRight.classList.contains('visible');
+        }
+        return !sidebarRight.classList.contains('is-desktop-collapsed');
+    }
+
+    getThoughtCardEl(thoughtId) {
+        if (!thoughtId || !this.timeline?.querySelector) return null;
+        return this.timeline.querySelector(`.thought-card[data-id="${CSS.escape(String(thoughtId))}"]`);
+    }
+
+    getAIStatusPanelEl(card, thoughtId) {
+        if (this.isDesktopInspectorActiveFor(thoughtId)) {
+            return this.inspectorAiSlot?.querySelector('.thought-ai-detail-panel') || null;
+        }
+        return card?.querySelector('.thought-ai-detail-panel') || null;
+    }
+
+    getRelationsPanelEl(card, thoughtId) {
+        if (this.isDesktopInspectorActiveFor(thoughtId)) {
+            return this.inspectorRelationsSlot?.querySelector('.thought-relations-panel') || null;
+        }
+        return card?.querySelector('.thought-relations-panel') || null;
+    }
+
+    getAgentPanelHost(card, thoughtId) {
+        if (this.isDesktopInspectorActiveFor(thoughtId)) {
+            return this.inspectorAiSlot?.querySelector('[data-agent-panel-host]') || null;
+        }
+        return card?.querySelector('[data-agent-panel-host]') || null;
+    }
+
+    getAgentToggleEl(card, thoughtId) {
+        if (this.isDesktopInspectorActiveFor(thoughtId)) {
+            return this.inspectorAiSlot?.querySelector('[data-agent-toggle]') || null;
+        }
+        return card?.querySelector('[data-agent-toggle]') || null;
+    }
+
+    hasOpenThoughtPanel(card, thoughtId) {
+        if (this.isDesktopInspectorActiveFor(thoughtId)) {
+            return Boolean(
+                this.openAIStatusPanelIds.has(thoughtId)
+                || this.openRelationsPanelIds.has(thoughtId)
+            );
+        }
+        return Boolean(card?.querySelector('.thought-relations-panel, .thought-ai-detail-panel'));
+    }
+
+    updateDesktopInspectorSummary(thought) {
+        if (!this.inspectorEl || !thought) return;
+        if (this.inspectorExcerpt) {
+            const snippet = String(thought.text || '').replace(/\s+/g, ' ').trim();
+            this.inspectorExcerpt.textContent = snippet
+                ? (snippet.length > 72 ? `${snippet.slice(0, 72)}…` : snippet)
+                : '(无正文，含附件或任务)';
+        }
+        if (this.inspectorRelCount) {
+            const count = Math.max(0, Number.isFinite(Number(thought.relationCount)) ? Number(thought.relationCount) : 0);
+            this.inspectorRelCount.textContent = String(count);
+        }
+    }
+
+    setDesktopInspectorTab(tab = 'ai') {
+        const nextTab = tab === 'relations' ? 'relations' : 'ai';
+        this.desktopInspectorTab = nextTab;
+        this.inspectorTabBtns?.forEach((btn) => {
+            const active = btn.dataset.inspectorTab === nextTab;
+            btn.classList.toggle('is-active', active);
+            btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        this.inspectorPanes?.forEach((pane) => {
+            pane.hidden = pane.dataset.inspectorPane !== nextTab;
+        });
+    }
+
+    syncDesktopInspectedCardState(card, thought) {
+        if (!card || !thought?.id) return;
+        const inspected = this.isDesktopInspectorActiveFor(thought.id);
+        card.classList.toggle('is-inspected', inspected);
+        const aiOpen = inspected && this.openAIStatusPanelIds.has(thought.id);
+        const relOpen = inspected && this.openRelationsPanelIds.has(thought.id);
+        card.classList.remove('ai-detail-open', 'agent-panel-open');
+        card.querySelector('.thought-ai-status')?.setAttribute('aria-expanded', aiOpen ? 'true' : 'false');
+        const relBtn = card.querySelector('.thought-relations-btn');
+        relBtn?.classList.toggle('active', relOpen);
+        relBtn?.setAttribute('aria-expanded', relOpen ? 'true' : 'false');
+    }
+
+    async openDesktopInspectorThought(card, thought, tab = 'ai') {
+        if (!this.isDesktopInspectorEnabled() || !thought?.id) return;
+        const prevId = this.inspectedThoughtId;
+        if (prevId && prevId !== thought.id) {
+            const prevCard = this.getThoughtCardEl(prevId);
+            this.openAIStatusPanelIds.delete(prevId);
+            this.openRelationsPanelIds.delete(prevId);
+            this.openAgentPanelIds.delete(prevId);
+            if (prevCard) this.syncDesktopInspectedCardState(prevCard, { id: prevId });
+            if (this.inspectorAiSlot) this.inspectorAiSlot.innerHTML = '';
+            if (this.inspectorRelationsSlot) this.inspectorRelationsSlot.innerHTML = '';
+        }
+
+        this.inspectedThoughtId = thought.id;
+        this.timeline?.querySelectorAll('.thought-card.is-inspected').forEach((el) => {
+            if (el !== card) el.classList.remove('is-inspected');
+        });
+        card?.classList.add('is-inspected');
+
+        this.inspectorEl.hidden = false;
+        this.inspectorRightPanel?.classList.add('is-inspector-open');
+        const rightHeading = document.getElementById('desktop-right-ws-heading');
+        if (rightHeading && !rightHeading.hidden) rightHeading.textContent = 'Thought 检视';
+        this.updateDesktopInspectorSummary(thought);
+        this.setDesktopInspectorTab(tab);
+        this.app?.openThoughtsInspector?.();
+
+        if (tab === 'ai') {
+            if (!this.inspectorAiSlot.querySelector('.thought-ai-detail-panel')) {
+                await this.openAIStatusPanel(card, thought);
+            }
+        } else if (!this.inspectorRelationsSlot.querySelector('.thought-relations-panel')) {
+            await this.openRelationsPanel(card, thought);
+        }
+        this.syncDesktopInspectedCardState(card, thought);
+    }
+
+    async switchDesktopInspectorTab(tab) {
+        if (!this.isDesktopInspectorEnabled() || !this.inspectedThoughtId) return;
+        const thought = this.thoughts.find(item => item.id === this.inspectedThoughtId);
+        if (!thought) {
+            this.closeDesktopInspector();
+            return;
+        }
+        const card = this.getThoughtCardEl(thought.id);
+        this.setDesktopInspectorTab(tab);
+        if (this.desktopInspectorTab === 'ai') {
+            if (!this.inspectorAiSlot.querySelector('.thought-ai-detail-panel')) {
+                await this.openAIStatusPanel(card, thought);
+            }
+        } else if (!this.inspectorRelationsSlot.querySelector('.thought-relations-panel')) {
+            await this.openRelationsPanel(card, thought);
+        }
+        if (card) this.syncDesktopInspectedCardState(card, thought);
+    }
+
+    closeDesktopInspector({ preserveSidebar = false } = {}) {
+        const prevId = this.inspectedThoughtId;
+        this.inspectedThoughtId = null;
+        if (prevId) {
+            this.openAIStatusPanelIds.delete(prevId);
+            this.openRelationsPanelIds.delete(prevId);
+            this.openAgentPanelIds.delete(prevId);
+            const prevCard = this.getThoughtCardEl(prevId);
+            if (prevCard) this.syncDesktopInspectedCardState(prevCard, { id: prevId });
+        }
+        this.timeline?.querySelectorAll('.thought-card.is-inspected').forEach((el) => {
+            el.classList.remove('is-inspected');
+        });
+        if (this.inspectorAiSlot) this.inspectorAiSlot.innerHTML = '';
+        if (this.inspectorRelationsSlot) this.inspectorRelationsSlot.innerHTML = '';
+        if (this.inspectorEl) this.inspectorEl.hidden = true;
+        this.inspectorRightPanel?.classList.remove('is-inspector-open');
+        const rightHeading = document.getElementById('desktop-right-ws-heading');
+        if (rightHeading && !rightHeading.hidden && rightHeading.textContent === 'Thought 检视') {
+            rightHeading.textContent = 'Thoughts 概览';
+        }
+        if (!preserveSidebar) {
+            // 仅清掉 Inspector 本身，保留右侧概览卡作为轻量兜底视图
+        }
+    }
+
+    handleDesktopWorkbenchSync() {
+        if (!this.isDesktopInspectorEnabled()) {
+            this.closeDesktopInspector({ preserveSidebar: true });
+        }
+        this._lastTagFiltersKey = '';
+        if (this.isActive) {
+            if (this.isDesktopInlineComposerActive()) {
+                this.prepareInlineQuickAdd({ preserveInput: true });
+            } else {
+                this.renderQuickAddTags();
+            }
+            this.renderTagFilters();
+        }
+    }
+
     initSocketEvents() {
         window.addEventListener('thoughts_update', (e) => {
             const detail = e.detail || {};
@@ -530,6 +778,9 @@ export class ThoughtsManager {
         if (this.isActive) {
             this.view.style.display = 'flex';
             this.toggleBtn.classList.add('active');
+            if (this.isDesktopInlineComposerActive()) {
+                this.prepareInlineQuickAdd();
+            }
             if (this.thoughts.length > 0) {
                 this.syncTagsFromThoughts(this.thoughts);
                 this.render();
@@ -538,6 +789,7 @@ export class ThoughtsManager {
         } else {
             this.view.style.display = 'none';
             this.toggleBtn.classList.remove('active');
+            this.closeDesktopInspector({ preserveSidebar: true });
         }
     }
 
@@ -967,13 +1219,36 @@ export class ThoughtsManager {
         });
     }
 
+    isDesktopInlineComposerActive() {
+        return Boolean(typeof document !== 'undefined' && document.body?.classList?.contains('desktop-workbench-active'));
+    }
+
+    prepareInlineQuickAdd({ preserveInput = false } = {}) {
+        if (!this.quickAddBar || !this.quickAddInput) return;
+        if (!preserveInput) {
+            this.quickAddInput.value = '';
+            this.quickAddInput.style.height = '52px';
+        }
+        this.quickAddTags = Array.isArray(this.quickAddTags) ? this.quickAddTags : [];
+        this.quickAddAttachments = Array.isArray(this.quickAddAttachments) ? this.quickAddAttachments : [];
+        if (this.quickAddSubmit) this.quickAddSubmit.disabled = false;
+        this.renderQuickAddTags();
+        this.renderQuickAddAttachments();
+        this.hideQuickAddTagSuggestions();
+        this.initQuickAddAttachmentRemoveEvents();
+    }
+
     openQuickAdd({ readClipboard = false, initialText = '' } = {}) {
         if (!this.quickAddBar) return;
         this.quickAddSession = (this.quickAddSession || 0) + 1;
-        this.quickAddBar.style.display = 'flex';
-        document.body.classList.add('quick-add-open');
+        const inlineDesktop = this.isDesktopInlineComposerActive();
+        if (!inlineDesktop) {
+            this.quickAddBar.style.display = 'flex';
+            document.body.classList.add('quick-add-open');
+        }
         this.quickAddInput.value = '';
         this.quickAddTags = [];
+        this.quickAddTagsExpanded = false;
         this.quickAddAttachments = [];
         this.quickAddInput.value = String(initialText || '');
         this.quickAddInput.style.height = '52px';
@@ -987,7 +1262,11 @@ export class ThoughtsManager {
         this.hideQuickAddTagSuggestions();
         this.initQuickAddAttachmentRemoveEvents();
 
-        // Auto-focus to trigger mobile keyboard
+        if (inlineDesktop && this.scrollArea && this.scrollArea.scrollTop > 0) {
+            this.scrollArea.scrollTop = 0;
+        }
+
+        // Auto-focus to trigger mobile keyboard or focus desktop inline box
         setTimeout(() => {
             this.quickAddInput.focus();
             if (readClipboard) this.captureClipboardIntoQuickAdd();
@@ -1034,8 +1313,22 @@ export class ThoughtsManager {
 
     closeQuickAdd() {
         if (!this.quickAddBar) return;
-        this.quickAddBar.style.display = 'none';
+        const inlineDesktop = this.isDesktopInlineComposerActive();
         document.body.classList.remove('quick-add-open');
+        if (inlineDesktop) {
+            this.quickAddTags = [];
+            this.quickAddTagsExpanded = false;
+            this.quickAddAttachments = [];
+            if (this.quickAddInput) {
+                this.quickAddInput.value = '';
+                this.quickAddInput.style.height = '52px';
+            }
+            this.renderQuickAddTags();
+            this.renderQuickAddAttachments();
+            this.hideQuickAddTagSuggestions();
+            return;
+        }
+        this.quickAddBar.style.display = 'none';
         this.quickAddInput.blur();
         this.hideQuickAddTagSuggestions();
     }
@@ -1147,6 +1440,12 @@ export class ThoughtsManager {
         }
         if (this.quickAddTagsList) {
             this.quickAddTagsList.addEventListener('click', (e) => {
+                const toggleBtn = e.target.closest('[data-quick-tags-toggle]');
+                if (toggleBtn) {
+                    this.quickAddTagsExpanded = !this.quickAddTagsExpanded;
+                    this.renderQuickAddTags();
+                    return;
+                }
                 const btn = e.target.closest('[data-quick-tag-choice]');
                 if (!btn) return;
                 this.toggleQuickAddTag(btn.dataset.quickTagChoice);
@@ -1169,9 +1468,18 @@ export class ThoughtsManager {
     renderQuickAddTags() {
         if (!this.quickAddTagsList) return;
         const tags = this.getAllTags();
+        const compact = this.isDesktopInlineComposerActive();
+        const collapsed = compact && !this.quickAddTagsExpanded;
+        const key = `${compact ? '1' : '0'}\u0000${collapsed ? '1' : '0'}\u0000${this.quickAddTags.join('\u0000')}\u0000${tags.join('\u0000')}`;
+        if (this._lastQuickAddTagsKey === key && (this.quickAddTagsList.childElementCount > 0 || (collapsed && tags.length === 0))) {
+            return;
+        }
+        this._lastQuickAddTagsKey = key;
         this.quickAddTagsList.innerHTML = renderQuickAddTagChoices({
             tags,
             selectedTags: this.quickAddTags,
+            collapsed,
+            collapsible: compact,
             escapeHtml: value => this.escapeHtml(value)
         });
     }
@@ -1248,8 +1556,14 @@ export class ThoughtsManager {
                 // object left them sending a stale baseVersion and catching
                 // their own echo as a 409 conflict.
                 Object.assign(current, payload);
+                if (current.id === this.inspectedThoughtId) {
+                    this.updateDesktopInspectorSummary(current);
+                }
             }
         } else if (action === 'delete') {
+            if (payload.id === this.inspectedThoughtId) {
+                this.closeDesktopInspector({ preserveSidebar: true });
+            }
             this.forgetRevealedThought(payload.id);
             this.thoughts = this.thoughts.filter(t => t.id !== payload.id);
         }
@@ -1316,9 +1630,12 @@ export class ThoughtsManager {
             delete thought.aiPendingSince;
         }
 
-        const card = this.timeline?.querySelector(`.thought-card[data-id="${CSS.escape(thoughtId)}"]`);
+        const card = this.getThoughtCardEl(thoughtId);
         if (card && thought) this.updateThoughtToolCounts(card, thought, status, nextCount);
-        const panel = card?.querySelector('.thought-relations-panel');
+        if (thoughtId === this.inspectedThoughtId && this.inspectorRelCount) {
+            this.inspectorRelCount.textContent = String(nextCount);
+        }
+        const panel = this.getRelationsPanelEl(card, thoughtId);
         if (panel && thought) {
             this.refreshRelationsPanel(panel, thought);
         }
@@ -1328,6 +1645,9 @@ export class ThoughtsManager {
     updateThoughtToolCounts(card, thought, status = this.normalizeAIStatus(thought?.aiStatus), relationCount = Number(thought?.relationCount || 0)) {
         if (!card || !thought) return;
         const nextCount = Math.max(0, Number.isFinite(Number(relationCount)) ? Number(relationCount) : 0);
+        if (thought.id === this.inspectedThoughtId && this.inspectorRelCount) {
+            this.inspectorRelCount.textContent = String(nextCount);
+        }
         const countEl = card.querySelector('.relations-count');
         if (countEl) {
             countEl.textContent = nextCount;
@@ -1346,6 +1666,9 @@ export class ThoughtsManager {
             this.toggleAIStatusPanel(card, thought);
         });
         statusEl.replaceWith(nextStatusEl);
+        if (this.isDesktopInspectorActiveFor(thought.id)) {
+            this.syncDesktopInspectedCardState(card, thought);
+        }
     }
 
     handleAIStatusSocketUpdate(detail) {
@@ -1387,7 +1710,7 @@ export class ThoughtsManager {
             && !existingTagsEl
             && !card.contains(document.activeElement)
             && !card.classList.contains('editing')
-            && !card.querySelector('.thought-relations-panel, .thought-ai-detail-panel')) {
+            && !this.hasOpenThoughtPanel(card, thought.id)) {
             this.patchRenderedThought(thought.id);
             return;
         }
@@ -1428,7 +1751,7 @@ export class ThoughtsManager {
             existingTagsEl.remove();
         }
 
-        const aiPanel = card.querySelector('.thought-ai-detail-panel');
+        const aiPanel = this.getAIStatusPanelEl(card, thought.id);
         if (aiPanel) {
             this.refreshAIStatusPanel(aiPanel, thought.id);
         }
@@ -1522,6 +1845,9 @@ export class ThoughtsManager {
         }
 
         // Optimistic delete: Remove from local array immediately
+        if (id === this.inspectedThoughtId) {
+            this.closeDesktopInspector({ preserveSidebar: true });
+        }
         this.forgetRevealedThought(id);
         this.thoughts = this.thoughts.filter(t => t.id !== id);
         this.patchRenderedThought();
@@ -1617,9 +1943,13 @@ export class ThoughtsManager {
     render() {
         const query = this.searchInput.value.trim().toLowerCase();
         this.renderTagFilters();
+        if (this.isDesktopInlineComposerActive()) {
+            this.renderQuickAddTags();
+        }
 
         const filtered = this.getFilteredThoughts();
         this._lastFilteredIds = filtered.map(t => t.id);
+        this.emitThoughtsWorkbenchSummary(filtered.length);
 
         const anchor = this._captureViewportAnchor();
         const previousRenderedCount = Number.isInteger(this._renderedCount) ? this._renderedCount : 0;
@@ -1642,6 +1972,33 @@ export class ThoughtsManager {
         this.reassertRevealFocus();
         this._restoreViewportAnchor(anchor);
         this._scheduleRestOfFirstPage(renderSeq);
+    }
+
+    emitThoughtsWorkbenchSummary(filteredCount = 0) {
+        const EventCtor = typeof window !== 'undefined' && typeof window.CustomEvent === 'function'
+            ? window.CustomEvent
+            : null;
+        if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function' || !EventCtor) return;
+        const totalCount = Array.isArray(this.thoughts) ? this.thoughts.length : 0;
+        const todoCount = Array.isArray(this.thoughts) ? this.thoughts.filter(t => !t.completed).length : 0;
+        const status = this.statusFilter?.dataset?.value || 'all';
+        const hasFilter = Boolean(
+            this.searchInput?.value?.trim()
+            || this.dateFilter?.value
+            || this.activeTag
+            || (status && status !== 'all')
+        );
+        window.dispatchEvent(new EventCtor('dumbpad:thoughts-updated', {
+            detail: {
+                totalCount,
+                todoCount,
+                doneCount: totalCount - todoCount,
+                filteredCount,
+                hasFilter,
+                activeTag: this.activeTag || '',
+                status
+            }
+        }));
     }
 
     // Fills the first page after the first paint. A newer render invalidates
@@ -1978,6 +2335,9 @@ export class ThoughtsManager {
 
         const anchor = this._captureViewportAnchor(targetId || replaceId);
         this.renderTagFilters();
+        if (this.isDesktopInlineComposerActive()) {
+            this.renderQuickAddTags();
+        }
 
         const filtered = this.getFilteredThoughts();
         this._lastFilteredIds = filtered.map(thought => thought.id);
@@ -2046,6 +2406,31 @@ export class ThoughtsManager {
     }
 
     restoreOpenPanelsAfterRender() {
+        if (this.isDesktopInspectorEnabled()) {
+            if (!this.inspectedThoughtId) return;
+            const thought = this.thoughts.find(item => item.id === this.inspectedThoughtId);
+            if (!thought) {
+                this.closeDesktopInspector({ preserveSidebar: true });
+                return;
+            }
+            const card = this.getThoughtCardEl(thought.id);
+            this.updateDesktopInspectorSummary(thought);
+            if (card) {
+                this.syncDesktopInspectedCardState(card, thought);
+            }
+            if (this.desktopInspectorTab === 'relations'
+                && this.openRelationsPanelIds.has(thought.id)
+                && !this.inspectorRelationsSlot?.querySelector('.thought-relations-panel')) {
+                this.openRelationsPanel(card, thought, { fetch: !this.relationsPanelCache.has(thought.id) });
+            }
+            if (this.desktopInspectorTab === 'ai'
+                && this.openAIStatusPanelIds.has(thought.id)
+                && !this.inspectorAiSlot?.querySelector('.thought-ai-detail-panel')) {
+                this.openAIStatusPanel(card, thought);
+            }
+            return;
+        }
+
         this.openRelationsPanelIds.forEach((thoughtId) => {
             const thought = this.thoughts.find(item => item.id === thoughtId);
             const card = this.timeline.querySelector(`.thought-card[data-id="${CSS.escape(thoughtId)}"]`);
@@ -2354,22 +2739,23 @@ export class ThoughtsManager {
     handleThoughtAgentStateChange(thoughtId, state) {
         const id = String(thoughtId || '');
         if (!id || !this.timeline) return;
-        const card = this.timeline.querySelector(`.thought-card[data-id="${CSS.escape(id)}"]`);
-        if (!card) return;
+        const card = this.getThoughtCardEl(id);
+        const inspectorActive = this.isDesktopInspectorActiveFor(id);
+        if (!card && !inspectorActive) return;
         const thought = this.thoughts.find(item => item.id === id);
         if (!thought) return;
-        this.syncThoughtAgentDisclosure(card, state);
-        const panel = card.querySelector('[data-agent-panel-host]');
+        this.syncThoughtAgentDisclosure(card, state, id);
+        const panel = this.getAgentPanelHost(card, id);
         if (panel && !panel.hidden) {
             this.renderThoughtAgentPanel(card, thought, state);
         }
     }
 
-    syncThoughtAgentDisclosure(card, state = {}) {
-        const button = card?.querySelector('[data-agent-toggle]');
+    syncThoughtAgentDisclosure(card, state = {}, thoughtId = card?.dataset?.id || this.inspectedThoughtId) {
+        const button = this.getAgentToggleEl(card, thoughtId);
         if (!button) return;
         const active = ['queued', 'running', 'cancelling'].includes(String(state.status || '').toLowerCase());
-        const panel = card.querySelector('[data-agent-panel-host]');
+        const panel = this.getAgentPanelHost(card, thoughtId);
         button.classList.toggle('is-running', active);
         button.title = active ? '正在找回相关内容' : '找回相关内容';
         button.setAttribute('aria-label', button.title);
@@ -2377,7 +2763,7 @@ export class ThoughtsManager {
     }
 
     toggleThoughtAgentPanel(card, thought) {
-        const existing = card?.querySelector('[data-agent-panel-host]');
+        const existing = this.getAgentPanelHost(card, thought?.id);
         if (existing && !existing.hidden) {
             this.closeThoughtAgentPanel(card, thought);
             return;
@@ -2386,59 +2772,66 @@ export class ThoughtsManager {
     }
 
     closeThoughtAgentPanel(card, thought) {
-        const panel = card?.querySelector('[data-agent-panel-host]');
+        const id = thought?.id || card?.dataset?.id;
+        const liveCard = this.getThoughtCardEl(id) || card;
+        const panel = this.getAgentPanelHost(liveCard, id);
         if (panel) {
             panel.hidden = true;
             panel.innerHTML = '';
         }
-        card?.classList.remove('agent-panel-open');
-        if (thought?.id) this.openAgentPanelIds.delete(thought.id);
-        this.syncThoughtAgentDisclosure(card, this.thoughtAgentController.getState(thought?.id));
+        liveCard?.classList.remove('agent-panel-open');
+        if (id) this.openAgentPanelIds.delete(id);
+        this.syncThoughtAgentDisclosure(liveCard, this.thoughtAgentController.getState(id), id);
     }
 
     openThoughtAgentPanel(card, thought, { start = false } = {}) {
-        const panel = card?.querySelector('[data-agent-panel-host]');
-        if (!card || !thought?.id || !panel || !panel.hidden) return;
+        const id = thought?.id;
+        const panel = this.getAgentPanelHost(card, id);
+        const liveCard = this.getThoughtCardEl(id) || card;
+        if (!id || (!liveCard && !this.isDesktopInspectorActiveFor(id)) || !panel || !panel.hidden) return;
         if (!panel.dataset.agentEventsBound) {
             panel.addEventListener('click', async (event) => {
                 event.stopPropagation();
+                const currentCard = this.getThoughtCardEl(id) || liveCard;
+                const currentThought = this.thoughts.find(item => item.id === id) || thought;
                 if (event.target.closest('[data-agent-close]')) {
-                    this.closeThoughtAgentPanel(card, thought);
+                    this.closeThoughtAgentPanel(currentCard, currentThought);
                     return;
                 }
                 if (event.target.closest('[data-agent-cancel]')) {
-                    await this.thoughtAgentController.cancel(thought.id);
+                    await this.thoughtAgentController.cancel(id);
                     return;
                 }
                 if (event.target.closest('[data-agent-retry]')) {
-                    const currentThought = this.thoughts.find(item => item.id === thought.id) || thought;
                     await this.thoughtAgentController.retry(currentThought);
                     return;
                 }
                 const citationButton = event.target.closest('[data-agent-citation]');
                 if (citationButton) {
-                    this.handleThoughtAgentCitation(thought.id, citationButton.dataset.agentCitation);
+                    this.handleThoughtAgentCitation(id, citationButton.dataset.agentCitation);
                 }
             });
             panel.dataset.agentEventsBound = 'true';
         }
         panel.hidden = false;
-        card.classList.add('agent-panel-open');
-        this.openAIStatusPanelIds.add(thought.id);
-        this.openAgentPanelIds.add(thought.id);
-        this.renderThoughtAgentPanel(card, thought);
+        if (!this.isDesktopInspectorActiveFor(id)) {
+            liveCard?.classList.add('agent-panel-open');
+        }
+        this.openAIStatusPanelIds.add(id);
+        this.openAgentPanelIds.add(id);
+        this.renderThoughtAgentPanel(liveCard, thought);
         if (start) this.thoughtAgentController.start(thought);
     }
 
     renderThoughtAgentPanel(card, thought, state = this.thoughtAgentController.getState(thought?.id)) {
-        const panel = card?.querySelector('[data-agent-panel-host]');
+        const panel = this.getAgentPanelHost(card, thought?.id);
         if (!panel || !thought?.id) return;
         panel.innerHTML = renderThoughtAgentPanel({
             state,
             thought,
             escapeHtml: value => this.escapeHtml(value)
         });
-        this.syncThoughtAgentDisclosure(card, state);
+        this.syncThoughtAgentDisclosure(card, state, thought.id);
     }
 
     async handleThoughtAgentCitation(thoughtId, citationId) {
@@ -3627,6 +4020,21 @@ export class ThoughtsManager {
     }
 
     async toggleAIStatusPanel(card, thought) {
+        if (this.isDesktopInspectorEnabled()) {
+            if (!thought?.id) return;
+            const alreadyActive = this.inspectedThoughtId === thought.id
+                && this.desktopInspectorTab === 'ai'
+                && this.openAIStatusPanelIds.has(thought.id)
+                && !this.inspectorEl?.hidden
+                && this.isDesktopRightSidebarOpen();
+            if (alreadyActive) {
+                this.closeDesktopInspector();
+                return;
+            }
+            await this.openDesktopInspectorThought(card, thought, 'ai');
+            return;
+        }
+
         const existing = card.querySelector('.thought-ai-detail-panel');
 
         if (existing) {
@@ -3638,31 +4046,42 @@ export class ThoughtsManager {
     }
 
     closeAIStatusPanel(card, thought) {
+        const id = thought?.id || card?.dataset?.id;
+        if (this.isDesktopInspectorActiveFor(id)) {
+            this.closeDesktopInspector();
+            return;
+        }
         const existing = card?.querySelector('.thought-ai-detail-panel');
         const button = card?.querySelector('.thought-ai-status');
         this.closeThoughtAgentPanel(card, thought);
         existing?.remove();
         card?.classList.remove('ai-detail-open');
         button?.setAttribute('aria-expanded', 'false');
-        if (thought?.id) this.openAIStatusPanelIds.delete(thought.id);
+        if (id) this.openAIStatusPanelIds.delete(id);
     }
 
     async openAIStatusPanel(card, thought) {
-        if (!card || !thought?.id || card.querySelector('.thought-ai-detail-panel')) return;
-        const button = card.querySelector('.thought-ai-status');
+        const thoughtId = thought?.id;
+        const desktopHost = this.isDesktopInspectorActiveFor(thoughtId) ? this.inspectorAiSlot : null;
+        const host = desktopHost || card;
+        if (!thoughtId || !host || host.querySelector('.thought-ai-detail-panel')) return;
+        const liveCard = this.getThoughtCardEl(thoughtId) || card;
+        const button = liveCard?.querySelector('.thought-ai-status');
         const panel = document.createElement('div');
         panel.className = 'thought-ai-detail-panel';
         panel.innerHTML = renderAIStatusLoading();
         panel.addEventListener('click', (e) => {
             e.stopPropagation();
+            const currentCard = this.getThoughtCardEl(thoughtId) || liveCard;
+            const currentThought = this.thoughts.find(item => item.id === thoughtId) || thought;
             const retry = e.target.closest('.thought-ai-detail-retry');
             if (retry) {
-                this.retryAIProcessing(thought.id);
+                this.retryAIProcessing(thoughtId);
                 return;
             }
             const insightRun = e.target.closest('.thought-ai-insight-run');
             if (insightRun) {
-                this.generateThoughtInsight(panel, thought.id);
+                this.generateThoughtInsight(panel, thoughtId);
                 return;
             }
             const insightToggle = e.target.closest('[data-insight-toggle]');
@@ -3671,7 +4090,7 @@ export class ThoughtsManager {
                 return;
             }
             if (e.target.closest('[data-agent-toggle]')) {
-                this.toggleThoughtAgentPanel(card, thought);
+                this.toggleThoughtAgentPanel(currentCard, currentThought);
             }
         });
         panel.addEventListener('keydown', (e) => {
@@ -3681,13 +4100,15 @@ export class ThoughtsManager {
             this.toggleAIInsight(panel);
         });
 
-        card.appendChild(panel);
-        card.classList.add('ai-detail-open');
+        host.appendChild(panel);
+        if (!desktopHost) {
+            liveCard?.classList.add('ai-detail-open');
+        }
         button?.setAttribute('aria-expanded', 'true');
-        this.openAIStatusPanelIds.add(thought.id);
+        this.openAIStatusPanelIds.add(thoughtId);
 
         try {
-            await this.refreshAIStatusPanel(panel, thought.id);
+            await this.refreshAIStatusPanel(panel, thoughtId);
         } catch (err) {
             console.error('Failed to fetch thought AI status:', err);
             if (!panel.isConnected) return;
@@ -3708,9 +4129,9 @@ export class ThoughtsManager {
         if (!panel.isConnected) return null;
         panel.innerHTML = this.renderAIStatusDetail(detail);
         await this.hydrateAIInsightMarkdown(panel, detail.insight);
-        const card = panel.closest('.thought-card');
+        const card = this.getThoughtCardEl(thoughtId) || panel.closest('.thought-card');
         const thought = this.thoughts.find(item => item.id === thoughtId);
-        if (card && thought && this.openAgentPanelIds.has(thoughtId)) {
+        if ((card || this.isDesktopInspectorActiveFor(thoughtId)) && thought && this.openAgentPanelIds.has(thoughtId)) {
             this.openThoughtAgentPanel(card, thought, { start: false });
         }
         return detail;
@@ -3839,6 +4260,21 @@ export class ThoughtsManager {
     }
 
     async toggleRelationsPanel(card, thought) {
+        if (this.isDesktopInspectorEnabled()) {
+            if (!thought?.id) return;
+            const alreadyActive = this.inspectedThoughtId === thought.id
+                && this.desktopInspectorTab === 'relations'
+                && this.openRelationsPanelIds.has(thought.id)
+                && !this.inspectorEl?.hidden
+                && this.isDesktopRightSidebarOpen();
+            if (alreadyActive) {
+                this.closeDesktopInspector();
+                return;
+            }
+            await this.openDesktopInspectorThought(card, thought, 'relations');
+            return;
+        }
+
         const existing = card.querySelector('.thought-relations-panel');
 
         if (existing) {
@@ -3850,23 +4286,32 @@ export class ThoughtsManager {
     }
 
     closeRelationsPanel(card, thought) {
+        const id = thought?.id || card?.dataset?.id;
+        if (this.isDesktopInspectorActiveFor(id)) {
+            this.closeDesktopInspector();
+            return;
+        }
         const existing = card?.querySelector('.thought-relations-panel');
         const button = card?.querySelector('.thought-relations-btn');
         existing?.remove();
         button?.classList.remove('active');
         button?.setAttribute('aria-expanded', 'false');
-        if (thought?.id) this.openRelationsPanelIds.delete(thought.id);
+        if (id) this.openRelationsPanelIds.delete(id);
     }
 
     async openRelationsPanel(card, thought, { fetch = true } = {}) {
-        if (!card || !thought?.id || card.querySelector('.thought-relations-panel')) return;
-        const button = card.querySelector('.thought-relations-btn');
+        const thoughtId = thought?.id;
+        const desktopHost = this.isDesktopInspectorActiveFor(thoughtId) ? this.inspectorRelationsSlot : null;
+        const host = desktopHost || card;
+        if (!thoughtId || !host || host.querySelector('.thought-relations-panel')) return;
+        const liveCard = this.getThoughtCardEl(thoughtId) || card;
+        const button = liveCard?.querySelector('.thought-relations-btn');
         const panel = document.createElement('div');
         panel.className = 'thought-relations-panel';
-        const cached = this.relationsPanelCache.get(thought.id);
+        const cached = this.relationsPanelCache.get(thoughtId);
         if (cached) {
             panel.innerHTML = this.renderRelationsPanelContent(
-                thought.id,
+                thoughtId,
                 this.normalizeAIStatus(cached.status),
                 cached.relations,
                 cached.suggestions,
@@ -3875,11 +4320,11 @@ export class ThoughtsManager {
         } else {
             panel.innerHTML = '<div class="thought-relations-state">正在加载关联...</div>';
         }
-        this.bindRelationsPanelEvents(panel, card, thought);
-        card.appendChild(panel);
+        this.bindRelationsPanelEvents(panel, liveCard, thought);
+        host.appendChild(panel);
         button?.classList.add('active');
         button?.setAttribute('aria-expanded', 'true');
-        this.openRelationsPanelIds.add(thought.id);
+        this.openRelationsPanelIds.add(thoughtId);
 
         if (!fetch && cached) return;
         try {
@@ -3894,14 +4339,17 @@ export class ThoughtsManager {
     }
 
     bindRelationsPanelEvents(panel, card, thought) {
+        const thoughtId = thought?.id;
         panel.addEventListener('click', (e) => {
             e.stopPropagation();
-            this.handleRelationsPanelClick(e, panel, card, thought);
+            const liveCard = this.getThoughtCardEl(thoughtId) || card;
+            const liveThought = this.thoughts.find(item => item.id === thoughtId) || thought;
+            this.handleRelationsPanelClick(e, panel, liveCard, liveThought);
         });
         panel.addEventListener('input', (e) => {
             const input = e.target.closest('.thought-manual-relation-input');
             if (!input) return;
-            this.queueManualRelationSearch(panel, thought.id, input.value);
+            this.queueManualRelationSearch(panel, thoughtId, input.value);
         });
     }
 
@@ -3969,6 +4417,9 @@ export class ThoughtsManager {
             return;
         }
         this.cacheRelationsPanelData(thought.id, data);
+        if (thought.id === this.inspectedThoughtId && this.inspectorRelCount) {
+            this.inspectorRelCount.textContent = String(Array.isArray(data.relations) ? data.relations.length : 0);
+        }
         if (!panel.isConnected) return;
         panel.innerHTML = this.renderRelationsPanelContent(
             thought.id,
@@ -4069,11 +4520,15 @@ export class ThoughtsManager {
 
     async createManualRelation(card, thought, targetId, relationType = 'manual') {
         if (!targetId || !thought?.id) return;
-        const panel = card.querySelector('.thought-relations-panel');
+        const liveCard = this.getThoughtCardEl(thought.id) || card;
+        const panel = this.getRelationsPanelEl(liveCard, thought.id);
         try {
             const data = await this.apiClient.createRelation(thought.id, targetId, relationType);
             const nextCount = applyManualRelationCreated(thought, data.relationCount);
-            this.updateThoughtToolCounts(card, thought, 'ready', nextCount);
+            if (liveCard) this.updateThoughtToolCounts(liveCard, thought, 'ready', nextCount);
+            if (thought.id === this.inspectedThoughtId && this.inspectorRelCount) {
+                this.inspectorRelCount.textContent = String(nextCount);
+            }
             if (Number.isFinite(Number(data.targetRelationCount))) {
                 this.updateThoughtRelationCount(targetId, data.targetRelationCount, 'ready');
             }
@@ -4111,7 +4566,10 @@ export class ThoughtsManager {
 
     async ignoreSuggestedRelation(card, sourceId, targetId) {
         if (!sourceId || !targetId) return;
-        const item = card.querySelector(`.thought-relation-suggestion[data-relation-target="${CSS.escape(targetId)}"]`);
+        const liveCard = this.getThoughtCardEl(sourceId) || card;
+        const panel = this.getRelationsPanelEl(liveCard, sourceId);
+        const scope = panel || liveCard;
+        const item = scope?.querySelector(`.thought-relation-suggestion[data-relation-target="${CSS.escape(targetId)}"]`);
         const ignoreButton = item?.querySelector('.thought-relation-suggestion-ignore');
         ignoreButton?.classList.add('deleting');
 
@@ -4119,8 +4577,7 @@ export class ThoughtsManager {
             await this.apiClient.deleteRelation(sourceId, targetId);
             this.pruneRelationsPanelCache(sourceId, targetId);
             item?.remove();
-            if (!card.querySelector('.thought-relation-item') && !card.querySelector('.thought-relation-suggestion')) {
-                const panel = card.querySelector('.thought-relations-panel');
+            if (!scope?.querySelector('.thought-relation-item') && !scope?.querySelector('.thought-relation-suggestion')) {
                 if (panel) panel.innerHTML = this.renderRelationsPanelContent(sourceId, 'ready', [], []);
             }
             this.notifyThoughtAction('已忽略推荐关联', 'success', 1600);
@@ -4165,7 +4622,10 @@ export class ThoughtsManager {
     async deleteRelation(card, sourceId, targetId) {
         if (!sourceId || !targetId) return;
 
-        const item = card.querySelector(`.thought-relation-item[data-relation-target="${CSS.escape(targetId)}"]`);
+        const liveCard = this.getThoughtCardEl(sourceId) || card;
+        const panel = this.getRelationsPanelEl(liveCard, sourceId);
+        const scope = panel || liveCard;
+        const item = scope?.querySelector(`.thought-relation-item[data-relation-target="${CSS.escape(targetId)}"]`);
         const deleteButton = item?.querySelector('.thought-relation-delete');
         deleteButton?.classList.add('deleting');
 
@@ -4179,10 +4639,14 @@ export class ThoughtsManager {
                 applyRelationDeleted(sourceThought, data?.relationCount);
             }
 
-            if (sourceThought) this.updateThoughtToolCounts(card, sourceThought, sourceThought.aiStatus || 'ready', sourceThought.relationCount);
+            if (sourceThought && liveCard) {
+                this.updateThoughtToolCounts(liveCard, sourceThought, sourceThought.aiStatus || 'ready', sourceThought.relationCount);
+            }
+            if (sourceId === this.inspectedThoughtId && this.inspectorRelCount && sourceThought) {
+                this.inspectorRelCount.textContent = String(Math.max(0, Number(sourceThought.relationCount || 0)));
+            }
 
-            if (!card.querySelector('.thought-relation-item') && !card.querySelector('.thought-relation-suggestion')) {
-                const panel = card.querySelector('.thought-relations-panel');
+            if (!scope?.querySelector('.thought-relation-item') && !scope?.querySelector('.thought-relation-suggestion')) {
                 if (panel) panel.innerHTML = '<div class="thought-relations-state">暂无关联想法</div>';
             }
 
@@ -4204,7 +4668,9 @@ export class ThoughtsManager {
     renderTagFilters() {
         if (!this.tagsFilter) return;
         const tags = this.getAllTags();
-        const key = `${this.activeTag}\u0000${tags.join('\u0000')}`;
+        const compactDesktop = this.isDesktopInlineComposerActive();
+        const expanded = !compactDesktop || this.desktopTagFiltersExpanded;
+        const key = `${this.activeTag}\u0000${expanded ? '1' : '0'}\u0000${tags.join('\u0000')}`;
         if (this._lastTagFiltersKey === key && this.tagsFilter.childElementCount > 0) {
             return;
         }
@@ -4212,6 +4678,9 @@ export class ThoughtsManager {
         this.tagsFilter.innerHTML = renderThoughtTagFilters({
             tags,
             activeTag: this.activeTag,
+            collapsible: compactDesktop,
+            expanded,
+            maxCollapsed: 10,
             escapeHtml: value => this.escapeHtml(value)
         });
     }

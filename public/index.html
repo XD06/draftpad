@@ -95,6 +95,27 @@
                 }
             }
             document.documentElement.dataset.initialWorkspace = workspace || 'editor';
+            var vw = window.innerWidth || 0;
+            if (vw >= 768) {
+                var tier = vw <= 980 ? 'tablet-drawer' : 'desktop';
+                document.documentElement.dataset.desktopWorkbench = tier;
+                if (tier === 'desktop') {
+                    var desktopLayout = {};
+                    try {
+                        desktopLayout = JSON.parse(localStorage.getItem('dumbpad_desktop_layout_v1') || '{}') || {};
+                    } catch (_layoutErr) {}
+                    var lw = Math.min(420, Math.max(180, Number(desktopLayout.leftWidth) || 256));
+                    var rw = Math.min(420, Math.max(190, Number(desktopLayout.rightWidth) || 252));
+                    var wsName = workspace || 'editor';
+                    var rightCollapsed = wsName === 'editor'
+                        ? (vw < 1140 ? true : Boolean(desktopLayout.rightCollapsed))
+                        : true;
+                    document.documentElement.style.setProperty('--desktop-left-w', lw + 'px');
+                    document.documentElement.style.setProperty('--desktop-right-w', rw + 'px');
+                    document.documentElement.dataset.desktopLeftCollapsed = String(Boolean(desktopLayout.leftCollapsed));
+                    document.documentElement.dataset.desktopRightCollapsed = String(rightCollapsed);
+                }
+            }
         })();
     </script>
     <link rel="icon" type="image/png" href="Assets/dumbpad-icon-192.png?v=3">
@@ -126,6 +147,7 @@
     </script>
     <noscript><link rel="stylesheet" href="Assets/today-drafts.css"></noscript>
     <link rel="stylesheet" href="Assets/ios-theme.css">
+    <link rel="stylesheet" href="Assets/desktop-workbench.css">
     <!-- Warm the editor engine in parallel with the CSS and app.js so the rich
          editor is ready sooner; the app shows an isomorphic boot preview first
          and hands off seamlessly once this finishes loading. -->
@@ -168,6 +190,19 @@
     </div>
 
     <div class="container">
+        <aside id="desktop-rail" class="desktop-rail" aria-label="工作区导航" hidden>
+            <div id="desktop-rail-top" class="desktop-rail-group">
+                <button id="rail-workspace-editor" class="floating-btn desktop-rail-btn active is-active" type="button" aria-label="文章" data-tooltip="文章" aria-current="page">
+                    <svg width="20" height="20" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true">
+                        <g transform="translate(-123.39 -123.26) scale(1.240866)">
+                            <path d="M690.2 149.3H333.8c-85.4 0-154.9 69.5-154.9 154.9v415.5c0 85.4 69.5 154.9 154.9 154.9h356.5c85.4 0 154.9-69.5 154.9-154.9V304.2c0-85.4-69.5-154.9-155-154.9z m115 570.5c0 63.4-51.6 114.9-114.9 114.9H333.8c-63.4 0-114.9-51.6-114.9-114.9V304.2c0-63.4 51.6-114.9 114.9-114.9h356.5c63.4 0 114.9 51.6 114.9 114.9v415.6z"></path>
+                            <path d="M682.5 333.2h-341c-11 0-20 9-20 20s9 20 20 20h341c11 0 20-9 20-20s-9-20-20-20zM682.5 499h-341c-11 0-20 9-20 20s9 20 20 20h341c11 0 20-9 20-20s-9-20-20-20zM682.5 664.7h-341c-11 0-20 9-20 20s9 20 20 20h341c11 0 20-9 20-20s-9-20-20-20z"></path>
+                        </g>
+                    </svg>
+                </button>
+            </div>
+            <div id="desktop-rail-bottom" class="desktop-rail-bottom"></div>
+        </aside>
         <header>
             <div class="header-top">
                 <div class="header-left">
@@ -264,6 +299,7 @@
         <main class="three-column-layout">
             <aside id="sidebar-left" class="sidebar sidebar-left">
                 <div class="sidebar-header">
+                    <span id="desktop-left-ws-heading" class="desktop-left-ws-heading" hidden></span>
                     <div class="sidebar-tabs">
                         <button id="tab-directory" class="sidebar-tab active" aria-label="文章目录列表" title="文章目录列表">
                             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -278,13 +314,15 @@
                             </svg>
                         </button>
                     </div>
-                    <button id="directory-search-toggle" class="icon-button directory-search-toggle" type="button" title="搜索文章标题" aria-label="搜索文章标题" aria-expanded="false">
-                        <svg width="18" height="18" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true">
-                            <g transform="translate(-32.68 -17.73) scale(1.068)">
-                                <path d="M647.1 679.4c-56.5 46.2-128.7 74-207.4 74-181 0-327.7-146.7-327.7-327.7S258.7 98 439.7 98s327.7 146.7 327.7 327.7c0 78.7-27.7 150.9-74 207.4l205 205c12.8 12.8 12.9 33.5 0 46.3-12.8 12.8-33.5 12.8-46.3 0l-205-205z m-207.4 8.4c144.8 0 262.1-117.4 262.1-262.1S584.5 163.5 439.7 163.5 177.6 280.9 177.6 425.6s117.3 262.2 262.1 262.2z"></path>
-                            </g>
-                        </svg>
-                    </button>
+                    <div id="desktop-left-header-actions" class="desktop-left-header-actions">
+                        <button id="directory-search-toggle" class="icon-button directory-search-toggle" type="button" title="搜索文章标题" aria-label="搜索文章标题" aria-expanded="false">
+                            <svg width="18" height="18" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true">
+                                <g transform="translate(-32.68 -17.73) scale(1.068)">
+                                    <path d="M647.1 679.4c-56.5 46.2-128.7 74-207.4 74-181 0-327.7-146.7-327.7-327.7S258.7 98 439.7 98s327.7 146.7 327.7 327.7c0 78.7-27.7 150.9-74 207.4l205 205c12.8 12.8 12.9 33.5 0 46.3-12.8 12.8-33.5 12.8-46.3 0l-205-205z m-207.4 8.4c144.8 0 262.1-117.4 262.1-262.1S584.5 163.5 439.7 163.5 177.6 280.9 177.6 425.6s117.3 262.2 262.1 262.2z"></path>
+                                </g>
+                            </svg>
+                        </button>
+                    </div>
                     <button id="close-sidebar-left" class="icon-button mobile-only" aria-label="Close sidebar">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                             stroke-width="2">
@@ -311,9 +349,57 @@
                 <div id="recent-files-panel" class="recent-files-list sidebar-content-section">
                     <!-- Populated by JS -->
                 </div>
+                <div id="workbench-drafts-left-panel" class="workbench-context-panel sidebar-content-section" hidden>
+                    <div class="workbench-panel-section-label">近 3 天草稿窗口</div>
+                    <div class="workbench-drafts-days" role="group" aria-label="即时草稿日期">
+                        <button type="button" class="workbench-day-row is-active" data-wb-day="today">
+                            <span class="workbench-day-name">今天</span>
+                            <span class="workbench-day-count" data-wb-day-count="today">0</span>
+                        </button>
+                        <button type="button" class="workbench-day-row" data-wb-day="yest">
+                            <span class="workbench-day-name">昨天</span>
+                            <span class="workbench-day-count" data-wb-day-count="yest">0</span>
+                        </button>
+                        <button type="button" class="workbench-day-row" data-wb-day="2d">
+                            <span class="workbench-day-name">前天</span>
+                            <span class="workbench-day-count" data-wb-day-count="2d">0</span>
+                        </button>
+                    </div>
+                    <button type="button" id="workbench-drafts-archive-trigger" class="workbench-panel-action-btn">
+                        <svg width="16" height="16" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true">
+                            <path d="M105.472 347.875556l-39.082667 46.904888 39.082667-62.549333L480.711111 566.784c16.696889 9.756444 45.824 9.756444 62.549333 0l375.239112-234.552889 39.082666 62.549333-39.082666-46.904888 39.082666-46.904889-39.082666 62.549333-375.239112-234.524444c-16.696889-9.784889-45.852444-9.756444-62.549333 0L105.472 363.52l-39.082667-62.549333 39.082667 46.904889z m-39.082667 46.904888c-31.601778-27.192889-31.658667-66.56 0-93.809777l375.239111-242.346667c40.049778-21.020444 100.579556-21.077333 140.714667 0l375.239111 242.346667c31.601778 27.221333 31.658667 66.56 0 93.809777l-375.239111 242.346667c-40.049778 21.020444-100.579556 21.077333-140.714667 0l-375.239111-242.346667z m-7.822222 70.371556c-23.352889 29.582222-20.906667 65.450667 7.822222 93.809778l375.239111 242.346666c40.163556 20.935111 100.636444 20.878222 140.714667 0l375.239111-242.346666c28.757333-28.416 31.118222-64.256 7.822222-93.809778-3.072 2.673778-5.461333 5.290667-7.822222 7.822222l-375.239111 242.346667c-40.078222 20.963556-100.551111 20.992-140.714667 0l-375.239111-242.346667c-2.360889-2.56-4.750222-5.176889-7.822222-7.822222z m0 164.181333c-23.352889 29.582222-20.906667 65.450667 7.822222 93.809778l375.239111 242.346667c40.163556 20.935111 100.636444 20.878222 140.714667 0l375.239111-242.346667c28.757333-28.387556 31.118222-64.256 7.822222-93.809778-3.072 2.645333-5.461333 5.262222-7.822222 7.793778L582.343111 879.502222c-40.078222 20.935111-100.551111 20.963556-140.714667 0L66.389333 637.127111c-2.360889-2.531556-4.750222-5.148444-7.822222-7.793778z"></path>
+                        </svg>
+                        <span>查看过往只读归档</span>
+                    </button>
+                    <p class="workbench-panel-hint">即写即记，近 3 天之外的历史自动只读保留。</p>
+                </div>
+                <div id="workbench-thoughts-left-panel" class="workbench-context-panel sidebar-content-section" hidden></div>
             </aside>
 
-            <section id="editor-main" class="editor-main">
+            <div id="desktop-resizer-left" class="desktop-resizer" role="separator" aria-orientation="vertical" aria-label="调整左侧栏宽度" hidden></div>
+            <div id="desktop-center-column" class="desktop-center-column">
+                <div id="desktop-center-topbar" class="desktop-center-topbar" hidden>
+                    <div class="desktop-topbar-left">
+                        <button id="toggle-sidebar-left" class="icon-button" type="button" aria-label="收起或展开左侧栏 (Alt+[)" data-tooltip="左侧栏 (Alt+[)" aria-expanded="true">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <rect x="3" y="3" width="18" height="18" rx="2.5"></rect>
+                                <path d="M9 3v18"></path>
+                            </svg>
+                        </button>
+                        <div id="desktop-topbar-title-slot" class="desktop-topbar-title-slot"></div>
+                    </div>
+                    <div class="desktop-topbar-right">
+                        <div id="desktop-topbar-doc-actions" class="desktop-topbar-doc-actions"></div>
+                        <span class="desktop-topbar-divider" aria-hidden="true"></span>
+                        <button id="toggle-sidebar-right" class="icon-button" type="button" aria-label="收起或展开右侧大纲 (Alt+])" data-tooltip="右侧大纲 (Alt+])" aria-expanded="true">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <rect x="3" y="3" width="18" height="18" rx="2.5"></rect>
+                                <path d="M15 3v18"></path>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+                <section id="editor-main" class="editor-main">
                 <div id="empty-state" class="empty-state-container">
                     <div class="empty-state-glow"></div>
                     <h2 class="empty-state-title">DumbPad</h2>
@@ -328,10 +414,14 @@
                 <textarea id="boot-editor" class="boot-editor" hidden aria-label="快速输入"
                     style="outline:none;resize:none;box-sizing:border-box;"
                     placeholder="开始输入…" autocomplete="off" autocapitalize="sentences" spellcheck="false"></textarea>
-            </section>
+                <div id="desktop-scroll-slot" class="desktop-scroll-slot"></div>
+                </section>
+            </div>
+            <div id="desktop-resizer-right" class="desktop-resizer" role="separator" aria-orientation="vertical" aria-label="调整右侧栏宽度" hidden></div>
 
             <aside id="sidebar-right" class="sidebar sidebar-right">
                 <div class="sidebar-header">
+                    <span id="desktop-right-ws-heading" class="desktop-right-ws-heading" hidden></span>
                     <h3 class="article-toc-heading" aria-label="文章目录" title="文章目录">
                         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <line x1="10" y1="6" x2="21" y2="6"></line>
@@ -356,6 +446,46 @@
                      app.js updateToC(); works in both edit and reading mode. -->
                 <div id="article-toc-list" class="article-toc-list" aria-label="文章目录">
                     <div class="article-toc-empty">打开文章后显示目录</div>
+                </div>
+                <div id="workbench-drafts-right-panel" class="workbench-context-panel" hidden>
+                    <div class="workbench-aux-card">
+                        <div class="workbench-aux-title">当前窗口概览</div>
+                        <div id="workbench-drafts-right-summary" class="workbench-aux-body">加载中…</div>
+                    </div>
+                    <div class="workbench-aux-card">
+                        <div class="workbench-aux-title">操作提示</div>
+                        <div class="workbench-aux-muted">Enter 快速记下一条；Shift+Enter 换行；长按条目呼出转发至 Thoughts / 文章 / 计划 / 复制 / 删除；边缘拖曳可仿真翻页。</div>
+                    </div>
+                </div>
+                <div id="workbench-thoughts-right-panel" class="workbench-context-panel" hidden>
+                    <section id="workbench-thoughts-inspector" class="workbench-thoughts-inspector" hidden aria-label="Thought 检视器">
+                        <div class="workbench-inspector-head">
+                            <div class="workbench-inspector-title-wrap">
+                                <span class="workbench-inspector-kicker">正在检视</span>
+                                <div id="workbench-inspector-excerpt" class="workbench-inspector-excerpt"></div>
+                            </div>
+                            <button type="button" id="workbench-inspector-close" class="workbench-inspector-close" title="退出检视并返回概览" aria-label="退出检视并返回概览">返回概览</button>
+                        </div>
+                        <div class="workbench-inspector-tabs" role="tablist" aria-label="检视详情切换">
+                            <button type="button" class="workbench-inspector-tab is-active" data-inspector-tab="ai" role="tab" aria-selected="true">AI 与扩展</button>
+                            <button type="button" class="workbench-inspector-tab" data-inspector-tab="relations" role="tab" aria-selected="false">
+                                关联 <span id="workbench-inspector-rel-count" class="workbench-inspector-badge">0</span>
+                            </button>
+                        </div>
+                        <div class="workbench-inspector-body">
+                            <div id="workbench-inspector-ai-slot" class="workbench-inspector-pane" data-inspector-pane="ai"></div>
+                            <div id="workbench-inspector-relations-slot" class="workbench-inspector-pane" data-inspector-pane="relations" hidden></div>
+                        </div>
+                    </section>
+                    <div class="workbench-aux-card">
+                        <div class="workbench-aux-title">灵感流概览</div>
+                        <div id="workbench-thoughts-right-summary" class="workbench-aux-body">加载中…</div>
+                        <button type="button" id="workbench-thoughts-reset-filter" class="workbench-inline-link-btn" hidden>清除当前筛选</button>
+                    </div>
+                    <div class="workbench-aux-card">
+                        <div class="workbench-aux-title">高效协作提示</div>
+                        <div class="workbench-aux-muted">桌面端顶部输入框随时可写；点击卡片底部 AI / 关联按钮可在右侧栏专注检视详情，不撑破时间流排版；全局快捷键 Space 支持快速记录。</div>
+                    </div>
                 </div>
             </aside>
         </main>
@@ -458,7 +588,7 @@
                         bootPreview.dataset.prehydratedNotepadId = selected.id;
                         bootPreview.dataset.prehydratedSig = expectedSig;
                         if (savedScrollTop > 0) {
-                            if (window.innerWidth <= 980) {
+                            if (window.innerWidth <= 767) {
                                 document.documentElement.scrollTop = savedScrollTop;
                                 window.scrollTo(0, savedScrollTop);
                                 requestAnimationFrame(function () { window.scrollTo(0, savedScrollTop); });
@@ -509,7 +639,7 @@
 
         <div id="thoughts-view" class="view-container" style="display: none;">
 
-            <div class="thoughts-header-actions">
+            <div id="thoughts-header-actions" class="thoughts-header-actions">
                 <div class="header-actions-content">
                     <div class="search-bar">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -532,6 +662,7 @@
             </div>
             <div class="thoughts-scroll-viewport">
                 <div class="thoughts-scroll-area">
+                    <div id="desktop-thoughts-composer-slot" class="desktop-thoughts-composer-slot"></div>
                     <div id="thoughts-timeline" class="thoughts-timeline">
                         <!-- Thoughts will be rendered here -->
                     </div>

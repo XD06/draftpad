@@ -49,14 +49,17 @@ export function resolveWorkspace({ hash = '', search = '', storage } = {}) {
  * render only inside their own view and never compete over `main` visibility.
  */
 export class WorkspaceRouter {
-    constructor({ editorView, thoughtsView, todayView, floatingActions, ensureThoughts, ensureToday, openEditorView, storage = globalThis.localStorage }) {
+    constructor({ editorView, editorMain = null, thoughtsView, todayView, floatingActions, ensureThoughts, ensureToday, openEditorView, isUnifiedWorkbench = null, onWorkspaceChange = null, storage = globalThis.localStorage }) {
         this.editorView = editorView;
+        this.editorMain = editorMain;
         this.thoughtsView = thoughtsView;
         this.todayView = todayView;
         this.floatingActions = floatingActions;
         this.ensureThoughts = ensureThoughts;
         this.ensureToday = ensureToday;
         this.openEditorView = openEditorView;
+        this.isUnifiedWorkbench = isUnifiedWorkbench;
+        this.onWorkspaceChange = onWorkspaceChange;
         this.storage = storage;
         this.thoughtsToggle = document.getElementById('toggle-thoughts');
         this.todayToggle = document.getElementById('toggle-today-drafts');
@@ -135,7 +138,14 @@ export class WorkspaceRouter {
 
         document.body.classList.toggle('thoughts-mode', isThoughts);
         document.body.classList.toggle('today-drafts-mode', isToday);
-        if (this.editorView) this.editorView.style.display = isEditor ? 'flex' : 'none';
+        const unified = Boolean(this.isUnifiedWorkbench?.());
+        if (unified) {
+            if (this.editorView) this.editorView.style.display = 'flex';
+            if (this.editorMain) this.editorMain.style.display = isEditor ? 'flex' : 'none';
+        } else {
+            if (this.editorView) this.editorView.style.display = isEditor ? 'flex' : 'none';
+            if (this.editorMain) this.editorMain.style.display = '';
+        }
         if (this.thoughtsView) this.thoughtsView.style.display = isThoughts ? 'flex' : 'none';
         // Let the responsive stylesheet choose block on mobile and flex on desktop.
         if (this.todayView) this.todayView.style.display = isToday ? '' : 'none';
@@ -145,6 +155,7 @@ export class WorkspaceRouter {
         // ——9 个按钮横向溢出视口（393px 屏实测溢出 10px）。
         if (this.floatingActions) this.floatingActions.style.display = isEditor ? '' : 'none';
         document.documentElement.removeAttribute('data-initial-workspace');
+        this.onWorkspaceChange?.(workspace);
     }
 }
 

@@ -824,6 +824,30 @@ pagerBox() {
         const completed = items.filter(item => item.completed).length;
         const count = document.getElementById('today-drafts-count');
         if (count) count.textContent = items.length ? `${completed}/${items.length} 已完成` : '用完即走';
+        const EventCtor = typeof window !== 'undefined' && typeof window.CustomEvent === 'function'
+            ? window.CustomEvent
+            : null;
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && EventCtor) {
+            const keys = dayWindowKeys();
+            const dayCounts = {};
+            const dayCompleted = {};
+            DAY_TAB_KEYS.forEach((tabKey, idx) => {
+                const list = keys[idx] ? this.itemsForDay(keys[idx]) : [];
+                dayCounts[tabKey] = list.length;
+                dayCompleted[tabKey] = list.filter(item => item.completed).length;
+            });
+            const activeTab = DAY_TAB_KEYS[keys.indexOf(day)] || 'today';
+            window.dispatchEvent(new EventCtor('dumbpad:drafts-updated', {
+                detail: {
+                    activeDayKey: day,
+                    activeTab,
+                    dayCounts,
+                    dayCompleted,
+                    activeCount: items.length,
+                    activeCompleted: completed
+                }
+            }));
+        }
     }
 
     syncDayTabs(day) {

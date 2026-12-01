@@ -112,17 +112,38 @@ export class ThoughtTagRegistry {
     }
 }
 
-export function renderThoughtTagFilters({ tags = [], activeTag = '', escapeHtml }) {
+export function renderThoughtTagFilters({
+    tags = [],
+    activeTag = '',
+    escapeHtml,
+    collapsible = false,
+    expanded = true,
+    maxCollapsed = 10
+}) {
     const active = String(activeTag || '').toLowerCase();
-    const tagButtons = tags.map(tag => `
+    const shouldCollapse = Boolean(collapsible && !expanded && tags.length > maxCollapsed);
+    let visibleTags = shouldCollapse ? tags.slice(0, maxCollapsed) : tags;
+    if (shouldCollapse && active) {
+        const activeMatch = tags.find(tag => tag.toLowerCase() === active);
+        if (activeMatch && !visibleTags.some(tag => tag.toLowerCase() === active)) {
+            visibleTags = [...visibleTags, activeMatch];
+        }
+    }
+
+    const tagButtons = visibleTags.map(tag => `
             <button type="button" class="thoughts-tag-filter ${tag.toLowerCase() === active ? 'active' : ''}" data-tag-filter="${escapeHtml(tag)}">
                 <span>#</span>${escapeHtml(tag)}
             </button>
         `).join('');
 
+    const toggleButton = collapsible && tags.length > maxCollapsed
+        ? `<button type="button" class="thoughts-tag-expand-toggle" data-tag-filter-toggle aria-expanded="${expanded ? 'true' : 'false'}">${expanded ? '收起标签' : `展开全部 ${tags.length} 个`}</button>`
+        : '';
+
     return `
             <div class="thoughts-tag-filter-row">
                 ${tagButtons}
+                ${toggleButton}
                 <label class="thoughts-tag-create">
                     <span>#</span>
                     <input id="thoughts-tag-filter-input" class="thoughts-tag-filter-input" type="text" placeholder="新建或筛选" autocomplete="off">
@@ -132,13 +153,23 @@ export function renderThoughtTagFilters({ tags = [], activeTag = '', escapeHtml 
         `;
 }
 
-export function renderQuickAddTagChoices({ tags = [], selectedTags = [], escapeHtml }) {
+export function renderQuickAddTagChoices({
+    tags = [],
+    selectedTags = [],
+    escapeHtml,
+    collapsed = false,
+    collapsible = false
+}) {
     const selected = new Set(selectedTags.map(tag => String(tag || '').toLowerCase()));
     if (tags.length === 0) {
-        return '<div class="quick-add-tags-empty">No saved tags</div>';
+        return collapsed ? '' : '<div class="quick-add-tags-empty">No saved tags</div>';
     }
 
-    return tags.map(tag => {
+    const visibleTags = collapsed
+        ? tags.filter(tag => selected.has(tag.toLowerCase()))
+        : tags;
+
+    const chipsHtml = visibleTags.map(tag => {
         const isSelected = selected.has(tag.toLowerCase());
         return `
                 <button type="button" class="quick-add-tag-chip ${isSelected ? 'selected' : ''}" data-quick-tag-choice="${escapeHtml(tag)}" aria-pressed="${isSelected}">
@@ -146,6 +177,16 @@ export function renderQuickAddTagChoices({ tags = [], selectedTags = [], escapeH
                 </button>
             `;
     }).join('');
+
+    if (!collapsible && !collapsed) {
+        return chipsHtml;
+    }
+
+    const toggleHtml = collapsed
+        ? `<button type="button" class="quick-add-tags-picker-btn" data-quick-tags-toggle aria-expanded="false">+ 标签 (${tags.length})</button>`
+        : `<button type="button" class="quick-add-tags-picker-btn is-expanded" data-quick-tags-toggle aria-expanded="true">收起标签</button>`;
+
+    return `${chipsHtml}${toggleHtml}`;
 }
 
 export function renderQuickAddTagSuggestions({ suggestions = [], escapeHtml }) {

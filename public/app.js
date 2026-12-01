@@ -20,6 +20,7 @@ import {
 import { renderAssetThumbHtml } from './managers/file-type-icons.js';
 import { installAttachmentViewerModal, classifyAsset, openNativeAssetPreview } from './managers/attachment-viewer-modal.js';
 import { WorkspaceRouter } from './managers/workspace-router.js';
+import { DesktopWorkbenchCoordinator } from './managers/desktop-workbench.js';
 import { ImportTargetRegistry } from './managers/import-target-registry.js';
 import { ClipboardImportCoordinator } from './managers/clipboard-import-coordinator.js';
 import {
@@ -430,6 +431,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }
 
+    const isMobilePageScrollViewport = () => Boolean(window.matchMedia?.('(max-width: 767px)')?.matches);
+
     function deactivateBootPreview() {
         bootPreviewActive = false;
         if (!bootPreview) return;
@@ -458,7 +461,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             bootPreviewContent.className = 'tiptap ProseMirror vditor-reset';
             if (bootEditor) bootEditor.hidden = true;
             bootEditorActive = false;
-            if (window.matchMedia?.('(max-width: 980px)')?.matches && window.scrollY < 2) {
+            if (isMobilePageScrollViewport() && window.scrollY < 2) {
                 const savedScrollTop = Number(loadCaretPositions()[notepadId]?.scrollTop) || 0;
                 if (savedScrollTop > 0) window.scrollTo(0, savedScrollTop);
             }
@@ -481,7 +484,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const savedCaret = loadCaretPositions()[notepadId];
         const savedScrollTop = Number(savedCaret?.scrollTop) || 0;
         if (savedScrollTop > 0) {
-            if (window.matchMedia?.('(max-width: 980px)')?.matches) {
+            if (isMobilePageScrollViewport()) {
                 requestAnimationFrame(() => window.scrollTo(0, savedScrollTop));
             } else {
                 bootPreviewScroller.scrollTop = savedScrollTop;
@@ -706,7 +709,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         };
 
         const isEligible = () => isReadingMode
-            && window.innerWidth <= 980
+            && window.innerWidth <= 767
             && !document.body.classList.contains('thoughts-mode')
             && !document.body.classList.contains('today-drafts-mode')
             && !document.body.classList.contains('mobile-sidebar-open')
@@ -821,7 +824,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         let scrollTop = null;
         if (bootPreviewActive && bootPreview && !bootPreview.hidden) {
-            scrollTop = window.matchMedia?.('(max-width: 980px)')?.matches
+            scrollTop = isMobilePageScrollViewport()
                 ? (window.scrollY || document.documentElement.scrollTop || 0)
                 : (bootPreviewScroller?.scrollTop || 0);
         } else if (bootEditorActive && bootEditor && !bootEditor.hidden) {
@@ -864,11 +867,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     function applyCurrentNotepadTitle() {
+        if (workspaceRouter && workspaceRouter.activeWorkspace && workspaceRouter.activeWorkspace !== 'editor') {
+            return;
+        }
         const currentNotepad = currentNotepads.find(notepad => notepad.id === currentNotepadId);
         const name = currentNotepad?.name || _siteTitle || 'DumbPad';
         setHeaderTitle(name);
         const pageTitle = document.getElementById('page-title');
         if (pageTitle) pageTitle.textContent = currentNotepad ? `${name} - DumbPad` : name;
+    }
+
+    function applyWorkspaceHeaderTitle(workspace = 'editor') {
+        if (workspace === 'today') {
+            setHeaderTitle('即时草稿');
+            const pageTitle = document.getElementById('page-title');
+            if (pageTitle) pageTitle.textContent = '即时草稿 - DumbPad';
+            return;
+        }
+        if (workspace === 'thoughts') {
+            setHeaderTitle('Thoughts');
+            const pageTitle = document.getElementById('page-title');
+            if (pageTitle) pageTitle.textContent = 'Thoughts - DumbPad';
+            return;
+        }
+        applyCurrentNotepadTitle();
     }
 
     function setStartupSyncStatus(state = 'idle', text = '') {
@@ -925,6 +947,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     let instantDraftsManager = null;
     let instantDraftsManagerLoader = null;
     let workspaceRouter = null;
+    let desktopWorkbench = null;
     let clipboardImportCoordinator = null;
     let openCommandSearch = null;
     let markedLoader = null;
@@ -948,6 +971,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         toaster,
                         confirmationManager,
                         navigateWorkspace: workspace => workspaceRouter?.navigate(workspace),
+                        openThoughtsInspector: () => desktopWorkbench?.toggleRightSidebar(true),
                         openNotepadCitation: async ({ source } = {}) => {
                             const notepadId = String(source?.id || '').trim();
                             if (!notepadId) return false;
@@ -2661,9 +2685,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     function isArticleTocVisible() {
         const side = document.getElementById('sidebar-right');
         if (!side) return false;
-        const isMobile = window.matchMedia?.('(max-width: 980px)')?.matches;
-        if (isMobile) return side.classList.contains('visible');
-        return side.style.display !== 'none';
+        const isDrawerTier = window.matchMedia?.('(max-width: 980px)')?.matches;
+        if (isDrawerTier) return side.classList.contains('visible');
+        return side.style.display !== 'none' && !side.classList.contains('is-desktop-collapsed');
     }
     function debouncedUpdateToC() {
         clearTimeout(tocUpdateTimeout);
@@ -2934,7 +2958,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             return;
         }
         const scroller = document.querySelector('#hybrid-editor .vditor-wysiwyg');
-        const isPageScroll = window.matchMedia?.('(max-width: 980px)')?.matches
+        const isPageScroll = isMobilePageScrollViewport()
             || !scroller
             || scroller.scrollHeight <= scroller.clientHeight + 4;
         const pct = isPageScroll
@@ -3057,6 +3081,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         side.classList.toggle('visible', visible);
         overlay?.classList.toggle('visible', visible || document.getElementById('sidebar-left')?.classList.contains('visible'));
         readingHeadroom.reset({ guardMs: visible ? 0 : 450 });
+        desktopWorkbench?.syncDrawerCloseFromDom?.();
         if (visible) {
             updateToC();
         }
@@ -3184,7 +3209,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 ]);
                 const hybridEditorEl = document.getElementById('hybrid-editor');
                 const previewWasActive = bootPreviewActive && bootPreview && !bootPreview.hidden;
-                const isMobileViewport = Boolean(window.matchMedia?.('(max-width: 980px)')?.matches);
+                const isMobileViewport = isMobilePageScrollViewport();
                 const livePreviewScrollTop = previewWasActive
                     ? (isMobileViewport
                         ? (window.scrollY || document.documentElement.scrollTop || 0)
@@ -4486,12 +4511,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     function initializeWorkspaceRouter() {
         workspaceRouter = new WorkspaceRouter({
             editorView: document.querySelector('main.three-column-layout'),
+            editorMain: document.getElementById('editor-main'),
             thoughtsView: document.getElementById('thoughts-view'),
             todayView: document.getElementById('today-drafts-view'),
             floatingActions,
             ensureThoughts: ensureThoughtsManager,
             ensureToday: ensureInstantDraftsManager,
-            openEditorView
+            openEditorView,
+            isUnifiedWorkbench: () => Boolean(desktopWorkbench?.isActive()),
+            onWorkspaceChange: (workspace) => {
+                desktopWorkbench?.syncWorkspace(workspace);
+                applyWorkspaceHeaderTitle(workspace);
+            }
         });
         document.querySelector('#header-title h1')?.addEventListener('click', () => {
             if (workspaceRouter.activeWorkspace !== 'editor') workspaceRouter.navigate('editor');
@@ -4547,6 +4578,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             delete host.dataset.sidebarRestoreDisplay;
             host.classList.remove('mobile-sidebar-host');
         }
+        desktopWorkbench?.syncDrawerCloseFromDom?.();
     }
 
     // —— 全局搜索跳转的落地执行 ——
@@ -5161,18 +5193,6 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         });
 
-        document.getElementById('toggle-sidebar-left')?.addEventListener('click', () => {
-            const side = document.getElementById('sidebar-left');
-            side.style.display = side.style.display === 'none' ? 'flex' : 'none';
-        });
-        document.getElementById('toggle-sidebar-right')?.addEventListener('click', () => {
-            const side = document.getElementById('sidebar-right');
-            side.style.display = side.style.display === 'none' ? 'flex' : 'none';
-            if (side.style.display !== 'none' && tocDirtyWhileHidden) {
-                updateToC();
-            }
-        });
-        
         const overlay = document.getElementById('sidebar-overlay');
         const sidebarLeft = document.getElementById('sidebar-left');
         const mobileSidebarHost = document.querySelector('main.three-column-layout');
@@ -5182,6 +5202,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             sidebarLeft.classList.toggle('visible', visible);
             overlay?.classList.toggle('visible', visible);
             document.body.classList.toggle('mobile-sidebar-open', visible);
+            desktopWorkbench?.syncDrawerCloseFromDom?.();
             if (visible) readingHeadroom.reset();
 
             if (!mobileSidebarHost) return;
@@ -5347,7 +5368,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 scheduleScrollPositionSave();
             }, { passive: true });
             window.addEventListener('resize', () => {
-                if (window.innerWidth > 980) readingHeadroom.reset();
+                if (window.innerWidth > 767) readingHeadroom.reset();
             }, { passive: true });
 
             let scrollAnim = null;
@@ -5563,6 +5584,92 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const initializeApp = async () => {
         const router = initializeWorkspaceRouter();
+        function bindDesktopWorkbenchContextPanels() {
+            const draftsLeft = document.getElementById('workbench-drafts-left-panel');
+            draftsLeft?.addEventListener('click', (event) => {
+                const dayBtn = event.target.closest('[data-wb-day]');
+                if (dayBtn) {
+                    const tabId = dayBtn.dataset.wbDay;
+                    const pill = document.querySelector(`#today-drafts-day-pills [data-today-day-tab="${tabId}"]`);
+                    pill?.click();
+                    if (desktopWorkbench?.isDrawerTier?.()) desktopWorkbench.closeDrawers();
+                    return;
+                }
+                if (event.target.closest('#workbench-drafts-archive-trigger')) {
+                    document.getElementById('today-drafts-archive-btn')?.click();
+                    if (desktopWorkbench?.isDrawerTier?.()) desktopWorkbench.closeDrawers();
+                }
+            });
+
+            document.getElementById('workbench-thoughts-reset-filter')?.addEventListener('click', () => {
+                const searchEl = document.getElementById('thoughts-search-input');
+                const dateEl = document.getElementById('thoughts-date-filter');
+                if (searchEl) {
+                    searchEl.value = '';
+                    searchEl.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                if (dateEl) {
+                    dateEl.value = '';
+                    dateEl.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+                document.querySelector('#thoughts-status-filter [data-status="all"]')?.click();
+                const activeTagBtn = document.querySelector('#thoughts-tags-filter .active');
+                if (activeTagBtn) activeTagBtn.click();
+            });
+
+            window.addEventListener('dumbpad:drafts-updated', (event) => {
+                const d = event.detail || {};
+                draftsLeft?.querySelectorAll('[data-wb-day]').forEach((btn) => {
+                    const tab = btn.dataset.wbDay;
+                    btn.classList.toggle('is-active', tab === d.activeTab);
+                    const badge = btn.querySelector(`[data-wb-day-count="${tab}"]`);
+                    if (badge && d.dayCounts) badge.textContent = String(d.dayCounts[tab] ?? 0);
+                });
+                const summaryEl = document.getElementById('workbench-drafts-right-summary');
+                if (summaryEl && d.dayCounts) {
+                    const total = d.activeCount ?? 0;
+                    const done = d.activeCompleted ?? 0;
+                    const labelMap = { today: '今天', yest: '昨天', '2d': '前天' };
+                    summaryEl.textContent = `${labelMap[d.activeTab] || '今天'}共 ${total} 条 · 已完成 ${done} 条 · 未完成 ${Math.max(0, total - done)} 条`;
+                }
+            });
+
+            window.addEventListener('dumbpad:thoughts-updated', (event) => {
+                const t = event.detail || {};
+                const summaryEl = document.getElementById('workbench-thoughts-right-summary');
+                const resetBtn = document.getElementById('workbench-thoughts-reset-filter');
+                if (summaryEl) {
+                    const countText = t.hasFilter
+                        ? `命中 ${t.filteredCount ?? 0} 条（总计 ${t.totalCount ?? 0} 条）`
+                        : `共 ${t.totalCount ?? 0} 条 · 待办 ${t.todoCount ?? 0} · 已完成 ${t.doneCount ?? 0}`;
+                    summaryEl.textContent = countText;
+                }
+                if (resetBtn) resetBtn.hidden = !t.hasFilter;
+            });
+        }
+
+        desktopWorkbench = new DesktopWorkbenchCoordinator({
+            onWorkspaceSelect: (workspace) => {
+                workspaceRouter?.navigate(workspace);
+            },
+            onRightSidebarOpen: () => {
+                if (tocDirtyWhileHidden && (!workspaceRouter || workspaceRouter.activeWorkspace === 'editor')) {
+                    updateToC();
+                }
+            },
+            onWorkspaceLayoutChange: (workspace) => {
+                if (workspace === 'today' && instantDraftsManager?.isActive) {
+                    instantDraftsManager.render({ force: true });
+                }
+            },
+            onViewportTierChange: () => {
+                thoughtsManager?.handleDesktopWorkbenchSync?.();
+            }
+        });
+        bindDesktopWorkbenchContextPanels();
+        desktopWorkbench.workspace = router.getWorkspaceFromLocation();
+        desktopWorkbench.init();
+        applyWorkspaceHeaderTitle(desktopWorkbench.workspace);
         initializeClipboardImport();
         const initialWorkspace = router.getWorkspaceFromLocation();
         const startsInEditor = initialWorkspace === 'editor';
