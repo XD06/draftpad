@@ -40,7 +40,12 @@ import {
     updateSidebarSelection
 } from './sidebar.js';
 import { ArticleMetaFooter } from './managers/article-meta-footer.js';
-import { collectTocSectionEntries, computeReadingProgress } from './managers/heading-index.js';
+import {
+    collectTocSectionEntries,
+    computeReadingProgress,
+    computeTocProbeLine,
+    computeTocListScrollTop
+} from './managers/heading-index.js';
 import { MobileReadingProgressController } from './managers/reading-progress.js';
 import { applyFloatingActionsVisibility } from './managers/floating-actions-config.js';
 import { deriveArticleTitle, DEFAULT_NOTEPAD_NAME_RE } from './managers/article-title.js';
@@ -2763,7 +2768,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // In-article TOC (文章内目录): rendered into the right sidebar column on
     // desktop and into the same element when it slides in as a mobile drawer.
     // Works in both edit and reading mode; the active heading follows scroll.
-    function updateToC() {
+    function updateToC({ revealActive = false, revealMode = 'nearest' } = {}) {
         tocDirtyWhileHidden = false;
         const tocList = document.getElementById('article-toc-list');
         if (!tocList) return;
@@ -2771,6 +2776,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!currentNotepadId) {
             tocList.innerHTML = '<div class="article-toc-empty">打开文章后显示目录</div>';
             tocMarkRefs = [];
+            lastActiveTocKey = null;
             updateTocReadingProgress(false);
             updateActiveTocItem();
             readingProgressController?.scheduleSync();
@@ -2786,6 +2792,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             tocList.innerHTML = '<div class="article-toc-empty">本文暂无标题目录</div>';
             tocMarkRefs = [];
             lastGeneratedToc = [];
+            lastActiveTocKey = null;
             updateTocReadingProgress(false);
             readingProgressController?.scheduleSync();
             return;
@@ -2793,10 +2800,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         editorInstance.syncRenderedHeadingIds(toc);
         lastGeneratedToc = toc;
-        if (tocRenderedForNotepadId !== currentNotepadId) {
+        const switchedArticle = tocRenderedForNotepadId !== currentNotepadId;
+        if (switchedArticle) {
             tocExpandedMarkGroups.clear();
             tocRenderedForNotepadId = currentNotepadId;
+            lastActiveTocKey = null;
         }
+        const prevTocScrollTop = switchedArticle ? 0 : tocList.scrollTop;
 
         // 目录补充：把各标题区段内的划线/高亮/批注片段与顶层列表条目列成
         // 子条目（文档序混排），点击直接跳到那个片段/条目（加粗不进目录；
@@ -2852,6 +2862,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         });
         tocList.innerHTML = markHtml;
+        tocList.scrollTop = prevTocScrollTop;
         tocMarkRefs = markRefs;
         updateTocReadingProgress(true);
         readingProgressController?.scheduleSync();
@@ -2895,7 +2906,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
             };
         });
-        updateActiveTocItem();
+        updateActiveTocItem({
+            revealActive: switchedArticle || revealActive,
+            revealMode: switchedArticle ? 'center' : revealMode,
+        });
     }
 
     // 收集各标题区段内的高亮/划线/批注片段与顶层列表条目：实现在
@@ -3002,6 +3016,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     // 划线/高亮/批注片段与顶层列表条目共用），供滚动高亮把它们也纳入
     // "我正在哪里"的判定。
     let tocMarkRefs = [];
+    let lastActiveTocKey = null;
+    let lastTocRevealWasVisible = false;
+    const getTocItemKey = (item) => {
+        if (!item) return null;
+        if (item.dataset.headingId !== undefined) return `h:${item.dataset.headingId}`;
+        if (item.dataset.markRef !== undefined) return `m:${item.dataset.markRef}`;
+        return item.textContent || null;
+    };
     function setupTocScrollSync() {
         if (tocScrollSyncBound) return;
         const scroller = document.querySelector('#hybrid-editor .vditor-wysiwyg');
@@ -3016,14 +3038,15 @@ document.addEventListener('DOMContentLoaded', async () => {
                 updateTocReadingProgress(lastGeneratedToc.length > 0);
             });
         };
-        // 桌面端编辑器容器内滚动；≤980px（ios-theme）是整页滚动，.vditor-wysiwyg
+        // 桌面端编辑器容器内滚动；≤767px（ios-theme）是整页滚动，.vditor-wysiwyg
         // 自己不滚，scroll 事件不会触发——window scroll 兜住移动端的高亮跟随
         //（桌面内部滚动不冒泡到 window，监听器空转，无副作用）。
         scroller.addEventListener('scroll', schedule, { passive: true });
         window.addEventListener('scroll', schedule, { passive: true });
+        window.addEventListener('resize', schedule, { passive: true });
     }
 
-    function updateActiveTocItem() {
+    function updateActiveTocItem({ revealActive = false, revealMode = 'nearest' } = {}) {
         const tocList = document.getElementById('article-toc-list');
         const scroller = document.querySelector('#hybrid-editor .vditor-wysiwyg');
         const root = scroller?.querySelector('.vditor-reset');
@@ -3041,11 +3064,17 @@ document.addEventListener('DOMContentLoaded', async () => {
             editorInstance?.syncRenderedHeadingIds(lastGeneratedToc);
         }
 
+        const isPageScroll = isMobilePageScrollViewport()
+            || scroller.scrollHeight <= scroller.clientHeight + 4;
         const scrollerRect = scroller.getBoundingClientRect();
         // 探针线与跳转落点（scrollRenderedElementIntoView 的 18% 锚点）一致：
-        // 这样点击目录跳转后，被点击的条目（含加粗/批注等片段子条目）正好
-        // 成为高亮项，而不是它的父标题。
-        const probeLine = scrollerRect.top + Math.max(24, scrollerRect.height * 0.18) + 2;
+        // 移动端整页滚动时必须读 window 视口，不能用随文档滚走的 .vditor-wysiwyg。
+        const probeLine = computeTocProbeLine({
+            isPageScroll,
+            scrollerTop: scrollerRect.top,
+            scrollerHeight: scrollerRect.height,
+            viewportHeight: window.innerHeight || document.documentElement?.clientHeight || 0,
+        });
         let headingOrdinal = 0;
         const resolveTarget = (item) => {
             if (item.dataset.markRef !== undefined) {
@@ -3082,6 +3111,32 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         }
         items.forEach(item => item.classList.toggle('active', item === activeItem));
+
+        const activeKey = getTocItemKey(activeItem);
+        const tocVisible = isArticleTocVisible() && tocList.clientHeight > 0;
+        const shouldReveal = Boolean(
+            tocVisible
+            && activeItem
+            && (revealActive || activeKey !== lastActiveTocKey || !lastTocRevealWasVisible)
+        );
+        if (shouldReveal) {
+            const listRect = tocList.getBoundingClientRect();
+            const itemRect = activeItem.getBoundingClientRect();
+            const itemTop = tocList.scrollTop + (itemRect.top - listRect.top);
+            const nextScrollTop = computeTocListScrollTop({
+                itemTop,
+                itemHeight: activeItem.offsetHeight || itemRect.height,
+                scrollTop: tocList.scrollTop,
+                clientHeight: tocList.clientHeight,
+                scrollHeight: tocList.scrollHeight,
+                mode: (revealMode === 'center' || !lastTocRevealWasVisible) ? 'center' : 'nearest',
+            });
+            if (nextScrollTop !== null) {
+                tocList.scrollTop = nextScrollTop;
+            }
+        }
+        lastActiveTocKey = activeKey;
+        lastTocRevealWasVisible = tocVisible;
     }
 
     // Mobile: the right sidebar doubles as a TOC drawer opened from the
@@ -3095,7 +3150,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         readingHeadroom.reset({ guardMs: visible ? 0 : 450 });
         desktopWorkbench?.syncDrawerCloseFromDom?.();
         if (visible) {
-            updateToC();
+            updateToC({ revealActive: true, revealMode: 'center' });
+            requestAnimationFrame(() => {
+                if (side.classList.contains('visible')) {
+                    updateActiveTocItem({ revealActive: true, revealMode: 'center' });
+                }
+            });
+        } else {
+            lastTocRevealWasVisible = false;
         }
     }
 
@@ -5683,8 +5745,17 @@ document.addEventListener('DOMContentLoaded', async () => {
                 workspaceRouter?.navigate(workspace);
             },
             onRightSidebarOpen: () => {
-                if (tocDirtyWhileHidden && (!workspaceRouter || workspaceRouter.activeWorkspace === 'editor')) {
-                    updateToC();
+                if (!workspaceRouter || workspaceRouter.activeWorkspace === 'editor') {
+                    if (tocDirtyWhileHidden) {
+                        updateToC({ revealActive: true, revealMode: 'center' });
+                    } else {
+                        updateActiveTocItem({ revealActive: true, revealMode: 'center' });
+                    }
+                    requestAnimationFrame(() => {
+                        if (!workspaceRouter || workspaceRouter.activeWorkspace === 'editor') {
+                            updateActiveTocItem({ revealActive: true, revealMode: 'center' });
+                        }
+                    });
                 }
             },
             onWorkspaceLayoutChange: (workspace) => {

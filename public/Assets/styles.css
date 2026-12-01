@@ -7785,6 +7785,7 @@ body.reading-mode-active .three-column-layout {
    heading labels) so entries align in a column; heavier levels read bolder. */
 .article-toc-list {
     flex: 1;
+    min-height: 0;
     overflow-y: auto;
     padding: 8px 10px 16px;
     display: flex;

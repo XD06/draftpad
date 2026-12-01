@@ -8,6 +8,11 @@
 
 ### 新增 / 优化
 
+- **PC 端与移动端文章目录大纲（TOC）双向滚动跟随修复**：
+  - **修复移动端整页滚动下目录高亮死锁**：在 [heading-index.js](public/managers/heading-index.js) 新增 `computeTocProbeLine`，使 [app.js](public/app.js) `updateActiveTocItem()` 在移动端/整页滚动布局（`isMobilePageScrollViewport()` 或 `.vditor-wysiwyg` 非内滚时）改用 `window` 视口（`viewTop = 0`、`window.innerHeight * 0.18 + 2`）计算探针线；彻底消除旧实现对未固定高度 `.vditor-wysiwyg` 调用 `getBoundingClientRect().top` 时 `-window.scrollY` 在不等式两侧相消、导致滚动正文期间目录高亮始终锁死在固定章节的问题。
+  - **补齐目录列表自身滚动跟随（PC 侧栏 + 移动端/平板抽屉）**：在 [heading-index.js](public/managers/heading-index.js) 新增 `computeTocListScrollTop`，并在 [app.js](public/app.js) 与 [styles.css](public/Assets/styles.css)（`.article-toc-list { min-height: 0 }`）打通目录自动跟随：当高亮条目发生变化并接近或越出 `#article-toc-list` 可视舒适带时自动跟随滚动（手动浏览目录且停留在同一章节时不抢夺滚动，同文章局部刷新保留原 `scrollTop`）；点击打开移动端目录抽屉、或桌面/平板端展开此前折叠的右侧栏时立即居中显现当前高亮条目。
+  - **回归**：扩展 [test_heading_index.js](test/test_heading_index.js) 单测，并新增覆盖 PC 1280×800 / 移动端 390×844 / 平板抽屉 820×1024 的真机回归 [toc-scroll-sync.js](test/browser/toc-scroll-sync.js)（`npm run test:toc-scroll-sync-browser`）。
+
 - **全局统一替换为卷轴式文章图标**：
   - 将 [index.html](public/index.html) 左侧工作区竖轨入口 `#rail-workspace-editor` 与共享精灵 [selection-menu-icons.js](public/managers/selection-menu-icons.js) 的 `#sm-article`（即时草稿行操作菜单「转为文章」等共同引用）统一替换为新版卷轴文稿 SVG 图标，按 Chrome `getBBox()` 实测（`973.76 × 912.89`）以 `translate(39.65 38.20) scale(0.924250)` 居中归一化进 `900` 网格，清理底角零面积毛刺子路径并内嵌 `25` 单位 `paint-order: stroke fill` 光学描边与 `currentColor` 着色，使尺寸、视觉比重及线条粗细与同排 `#toggle-today-drafts` / `#toggle-thoughts` / `#toggle-plan` 保持一致；同时移除 [today-drafts.css](public/Assets/today-drafts.css) 中旧图标专属的 `stroke-width: 14` 覆盖。
   - **回归**：同步更新 [test_today_drafts_action_menu.js](test/test_today_drafts_action_menu.js)，校验 `#rail-workspace-editor` 与 `#sm-article` 逐字同源且全仓无旧文章图标残留。

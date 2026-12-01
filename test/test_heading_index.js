@@ -6,10 +6,10 @@ const vm = require('vm');
 const sourcePath = path.join(__dirname, '..', 'public', 'managers', 'heading-index.js');
 const source = fs.readFileSync(sourcePath, 'utf8')
     .replace(/export function /g, 'function ')
-    + '\nmodule.exports = { buildMarkdownHeadingIndex, computeReadingProgress };\n';
+    + '\nmodule.exports = { buildMarkdownHeadingIndex, computeReadingProgress, computeTocProbeLine, computeTocListScrollTop };\n';
 const context = { module: { exports: {} }, exports: {}, Map, String, Array, Number, Math };
 vm.runInNewContext(source, context, { filename: sourcePath });
-const { buildMarkdownHeadingIndex, computeReadingProgress } = context.module.exports;
+const { buildMarkdownHeadingIndex, computeReadingProgress, computeTocProbeLine, computeTocListScrollTop } = context.module.exports;
 
 const empty = buildMarkdownHeadingIndex('');
 assert.strictEqual(empty.toc.length, 0, 'empty Markdown should have no headings');
@@ -58,5 +58,35 @@ assert.strictEqual(computeReadingProgress({ scrollTop: 0, scrollHeight: 1600, cl
 assert.strictEqual(computeReadingProgress({ scrollTop: 500, scrollHeight: 1600, clientHeight: 600 }), 50);
 assert.strictEqual(computeReadingProgress({ scrollTop: 1200, scrollHeight: 1600, clientHeight: 600 }), 100, 'overscroll clamps to 100');
 assert.strictEqual(computeReadingProgress({ scrollTop: -30, scrollHeight: 1600, clientHeight: 600 }), 0, 'negative bounce clamps to 0');
+
+// TOC probe line (desktop internal container vs mobile page scroll)
+assert.strictEqual(
+    Math.round(computeTocProbeLine({ isPageScroll: false, scrollerTop: 44, scrollerHeight: 800, viewportHeight: 900 })),
+    44 + Math.round(800 * 0.18) + 2,
+    'desktop probe line uses container top + 18% of container height'
+);
+assert.strictEqual(
+    Math.round(computeTocProbeLine({ isPageScroll: true, scrollerTop: -6455, scrollerHeight: 8980, viewportHeight: 844 })),
+    Math.round(844 * 0.18) + 2,
+    'mobile page-scroll probe line must ignore full-article height and negative rect.top'
+);
+
+// TOC list scroll tracking
+assert.strictEqual(computeTocListScrollTop({ itemTop: 400, itemHeight: 32, scrollTop: 0, clientHeight: 600, scrollHeight: 600 }), null, 'non-overflowing TOC does not scroll');
+assert.strictEqual(computeTocListScrollTop({ itemTop: 400, itemHeight: 32, scrollTop: 0, clientHeight: 0, scrollHeight: 1500 }), null, 'hidden TOC does not scroll');
+assert.strictEqual(computeTocListScrollTop({ itemTop: 240, itemHeight: 32, scrollTop: 100, clientHeight: 600, scrollHeight: 1500 }), null, 'active item already in comfort zone keeps scrollTop steady');
+assert.ok(
+    computeTocListScrollTop({ itemTop: 650, itemHeight: 32, scrollTop: 100, clientHeight: 600, scrollHeight: 1500, mode: 'nearest' }) > 100,
+    'active item near bottom edge scrolls list downward'
+);
+assert.ok(
+    computeTocListScrollTop({ itemTop: 110, itemHeight: 32, scrollTop: 300, clientHeight: 600, scrollHeight: 1500, mode: 'nearest' }) < 300,
+    'active item near top edge scrolls list upward'
+);
+assert.strictEqual(
+    computeTocListScrollTop({ itemTop: 1050, itemHeight: 32, scrollTop: 0, clientHeight: 600, scrollHeight: 1500, mode: 'center' }),
+    Math.round(1050 - (600 - 32) * 0.35),
+    'center mode scrolls distant active item to upper third of TOC panel'
+);
 
 console.log('Heading index checks passed');

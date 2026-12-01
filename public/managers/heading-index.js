@@ -173,6 +173,78 @@ export function collectTocSectionEntries(toc, root = document.querySelector('.vd
 }
 
 /**
+ * 计算目录滚动高亮判定的视口探针 Y 坐标（视口坐标系，与跳转落点 18% 锚点对齐）：
+ * 桌面端使用 `.vditor-wysiwyg` 内滚视口，移动端整页滚动时必须使用 `window`
+ * 视口（viewTop = 0, viewHeight = innerHeight）——若继续读未固定高度容器的
+ * `getBoundingClientRect().top`，`-window.scrollY` 会在不等式两侧抵消导致高亮死锁。
+ */
+export function computeTocProbeLine({
+    isPageScroll = false,
+    scrollerTop = 0,
+    scrollerHeight = 0,
+    viewportHeight = 0,
+} = {}) {
+    const validScroller = !isPageScroll && Number.isFinite(scrollerHeight) && scrollerHeight > 0;
+    const viewTop = validScroller ? (Number(scrollerTop) || 0) : 0;
+    const viewHeight = validScroller
+        ? Number(scrollerHeight)
+        : Math.max(0, Number(viewportHeight) || 0);
+    return viewTop + Math.max(24, viewHeight * 0.18) + 2;
+}
+
+/**
+ * 计算让当前高亮目录条目保持在 `#article-toc-list` 可视区内的目标 `scrollTop`。
+ * 无需滚动（列表未溢出、尚未显示或条目已处于舒适区内）时返回 `null`，避免
+ * 打断用户手动浏览目录。
+ */
+export function computeTocListScrollTop({
+    itemTop = 0,
+    itemHeight = 0,
+    scrollTop = 0,
+    clientHeight = 0,
+    scrollHeight = 0,
+    mode = 'nearest',
+} = {}) {
+    const viewH = Number(clientHeight);
+    const totalH = Number(scrollHeight);
+    if (!Number.isFinite(viewH) || viewH <= 0 || !Number.isFinite(totalH) || totalH <= viewH + 1) {
+        return null;
+    }
+    const top = Number(itemTop);
+    const height = Math.max(0, Number(itemHeight) || 0);
+    const curScroll = Math.max(0, Number(scrollTop) || 0);
+    if (!Number.isFinite(top)) return null;
+
+    const maxScroll = Math.max(0, totalH - viewH);
+    const clampScroll = (val) => Math.max(0, Math.min(maxScroll, Math.round(val)));
+
+    if (mode === 'center') {
+        const centered = clampScroll(top - (viewH - height) * 0.35);
+        return Math.abs(centered - curScroll) <= 1 ? null : centered;
+    }
+
+    const bottom = top + height;
+    const pad = Math.min(56, Math.max(12, Math.round(viewH * 0.16)));
+    const safeTop = curScroll + pad;
+    const safeBottom = curScroll + viewH - pad;
+
+    if (top >= safeTop && bottom <= safeBottom) {
+        return null;
+    }
+    // 跨幅跳出可视区外时居中定位；顺滑逐步滚动时贴舒适带边界跟随
+    if (bottom < curScroll || top > curScroll + viewH) {
+        const centered = clampScroll(top - (viewH - height) * 0.35);
+        return Math.abs(centered - curScroll) <= 1 ? null : centered;
+    }
+    if (bottom > safeBottom) {
+        const next = clampScroll(bottom - viewH + pad);
+        return Math.abs(next - curScroll) <= 1 ? null : next;
+    }
+    const next = clampScroll(top - pad);
+    return Math.abs(next - curScroll) <= 1 ? null : next;
+}
+
+/**
  * 计算长文阅读进度百分比（0..100 整数）；当文档总可滚距离不超过阈值（默认 24px，
  * 即一屏以内短文）时返回 null，避免短文界面出现无意义的 0% 徽标。
  */

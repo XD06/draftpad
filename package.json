@@ -72,6 +72,7 @@
     "test:media-embed-browser": "node test/browser/media-embed.js",
     "test:toc-marks": "node test/test_toc_marks.js",
     "test:toc-marks-browser": "node test/browser/toc-marks.js",
+    "test:toc-scroll-sync-browser": "node test/browser/toc-scroll-sync.js",
     "test:slash-menu-browser": "node test/browser/slash-menu.js",
     "test:source-mode-browser": "node test/browser/source-mode.js",
     "test:tiptap-image-menu": "node test/test_tiptap_image_menu.js",
