@@ -5,7 +5,7 @@
  * 徽章图标复用 managers/code-language-catalog.js。
  */
 import { findCodeLanguageSuggestions, getCodeLanguageIconPath, resolveCodeLanguage } from './code-language-catalog.js';
-import { renderMermaidSvg } from './mermaid-render.js';
+import { getCachedMermaidSvg, getMermaidThemeKey, renderMermaidSvg } from './mermaid-render.js';
 import { openArticleLightbox } from './tiptap-image-interactions.js';
 import {
     clearTouchPointerActivity,
@@ -960,6 +960,44 @@ export function buildCodeBlockNodeView() {
             return selection.from > position && selection.to < position + size;
         };
 
+        const applyRenderedSvg = (svg, source) => {
+            if (!mermaidRenderEl) {
+                mermaidRenderEl = document.createElement('div');
+                mermaidRenderEl.className = 'dumbpad-mermaid-render language-mermaid';
+                mermaidRenderEl.setAttribute('contenteditable', 'false');
+                mermaidRenderEl.addEventListener('mousedown', (event) => {
+                    // 点全屏按钮不能把光标送进代码块（否则当场切源码、图消失）。
+                    if (event.target?.closest?.('.dumbpad-mermaid-fullscreen')) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const position = typeof getPos === 'function' ? getPos() : null;
+                    if (typeof position === 'number') {
+                        editor?.chain?.().focus().setTextSelection(position + 1).run();
+                    }
+                });
+                wrapper.appendChild(mermaidRenderEl);
+            }
+            mermaidRenderEl.innerHTML = svg;
+            // innerHTML 会清掉子节点，按钮每次渲染后重新挂上（同一个节点复用）。
+            mermaidRenderEl.appendChild(ensureFullscreenButton());
+            mermaidSource = source;
+            setMermaidHint('');
+            paintMermaid();
+        };
+
+        const trySyncCachedMermaidDraw = () => {
+            if (!isMermaid) return false;
+            const source = (currentCodeNode?.textContent || '').replace(/[\u200B\uFEFF]/g, '');
+            if (!source.trim()) return false;
+            if (source === mermaidSource && mermaidRenderEl) return true;
+            const cached = getCachedMermaidSvg(source);
+            if (!cached || looksLikeMermaidError(cached)) return false;
+            mermaidToken += 1;
+            clearTimeout(mermaidTimer);
+            applyRenderedSvg(cached, source);
+            return true;
+        };
+
         async function drawMermaid() {
             if (!isMermaid) return;
             const source = (currentCodeNode?.textContent || '').replace(/[\u200B\uFEFF]/g, '');
@@ -984,28 +1022,7 @@ export function buildCodeBlockNodeView() {
                 paintMermaid();
                 return;
             }
-            if (!mermaidRenderEl) {
-                mermaidRenderEl = document.createElement('div');
-                mermaidRenderEl.className = 'dumbpad-mermaid-render language-mermaid';
-                mermaidRenderEl.setAttribute('contenteditable', 'false');
-                mermaidRenderEl.addEventListener('mousedown', (event) => {
-                    // 点全屏按钮不能把光标送进代码块（否则当场切源码、图消失）。
-                    if (event.target?.closest?.('.dumbpad-mermaid-fullscreen')) return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    const position = typeof getPos === 'function' ? getPos() : null;
-                    if (typeof position === 'number') {
-                        editor?.chain?.().focus().setTextSelection(position + 1).run();
-                    }
-                });
-                wrapper.appendChild(mermaidRenderEl);
-            }
-            mermaidRenderEl.innerHTML = svg;
-            // innerHTML 会清掉子节点，按钮每次渲染后重新挂上（同一个节点复用）。
-            mermaidRenderEl.appendChild(ensureFullscreenButton());
-            mermaidSource = source;
-            setMermaidHint('');
-            paintMermaid();
+            applyRenderedSvg(svg, source);
         }
 
         const scheduleMermaidDraw = (delay = MERMAID_RENDER_DEBOUNCE_MS) => {
@@ -1020,7 +1037,7 @@ export function buildCodeBlockNodeView() {
             if (next === mermaidEditing) return;
             mermaidEditing = next;
             paintMermaid();
-            if (!mermaidEditing) scheduleMermaidDraw(0);
+            if (!mermaidEditing && !trySyncCachedMermaidDraw()) scheduleMermaidDraw(0);
         };
 
         // 编辑器进入/退出阅读模式不会产事务（只改 editable），得靠显式通知重判一次。
@@ -1028,14 +1045,18 @@ export function buildCodeBlockNodeView() {
             if (!isMermaid) return;
             mermaidEditing = caretInsideBlock();
             paintMermaid();
-            if (!mermaidEditing) scheduleMermaidDraw(0);
+            if (!mermaidEditing && !trySyncCachedMermaidDraw()) scheduleMermaidDraw(0);
         };
         const onMermaidTransaction = () => syncMermaidEditing();
+        let lastMermaidThemeKey = getMermaidThemeKey();
         const themeWatcher = typeof MutationObserver === 'function'
             ? new MutationObserver(() => {
                 if (!isMermaid) return;
+                const nextThemeKey = getMermaidThemeKey();
+                if (nextThemeKey === lastMermaidThemeKey) return;
+                lastMermaidThemeKey = nextThemeKey;
                 mermaidSource = null;
-                scheduleMermaidDraw(0);
+                if (!trySyncCachedMermaidDraw()) scheduleMermaidDraw(0);
             })
             : null;
         // 监听只挂在 mermaid 块上：普通代码块一个回调都不注册，输入路径零额外开销。
@@ -1045,7 +1066,7 @@ export function buildCodeBlockNodeView() {
             mermaidWatchers = true;
             document.addEventListener('dumbpad-mermaid-refresh', onMermaidRefresh);
             editor?.on?.('transaction', onMermaidTransaction);
-            themeWatcher?.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+            themeWatcher?.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style'] });
         };
         const detachMermaidWatchers = () => {
             if (!mermaidWatchers) return;
@@ -1057,7 +1078,7 @@ export function buildCodeBlockNodeView() {
         if (isMermaid) {
             attachMermaidWatchers();
             syncMermaidEditing();
-            if (!mermaidEditing) scheduleMermaidDraw(0);
+            if (!mermaidEditing && !trySyncCachedMermaidDraw()) scheduleMermaidDraw(0);
         }
 
         return {
@@ -1080,11 +1101,11 @@ export function buildCodeBlockNodeView() {
                     } else {
                         attachMermaidWatchers();
                         syncMermaidEditing();
-                        scheduleMermaidDraw(0);
+                        if (!mermaidEditing && !trySyncCachedMermaidDraw()) scheduleMermaidDraw(0);
                     }
                     return true;
                 }
-                if (isMermaid) scheduleMermaidDraw();
+                if (isMermaid && !trySyncCachedMermaidDraw()) scheduleMermaidDraw();
                 return true;
             },
             ignoreMutation(mutation) {

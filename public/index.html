@@ -562,13 +562,28 @@
 
                     var snapHtml = null;
                     var expectedSig = computeSig(note.content);
+                    var activeBootTheme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+                    var activeBootAccent = 'default';
+                    try {
+                        var bootAppRaw = localStorage.getItem('dumbpad_settings');
+                        var bootAppParsed = bootAppRaw && JSON.parse(bootAppRaw);
+                        if (bootAppParsed && bootAppParsed.appearance && typeof bootAppParsed.appearance.accent === 'string' && bootAppParsed.appearance.accent.trim()) {
+                            activeBootAccent = bootAppParsed.appearance.accent.trim();
+                        }
+                    } catch (_accentErr) {}
                     if (!isSourceMode && bootPreview && bootPreviewScroller && bootPreviewContent) {
                         try {
                             var snapRaw = localStorage.getItem('dumbpad_rendered_html_v1');
                             if (snapRaw) {
                                 var snapStore = JSON.parse(snapRaw);
-                                var snapEntry = snapStore && snapStore.version === 1 && snapStore.entries && snapStore.entries[selected.id];
-                                if (snapEntry && snapEntry.sig === expectedSig && typeof snapEntry.html === 'string' && (note.content === '' || snapEntry.html.length > 0)) {
+                                var snapEntry = snapStore && snapStore.version === 2 && snapStore.entries && snapStore.entries[selected.id];
+                                if (snapEntry
+                                    && snapEntry.sig === expectedSig
+                                    && (!snapEntry.theme || snapEntry.theme === activeBootTheme)
+                                    && (!snapEntry.accent || snapEntry.accent === activeBootAccent)
+                                    && typeof snapEntry.html === 'string'
+                                    && (note.content === '' || snapEntry.html.length > 0)
+                                    && (!/dumbpad-mermaid-render/i.test(snapEntry.html) || !/<svg\b/i.test(snapEntry.html) || /<style\b/i.test(snapEntry.html))) {
                                     snapHtml = snapEntry.html;
                                 }
                             }

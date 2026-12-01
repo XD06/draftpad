@@ -205,6 +205,74 @@ async function testRenderedSnapshotCache() {
     check('removeRenderedSnapshot deletes an article entry cleanly',
         removeRenderedSnapshot('n4', mockStorage) &&
         loadRenderedSnapshot('n4', '4', mockStorage) === null);
+
+    // Mermaid internal <style> must survive snapshot serialization while raw <style> is stripped
+    const mermaidRoot = document.createElement('div');
+    mermaidRoot.innerHTML = [
+        '<style>body { color: red !important; }</style>',
+        '<div class="vditor-wysiwyg__block is-mermaid-preview" data-type="code-block">',
+        '<pre><code>flowchart TD\nA-->B</code></pre>',
+        '<div class="dumbpad-mermaid-render language-mermaid">',
+        '<svg id="dumbpad-mermaid-1"><style>#dumbpad-mermaid-1 .flowchart-link { fill: none; stroke: #333; }</style><g><rect width="40" height="20"></rect></g></svg>',
+        '</div>',
+        '</div>',
+        '<div class="dumbpad-mermaid-render"><svg id="bad"><style>@import url(https://evil.example/x.css);</style></svg></div>',
+    ].join('');
+    const mermaidSnap = serializeEditorRenderedHtml(mermaidRoot);
+    check('serializeEditorRenderedHtml preserves safe Mermaid SVG <style> and strips external <style> / @import',
+        mermaidSnap.includes('.flowchart-link { fill: none; stroke: #333; }') &&
+        !mermaidSnap.includes('color: red !important') &&
+        !mermaidSnap.includes('@import'),
+        mermaidSnap);
+
+    // Snapshot theme invalidation on dark/light switch & accent change
+    document.documentElement.setAttribute('data-theme', 'dark');
+    check('loadRenderedSnapshot invalidates light snapshot when active theme becomes dark',
+        saveRenderedSnapshot('theme-check', 'hello', root, mockStorage) === true);
+    document.documentElement.setAttribute('data-theme', 'light');
+    check('loadRenderedSnapshot returns null across mismatched theme',
+        loadRenderedSnapshot('theme-check', 'hello', mockStorage) === null);
+    document.documentElement.setAttribute('data-theme', 'dark');
+    check('loadRenderedSnapshot hits again when active theme matches snapshot theme',
+        Boolean(loadRenderedSnapshot('theme-check', 'hello', mockStorage)?.html));
+    mockStorage.setItem('dumbpad_settings', JSON.stringify({ appearance: { accent: 'blue' } }));
+    check('loadRenderedSnapshot invalidates snapshot across mismatched accent',
+        loadRenderedSnapshot('theme-check', 'hello', mockStorage) === null);
+    mockStorage.setItem('dumbpad_settings', JSON.stringify({ appearance: { accent: 'default' } }));
+    document.documentElement.removeAttribute('data-theme');
+
+    // Legacy version:1 & broken styleless Mermaid SVG snapshots must be rejected
+    store.set(mod.RENDERED_SNAPSHOT_STORAGE_KEY, JSON.stringify({
+        version: 1,
+        order: ['legacy-n'],
+        entries: { 'legacy-n': { sig: computeContentSignature('legacy'), html: '<p>old</p>', theme: 'light' } },
+    }));
+    check('loadRenderedSnapshot ignores stale v1 snapshots',
+        loadRenderedSnapshot('legacy-n', 'legacy', mockStorage) === null);
+
+    store.set(mod.RENDERED_SNAPSHOT_STORAGE_KEY, JSON.stringify({
+        version: mod.RENDERED_SNAPSHOT_VERSION,
+        order: ['broken-m'],
+        entries: {
+            'broken-m': {
+                sig: computeContentSignature('mm'),
+                theme: 'light',
+                accent: 'default',
+                html: '<div class="dumbpad-mermaid-render"><svg id="x"><rect width="10" height="10"></rect></svg></div>',
+            },
+        },
+    }));
+    check('loadRenderedSnapshot rejects broken Mermaid SVG lacking <style>',
+        loadRenderedSnapshot('broken-m', 'mm', mockStorage) === null);
+
+    // seedMermaidSvgCache refuses SVGs missing <style>
+    const mermaidMod = await import(pathToFileURL(path.join(ROOT, 'public/managers/mermaid-render.js')).href);
+    mermaidMod.seedMermaidSvgCache('A-->B', '<svg id="dumbpad-mermaid-1"><rect/></svg>', 'light:#e5a100');
+    check('seedMermaidSvgCache rejects styleless SVG to prevent black-diagram poison loop',
+        mermaidMod.getCachedMermaidSvg('A-->B', 'light:#e5a100') === null);
+    mermaidMod.seedMermaidSvgCache('A-->B', '<svg id="dumbpad-mermaid-1"><style>#dumbpad-mermaid-1 .edge{fill:none;}</style><rect/></svg>', 'light:#e5a100');
+    check('seedMermaidSvgCache accepts valid styled Mermaid SVG and retargets id on get',
+        /<svg id="dumbpad-mermaid-\d+"/.test(mermaidMod.getCachedMermaidSvg('A-->B', 'light:#e5a100') || ''));
 }
 
 async function testServiceWorkerColdStartPaths() {

@@ -3,7 +3,7 @@
  * 与本地同步真值（dumbpad_startup_cache_v1）物理隔离，签名严格一致才展示。
  */
 export const RENDERED_SNAPSHOT_STORAGE_KEY = 'dumbpad_rendered_html_v1';
-export const RENDERED_SNAPSHOT_VERSION = 1;
+export const RENDERED_SNAPSHOT_VERSION = 2;
 export const MAX_CACHED_ARTICLES = 3;
 export const MAX_SINGLE_HTML_CHARS = 250000;
 export const MAX_TOTAL_HTML_CHARS = 450000;
@@ -16,10 +16,37 @@ const TRANSIENT_SELECTOR = [
     'iframe',
     'object',
     'embed',
-    'style',
     'link',
     'meta',
 ].join(', ');
+
+function isSafeMermaidSvgStyle(styleEl) {
+    if (!styleEl || !styleEl.closest || !styleEl.closest('.dumbpad-mermaid-render svg')) {
+        return false;
+    }
+    const css = String(styleEl.textContent || '');
+    if (!css) return true;
+    return !/<\/style|@import|expression\s*\(|javascript:/i.test(css);
+}
+
+function resolveCurrentTheme(doc = globalThis.document) {
+    return doc?.documentElement?.getAttribute?.('data-theme') === 'dark' ? 'dark' : 'light';
+}
+
+function resolveCurrentAccent(storage = globalThis.localStorage) {
+    try {
+        const raw = storage?.getItem?.('dumbpad_settings');
+        const parsed = raw ? JSON.parse(raw) : null;
+        const accent = parsed?.appearance?.accent;
+        if (typeof accent === 'string' && accent.trim()) return accent.trim();
+    } catch (_error) {}
+    return 'default';
+}
+
+function hasBrokenMermaidSvgHtml(html) {
+    const str = String(html || '');
+    return /dumbpad-mermaid-render/i.test(str) && /<svg\b/i.test(str) && !/<style\b/i.test(str);
+}
 
 const TRANSIENT_CLASSES = [
     'ProseMirror-selectednode',
@@ -80,6 +107,10 @@ export function serializeEditorRenderedHtml(editorDomRoot) {
     });
 
     clone.querySelectorAll?.(TRANSIENT_SELECTOR).forEach((el) => el.remove());
+    // 剥离正文/外源 <style>，仅保留 Mermaid 渲染 <svg> 内部的局部样式（否则节点与连线缺 fill:none 会整块变黑）。
+    clone.querySelectorAll?.('style').forEach((styleEl) => {
+        if (!isSafeMermaidSvgStyle(styleEl)) styleEl.remove();
+    });
 
     const elements = clone.querySelectorAll ? Array.from(clone.querySelectorAll('*')) : [];
     for (const el of elements) {
@@ -156,10 +187,12 @@ function writeStore(storage, store) {
 export function saveRenderedSnapshot(notepadId, markdownContent, editorDomRoot, storage = globalThis.localStorage) {
     if (!notepadId || !editorDomRoot) return false;
     const html = serializeEditorRenderedHtml(editorDomRoot);
-    if (html === null) return false;
+    if (html === null || hasBrokenMermaidSvgHtml(html)) return false;
     const sig = computeContentSignature(markdownContent);
+    const theme = resolveCurrentTheme(editorDomRoot.ownerDocument || globalThis.document);
+    const accent = resolveCurrentAccent(storage);
     const store = readStore(storage) || { version: RENDERED_SNAPSHOT_VERSION, order: [], entries: {} };
-    store.entries[notepadId] = { sig, html, savedAt: Date.now() };
+    store.entries[notepadId] = { sig, html, theme, accent, savedAt: Date.now() };
     store.order = [notepadId, ...store.order.filter((id) => id !== notepadId)];
     return writeStore(storage, store);
 }
@@ -169,9 +202,14 @@ export function loadRenderedSnapshot(notepadId, expectedContent, storage = globa
     const store = readStore(storage);
     const entry = store?.entries?.[notepadId];
     if (!entry || typeof entry.html !== 'string') return null;
+    if (hasBrokenMermaidSvgHtml(entry.html)) return null;
+    const currentTheme = resolveCurrentTheme();
+    if (entry.theme && entry.theme !== currentTheme) return null;
+    const currentAccent = resolveCurrentAccent(storage);
+    if (entry.accent && entry.accent !== currentAccent) return null;
     const expectedSig = computeContentSignature(expectedContent);
     if (entry.sig !== expectedSig) return null;
-    return { html: entry.html, sig: entry.sig };
+    return { html: entry.html, sig: entry.sig, theme: entry.theme || currentTheme };
 }
 
 export function removeRenderedSnapshot(notepadId, storage = globalThis.localStorage) {
