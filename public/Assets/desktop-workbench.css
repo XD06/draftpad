@@ -613,11 +613,11 @@
         box-sizing: border-box !important;
     }
 
-    /* ── 画布右下角轻量直达按钮 ── */
+    /* ── 画布右下角轻量直达按钮（居中停靠于右栏分隔线与正文 40px 留白之间，不压卡片边线） ── */
     body.desktop-workbench-active #desktop-scroll-slot {
         position: absolute;
-        right: 18px;
-        bottom: 18px;
+        right: 5px;
+        bottom: 16px;
         z-index: 9;
         pointer-events: none;
     }
@@ -625,8 +625,8 @@
     body.desktop-workbench-active #desktop-scroll-slot #scroll-helper {
         pointer-events: auto;
         position: static !important;
-        width: 34px !important;
-        height: 34px !important;
+        width: 30px !important;
+        height: 30px !important;
         border-radius: 999px !important;
         border: 1px solid var(--separator-color) !important;
         background: var(--nav-glass-bg, var(--header-bg)) !important;
@@ -638,6 +638,11 @@
         align-items: center;
         justify-content: center;
         cursor: pointer;
+    }
+
+    body.desktop-workbench-active #desktop-scroll-slot #scroll-helper svg {
+        width: 16px;
+        height: 16px;
     }
 
     body.desktop-workbench-active #desktop-scroll-slot #scroll-helper:hover {

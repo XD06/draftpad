@@ -44,7 +44,9 @@ import {
     collectTocSectionEntries,
     computeReadingProgress,
     computeTocProbeLine,
-    computeTocListScrollTop
+    computeTocListScrollTop,
+    captureScrollAnchor,
+    resolveAnchoredScrollTop
 } from './managers/heading-index.js';
 import { MobileReadingProgressController } from './managers/reading-progress.js';
 import { applyFloatingActionsVisibility } from './managers/floating-actions-config.js';
@@ -489,12 +491,22 @@ document.addEventListener('DOMContentLoaded', async () => {
         bootPreviewActive = true;
         deactivateBootEditor();
         const savedCaret = loadCaretPositions()[notepadId];
-        const savedScrollTop = Number(savedCaret?.scrollTop) || 0;
-        if (savedScrollTop > 0) {
-            if (isMobilePageScrollViewport()) {
-                requestAnimationFrame(() => window.scrollTo(0, savedScrollTop));
-            } else {
-                bootPreviewScroller.scrollTop = savedScrollTop;
+        if (savedCaret) {
+            const targetScroller = isMobilePageScrollViewport()
+                ? (document.scrollingElement || document.documentElement)
+                : bootPreviewScroller;
+            const resolvedTop = resolveAnchoredScrollTop(bootPreviewContent, targetScroller, savedCaret);
+            if (resolvedTop > 0) {
+                if (isMobilePageScrollViewport()) {
+                    requestAnimationFrame(() => window.scrollTo(0, resolveAnchoredScrollTop(bootPreviewContent, document.scrollingElement || document.documentElement, savedCaret)));
+                } else {
+                    bootPreviewScroller.scrollTop = resolvedTop;
+                    requestAnimationFrame(() => {
+                        if (bootPreviewActive && bootPreviewScroller) {
+                            bootPreviewScroller.scrollTop = resolveAnchoredScrollTop(bootPreviewContent, bootPreviewScroller, savedCaret);
+                        }
+                    });
+                }
             }
         }
         return true;
@@ -505,7 +517,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!currentNotepadId || renderedEditorNotepadId !== currentNotepadId) return false;
         const root = editorInstance.editor?.view?.dom;
         if (!root) return false;
-        return saveRenderedSnapshot(currentNotepadId, editor.value, root);
+        editorInstance.flushPendingInput?.();
+        const snapshotSource = typeof renderedEditorContent === 'string'
+            ? renderedEditorContent
+            : editor.value;
+        return saveRenderedSnapshot(currentNotepadId, snapshotSource, root);
     }
 
     // Reveal the editing area, preferring the isomorphic rendered preview while
@@ -697,6 +713,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     const noteLoadsInFlight = new Map();
     const CARET_POSITIONS_KEY = 'dumbpad_caret_positions_v1';
     let pendingCaretRestoreNotepadId = null;
+    let scrollPositionSaveTimeout = null;
+    const cancelScheduledScrollSave = () => {
+        if (scrollPositionSaveTimeout !== null) {
+            clearTimeout(scrollPositionSaveTimeout);
+            scrollPositionSaveTimeout = null;
+        }
+    };
     let directorySearchQuery = '';
     let isInitialLoad = true;
     let notepadIdToDelete = null;
@@ -794,33 +817,51 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!notepadId || !snapshot) return;
         try {
             const positions = loadCaretPositions();
-            positions[notepadId] = {
+            const entry = {
                 mode: snapshot.mode === 'source' ? 'source' : 'wysiwyg',
                 offset: Math.max(0, Number(snapshot.offset) || 0),
                 visibleOffset: Math.max(0, Number(snapshot.visibleOffset) || 0),
                 scrollTop: Math.max(0, Number(snapshot.scrollTop) || 0),
                 updatedAt: Date.now()
             };
+            if (Number.isFinite(Number(snapshot.scrollRatio))) {
+                entry.scrollRatio = Math.max(0, Math.min(1, Number(snapshot.scrollRatio)));
+            }
+            if (typeof snapshot.atTop === 'boolean') entry.atTop = snapshot.atTop;
+            if (typeof snapshot.atBottom === 'boolean') entry.atBottom = snapshot.atBottom;
+            if (Number.isFinite(Number(snapshot.contentWidth))) entry.contentWidth = Number(snapshot.contentWidth);
+            if (Number.isFinite(Number(snapshot.scrollHeight))) entry.scrollHeight = Number(snapshot.scrollHeight);
+            if (snapshot.anchor && typeof snapshot.anchor === 'object') entry.anchor = snapshot.anchor;
+            positions[notepadId] = entry;
             localStorage.setItem(CARET_POSITIONS_KEY, JSON.stringify(positions));
         } catch (_error) {
             // Caret recovery is best effort and must never interrupt editing.
         }
     }
 
-    function updateSavedScrollTop(notepadId, scrollTop) {
+    function updateSavedScrollTop(notepadId, scrollTop, anchorSnapshot = null) {
         if (!notepadId || !Number.isFinite(Number(scrollTop))) return;
         try {
             const positions = loadCaretPositions();
             const existing = positions[notepadId] && typeof positions[notepadId] === 'object'
                 ? positions[notepadId]
                 : {};
-            positions[notepadId] = {
+            const next = {
                 mode: existing.mode === 'source' ? 'source' : 'wysiwyg',
                 offset: Math.max(0, Number(existing.offset) || 0),
                 visibleOffset: Math.max(0, Number(existing.visibleOffset) || 0),
                 scrollTop: Math.max(0, Math.round(Number(scrollTop))),
                 updatedAt: Date.now()
             };
+            if (anchorSnapshot && typeof anchorSnapshot === 'object') {
+                if (Number.isFinite(Number(anchorSnapshot.scrollRatio))) next.scrollRatio = anchorSnapshot.scrollRatio;
+                if (typeof anchorSnapshot.atTop === 'boolean') next.atTop = anchorSnapshot.atTop;
+                if (typeof anchorSnapshot.atBottom === 'boolean') next.atBottom = anchorSnapshot.atBottom;
+                if (Number.isFinite(Number(anchorSnapshot.contentWidth))) next.contentWidth = anchorSnapshot.contentWidth;
+                if (Number.isFinite(Number(anchorSnapshot.scrollHeight))) next.scrollHeight = anchorSnapshot.scrollHeight;
+                if (anchorSnapshot.anchor && typeof anchorSnapshot.anchor === 'object') next.anchor = anchorSnapshot.anchor;
+            }
+            positions[notepadId] = next;
             localStorage.setItem(CARET_POSITIONS_KEY, JSON.stringify(positions));
         } catch (_error) {
             // Caret recovery is best effort and must never interrupt editing.
@@ -830,24 +871,47 @@ document.addEventListener('DOMContentLoaded', async () => {
     function persistCurrentEditorScroll(notepadId = currentNotepadId) {
         if (!notepadId) return;
         if (editorInstance) {
+            if (editorInstance.isRestoringScroll?.()) return;
             saveEditorCaretForNotepad(notepadId, editorInstance.getPersistentCaretSnapshot?.());
             return;
         }
         let scrollTop = null;
+        let anchorSnapshot = null;
         if (bootPreviewActive && bootPreview && !bootPreview.hidden) {
-            scrollTop = isMobilePageScrollViewport()
-                ? (window.scrollY || document.documentElement.scrollTop || 0)
-                : (bootPreviewScroller?.scrollTop || 0);
+            const scroller = isMobilePageScrollViewport()
+                ? (document.scrollingElement || document.documentElement)
+                : bootPreviewScroller;
+            scrollTop = scroller ? (scroller.scrollTop || 0) : 0;
+            anchorSnapshot = scroller && bootPreviewContent
+                ? captureScrollAnchor(bootPreviewContent, scroller)
+                : null;
         } else if (bootEditorActive && bootEditor && !bootEditor.hidden) {
             scrollTop = bootEditor.scrollTop || 0;
         }
-        if (scrollTop !== null) updateSavedScrollTop(notepadId, scrollTop);
+        if (scrollTop !== null) updateSavedScrollTop(notepadId, scrollTop, anchorSnapshot);
+    }
+
+    function resetActiveEditorScroll() {
+        if (editorInstance?.resetScrollPosition) {
+            editorInstance.resetScrollPosition();
+            return;
+        }
+        if (bootPreviewActive && bootPreview && !bootPreview.hidden) {
+            if (isMobilePageScrollViewport()) window.scrollTo(0, 0);
+            else if (bootPreviewScroller) bootPreviewScroller.scrollTop = 0;
+        } else if (bootEditorActive && bootEditor && !bootEditor.hidden) {
+            bootEditor.scrollTop = 0;
+        }
     }
 
     function restoreEditorCaretForNotepad(notepadId) {
         if (!notepadId) return false;
         const snapshot = loadCaretPositions()[notepadId];
-        if (!snapshot) return false;
+        if (!snapshot) {
+            pendingCaretRestoreNotepadId = null;
+            resetActiveEditorScroll();
+            return false;
+        }
         if (!editorInstance) {
             pendingCaretRestoreNotepadId = notepadId;
             return false;
@@ -1969,8 +2033,23 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }
 
+    async function syncShareThemeToServer(themeValue = currentTheme, appearanceValue = settingsManager.getSettings()?.appearance) {
+        const resolvedTheme = themeValue === 'dark' ? 'dark' : 'light';
+        const appearance = appearanceValue && typeof appearanceValue === 'object' ? appearanceValue : {};
+        try {
+            await fetchWithPin('/api/share/theme', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ theme: resolvedTheme, appearance }),
+            });
+        } catch (_err) {
+            // Best-effort sync for external share views; never block local UI or share copy.
+        }
+    }
+
     async function copyCurrentNotepadLink() {
         try {
+            await syncShareThemeToServer();
             const response = await fetchWithPin(`/api/share/${currentNotepadId}`);
             if (!response.ok) throw new Error('Failed to generate share link');
             const data = await response.json();
@@ -3278,16 +3357,35 @@ document.addEventListener('DOMContentLoaded', async () => {
                 // "Tiptap bundle is not loaded"。
                 await tiptapScript;
                 await vditorStyles;
-                const [{ HybridMarkdownEditor }] = await Promise.all([
-                    import('./tiptap-editor.js')
-                ]);
-                const hybridEditorEl = document.getElementById('hybrid-editor');
                 const previewWasActive = bootPreviewActive && bootPreview && !bootPreview.hidden;
+                const hasPreRenderedMermaid = Boolean(
+                    previewWasActive && bootPreviewContent?.querySelector?.('.dumbpad-mermaid-render > svg')
+                );
+                const [{ HybridMarkdownEditor }, mermaidMod] = await Promise.all([
+                    import('./tiptap-editor.js'),
+                    hasPreRenderedMermaid ? import('./managers/mermaid-render.js') : Promise.resolve(null),
+                ]);
+                if (mermaidMod?.seedMermaidSvgCache && bootPreviewContent) {
+                    const previewThemeKey = mermaidMod.getMermaidThemeKey?.()
+                        || (document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light');
+                    bootPreviewContent.querySelectorAll('.vditor-wysiwyg__block[data-type="code-block"]').forEach((block) => {
+                        const svgEl = block.querySelector('.dumbpad-mermaid-render > svg');
+                        const codeEl = block.querySelector('pre > code');
+                        if (!svgEl || !codeEl || !svgEl.querySelector('style')) return;
+                        const rawSource = String(codeEl.textContent || '').replace(/[\u200B\uFEFF]/g, '');
+                        if (rawSource.trim()) {
+                            mermaidMod.seedMermaidSvgCache(rawSource, svgEl.outerHTML, previewThemeKey);
+                        }
+                    });
+                }
+                const hybridEditorEl = document.getElementById('hybrid-editor');
                 const isMobileViewport = isMobilePageScrollViewport();
-                const livePreviewScrollTop = previewWasActive
-                    ? (isMobileViewport
-                        ? (window.scrollY || document.documentElement.scrollTop || 0)
-                        : (bootPreviewScroller?.scrollTop || 0))
+                const livePreviewScroller = previewWasActive
+                    ? (isMobileViewport ? (document.scrollingElement || document.documentElement) : bootPreviewScroller)
+                    : null;
+                const livePreviewScrollTop = livePreviewScroller ? (livePreviewScroller.scrollTop || 0) : null;
+                const livePreviewAnchor = (previewWasActive && livePreviewScroller && bootPreviewContent)
+                    ? captureScrollAnchor(bootPreviewContent, livePreviewScroller)
                     : null;
                 const bootTap = (previewWasActive && window.__dumbpadBootTap?.notepadId === currentNotepadId)
                     ? window.__dumbpadBootTap
@@ -3302,7 +3400,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 editorInstance = new HybridMarkdownEditor(hybridEditorEl, {
                     performanceMonitor: editorPerformanceMonitor.enabled ? editorPerformanceMonitor : null,
                     onCaretChange: snapshot => {
-                        if (activeNotepadLoaded) saveEditorCaretForNotepad(currentNotepadId, snapshot);
+                        if (activeNotepadLoaded && !editorInstance?.isRestoringScroll?.()) {
+                            saveEditorCaretForNotepad(currentNotepadId, snapshot);
+                        }
                     },
                     onHistoryChange: state => {
                         updateMobileHistoryUi(state);
@@ -3338,7 +3438,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
                 editorInstance.setReadingMode(isReadingMode);
                 if (previewWasActive && livePreviewScrollTop !== null && !bootTap) {
-                    updateSavedScrollTop(currentNotepadId, livePreviewScrollTop);
+                    updateSavedScrollTop(currentNotepadId, livePreviewScrollTop, livePreviewAnchor);
                 }
                 if (bootTap && !isReadingMode && storageManager.load(SOURCE_MODE_KEY) !== true) {
                     pendingCaretRestoreNotepadId = null;
@@ -3432,6 +3532,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         const { content = '', throwOnError = false } = arguments[0] || {};
         const previousNotepads = [...currentNotepads];
         const previousNotepadId = currentNotepadId;
+        flushPendingNoteSave();
+        cancelScheduledScrollSave();
+        if (previousNotepadId && (activeNotepadLoaded || bootPreviewActive)) {
+            persistCurrentRenderedSnapshot();
+            persistCurrentEditorScroll(previousNotepadId);
+        }
+        editorInstance?.cancelScrollRestoreSettle?.();
         const now = Date.now();
         const initialContent = String(content || '');
         // 带内容建文（导入/粘贴）时直接以最高级标题/首句命名；无名可推才用占位符。
@@ -4713,10 +4820,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         // targetNotepadId, so once currentNotepadId changes the pending save
         // would be skipped — leaving the old notepad with unsynced content.
         flushPendingNoteSave();
-        if (activeNotepadLoaded) {
+        cancelScheduledScrollSave();
+        if (activeNotepadLoaded || bootPreviewActive) {
             persistCurrentRenderedSnapshot();
-            saveEditorCaretForNotepad(currentNotepadId, editorInstance?.getPersistentCaretSnapshot?.());
+            persistCurrentEditorScroll(currentNotepadId);
         }
+        editorInstance?.cancelScrollRestoreSettle?.();
         currentNotepadId = selectedNotepad.id;
         cacheNotepads(null, currentNotepadId, { deferPersist: true });
         activeNotepadLoaded = false;
@@ -5031,8 +5140,21 @@ document.addEventListener('DOMContentLoaded', async () => {
             });
         }
         if (settingsCancel) settingsCancel.addEventListener('click', () => hideModal(settingsModal));
-        if (settingsSave) settingsSave.addEventListener('click', () => { settingsManager.saveSettings(); hideModal(settingsModal, 'Settings Saved'); });
-        if (settingsReset) settingsReset.addEventListener('click', () => { settingsManager.saveSettings(true); settingsManager.loadSettings(); toaster.show('Settings reset', 'success'); });
+        if (settingsSave) settingsSave.addEventListener('click', () => {
+            const saved = settingsManager.saveSettings();
+            if (currentNotepadId) removeRenderedSnapshot(currentNotepadId);
+            setTimeout(() => { persistCurrentRenderedSnapshot(); }, 250);
+            hideModal(settingsModal, 'Settings Saved');
+            void syncShareThemeToServer(currentTheme, saved?.appearance);
+        });
+        if (settingsReset) settingsReset.addEventListener('click', () => {
+            const resetSettings = settingsManager.saveSettings(true);
+            settingsManager.loadSettings();
+            if (currentNotepadId) removeRenderedSnapshot(currentNotepadId);
+            setTimeout(() => { persistCurrentRenderedSnapshot(); }, 250);
+            toaster.show('Settings reset', 'success');
+            void syncShareThemeToServer(currentTheme, resetSettings?.appearance);
+        });
         if (settingsRetryLocalSync) settingsRetryLocalSync.addEventListener('click', retryCurrentLocalSync);
         if (settingsDirtyNotes) {
             settingsDirtyNotes.addEventListener('click', (event) => {
@@ -5225,10 +5347,16 @@ document.addEventListener('DOMContentLoaded', async () => {
                 syncThemeColorMeta(currentTheme);
                 previewManager.updateHighlightTheme(currentTheme);
                 storageManager.save(THEME_KEY, currentTheme);
+                try {
+                    localStorage.removeItem('dumbpad_share_theme');
+                } catch (_err) {}
                 const activeSettings = settingsModal?.classList.contains('visible')
                     ? settingsManager.getInputValues()
                     : settingsManager.getSettings();
                 applySettings(activeSettings, { persistCache: false });
+                if (currentNotepadId) removeRenderedSnapshot(currentNotepadId);
+                setTimeout(() => { persistCurrentRenderedSnapshot(); }, 250);
+                void syncShareThemeToServer(currentTheme, activeSettings?.appearance);
             });
         }
 
@@ -5365,17 +5493,18 @@ document.addEventListener('DOMContentLoaded', async () => {
         // Scroll Helper Logic
         // Icon follows scroll direction: scrolling down → ↓↓, scrolling up → ↑↑
         let scrollDir = 'down';
-        let scrollPositionSaveTimeout = null;
         const scheduleScrollPositionSave = () => {
             if (!(activeNotepadLoaded || bootPreviewActive)) return;
             if ((workspaceRouter?.activeWorkspace ?? 'editor') !== 'editor') return;
-            if (!currentNotepadId) return;
-            clearTimeout(scrollPositionSaveTimeout);
+            if (!currentNotepadId || editorInstance?.isRestoringScroll?.()) return;
+            const targetId = currentNotepadId;
+            cancelScheduledScrollSave();
             scrollPositionSaveTimeout = setTimeout(() => {
                 scrollPositionSaveTimeout = null;
                 if (!(activeNotepadLoaded || bootPreviewActive)) return;
                 if ((workspaceRouter?.activeWorkspace ?? 'editor') !== 'editor') return;
-                persistCurrentEditorScroll(currentNotepadId);
+                if (currentNotepadId !== targetId || editorInstance?.isRestoringScroll?.()) return;
+                persistCurrentEditorScroll(targetId);
             }, 180);
         };
 

@@ -75,7 +75,7 @@ import {
     releaseEditorFocus,
 } from './managers/tiptap-pointer-focus.js';
 import { DumbPadMedia } from './managers/tiptap-media.js';
-import { buildMarkdownHeadingIndex } from './managers/heading-index.js';
+import { buildMarkdownHeadingIndex, captureScrollAnchor, resolveAnchoredScrollTop } from './managers/heading-index.js';
 
 // frontmatter 假代码块按 YAML 高亮（官方插件对未注册语言会回退
 // highlightAuto，产生随机着色）。
@@ -282,6 +282,9 @@ export class HybridMarkdownEditor {
         this._inputNotifyTimer = null;
         // 最近一次「用户真的放过光标」的位置（见 trackCaretWhileFocused）。
         this._trackedCaret = null;
+        this._suppressCaretCallback = false;
+        this._activeScrollRestore = null;
+        this._scrollRestoreGen = 0;
 
         this.readyPromise = new Promise((resolve) => { this._resolveReady = resolve; });
 
@@ -513,7 +516,7 @@ export class HybridMarkdownEditor {
 
         this.editor.on('selectionUpdate', () => {
             this.trackCaretWhileFocused();
-            this.onCaretChange();
+            if (!this._suppressCaretCallback) this.onCaretChange();
         });
 
         this.editor.on('transaction', ({ transaction }) => {
@@ -528,6 +531,7 @@ export class HybridMarkdownEditor {
         });
 
         this.editor.on('destroy', () => {
+            this.cancelScrollRestoreSettle();
             this.teardownMobileKeyboardCaretComfort();
         });
     }
@@ -606,6 +610,7 @@ export class HybridMarkdownEditor {
     }
 
     setValue(value, emit = true) {
+        this.cancelScrollRestoreSettle();
         this._exemptDecorationMarksFromCode();
         const nextValue = String(value ?? '');
         const previousValue = this._lastValue;
@@ -639,26 +644,17 @@ export class HybridMarkdownEditor {
         // 就是载入，整篇瞬间变空白（boot textarea 交接、WS 远端更新、源码模式切回都走
         // 这条路，所以一打开文章按 Ctrl+Z 就中招）。更糟的是撤销能跨文章：在 A 文里
         // 撤出 B 文的内容，autosave 会把 A 文覆盖掉。
-        this.editor.chain().setMeta('addToHistory', false)
-            .setContent(cached?.doc || this.frontmatterToFence(nextValue), { emitUpdate: false }).run();
-        if (cached) {
-            this._parsedDocuments.delete(nextValue);
-            this._parsedDocuments.set(nextValue, cached);
-        } else {
-            this.normalizeDecorationMarks();
+        const prevSuppressCaret = this._suppressCaretCallback;
+        this._suppressCaretCallback = true;
+        try {
+            this.editor.chain().setMeta('addToHistory', false)
+                .setContent(cached?.doc || this.frontmatterToFence(nextValue), { emitUpdate: false }).run();
+            if (!cached) this.normalizeDecorationMarks();
             // PM documents are immutable. Reuse only the parsed content, never
             // an EditorState, so selection and undo still follow load semantics.
-            const doc = this.editor.state.doc;
-            const size = nextValue.length + doc.nodeSize;
-            if (size <= 1000000) {
-                this._parsedDocuments.set(nextValue, { doc, size });
-                this._parsedDocumentSize += size;
-                while (this._parsedDocuments.size > 8 || this._parsedDocumentSize > 1000000) {
-                    const oldest = this._parsedDocuments.keys().next().value;
-                    this._parsedDocumentSize -= this._parsedDocuments.get(oldest).size;
-                    this._parsedDocuments.delete(oldest);
-                }
-            }
+            this._cacheParsedDocument(nextValue, this.editor.state.doc);
+        } finally {
+            this._suppressCaretCallback = prevSuppressCaret;
         }
         if (emit) {
             this.notifyEditorValueChanged(this.getValue());
@@ -814,6 +810,26 @@ export class HybridMarkdownEditor {
         return Math.min(start + (offset - start), newEnd);
     }
 
+    _cacheParsedDocument(markdown, doc) {
+        const key = String(markdown ?? '');
+        if (!doc) return;
+        const existing = this._parsedDocuments.get(key);
+        if (existing) {
+            this._parsedDocuments.delete(key);
+            this._parsedDocuments.set(key, existing);
+            return;
+        }
+        const size = key.length + doc.nodeSize;
+        if (size > 1000000) return;
+        this._parsedDocuments.set(key, { doc, size });
+        this._parsedDocumentSize += size;
+        while (this._parsedDocuments.size > 8 || this._parsedDocumentSize > 1000000) {
+            const oldest = this._parsedDocuments.keys().next().value;
+            this._parsedDocumentSize -= this._parsedDocuments.get(oldest).size;
+            this._parsedDocuments.delete(oldest);
+        }
+    }
+
     /**
      * 把 Markdown 解析成独立的 ProseMirror 文档节点，供无感增量对比复用（不触碰实时视图 DOM）。
      */
@@ -882,6 +898,8 @@ export class HybridMarkdownEditor {
             const cached = this._parsedDocuments.get(nextValue);
             this.editor.chain().setMeta('addToHistory', false)
                 .setContent(cached?.doc || this.frontmatterToFence(nextValue), { emitUpdate: false }).run();
+            if (!cached) this.normalizeDecorationMarks();
+            this._cacheParsedDocument(nextValue, this.editor.state.doc);
             if (scroller && savedScrollTop !== null && scroller.scrollTop !== savedScrollTop) {
                 scroller.scrollTop = savedScrollTop;
             }
@@ -918,6 +936,7 @@ export class HybridMarkdownEditor {
 
         const oldDoc = view.state.doc;
         if (oldDoc.eq(nextDoc)) {
+            this._cacheParsedDocument(nextValue, oldDoc);
             this._lastValue = nextValue;
             if (emit) this.notifyEditorValueChanged(nextValue);
             return;
@@ -1011,6 +1030,7 @@ export class HybridMarkdownEditor {
         // 不调 scrollIntoView()：防止未聚焦或正在阅读上下文时视口突然跳转到光标处。
         view.dispatch(tr);
         this.normalizeDecorationMarks();
+        this._cacheParsedDocument(nextValue, this.editor.state.doc);
 
         if (caretTopBefore !== null) {
             try {
@@ -1317,34 +1337,74 @@ export class HybridMarkdownEditor {
 
     /* ---------------- 持久化光标（对应旧 getPersistentCaretSnapshot 契约） ---------------- */
 
+    isRestoringScroll() {
+        if (!this._activeScrollRestore) return false;
+        if (Date.now() >= this._activeScrollRestore.expiresAt) {
+            this.cancelScrollRestoreSettle();
+            return false;
+        }
+        return true;
+    }
+
+    cancelScrollRestoreSettle() {
+        this._scrollRestoreGen = (this._scrollRestoreGen || 0) + 1;
+        const active = this._activeScrollRestore;
+        if (!active) return;
+        this._activeScrollRestore = null;
+        if (active.rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(active.rafId);
+        if (active.reflowRafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(active.reflowRafId);
+        if (active.timer) clearTimeout(active.timer);
+        if (active.observer) active.observer.disconnect();
+        active.cleanupListeners?.();
+    }
+
+    resetScrollPosition() {
+        this.cancelScrollRestoreSettle();
+        const scroller = this.getScrollContainer();
+        if (scroller) scroller.scrollTop = 0;
+    }
+
     getPersistentCaretSnapshot() {
+        const scroller = this.getScrollContainer();
         if (this.sourceMode) {
             const textarea = this.getSourceTextarea();
             if (!textarea) return null;
+            const scrollTop = Math.max(0, Number(scroller?.scrollTop || 0));
+            const maxScroll = Math.max(0, Number(scroller?.scrollHeight || 0) - Number(scroller?.clientHeight || 0));
             return {
                 mode: 'source',
                 offset: Number(textarea.selectionStart || 0),
                 // 源码 textarea 不自己滚（高度由内容撑开），视线在真正承载滚动的
                 // 容器上：桌面 .vditor-wysiwyg，移动端整页 document.scrollingElement。
-                scrollTop: Number(this.getScrollContainer()?.scrollTop || 0),
+                scrollTop,
+                scrollRatio: maxScroll > 0 ? Math.max(0, Math.min(1, scrollTop / maxScroll)) : 0,
+                atTop: scrollTop <= 2,
+                atBottom: maxScroll > 4 && (maxScroll - scrollTop) <= 2,
             };
         }
         if (!this.editor || this.editor.isDestroyed) return null;
         // 阅读模式或存在非空选区时同样需要保留当前滚动偏移，否则 pagehide /
         // visibilitychange 写不进最新的 scrollTop: 0，下次刷新会被旧快照拉回文中间。
         const offset = this.countVisibleTextBefore(this.editor.state.selection.from);
+        const root = this.container.querySelector('.tiptap');
+        const anchored = captureScrollAnchor(root, scroller);
         return {
             mode: 'wysiwyg',
             offset,
             visibleOffset: offset,
-            scrollTop: Number(this.getScrollContainer()?.scrollTop || 0),
+            ...anchored,
         };
     }
 
     restorePersistentCaret(snapshot = {}) {
         if (!snapshot) return false;
+        this.cancelScrollRestoreSettle();
+        const restoreGen = this._scrollRestoreGen;
         if (!this.ready) {
-            this.whenReady().then(() => this.restorePersistentCaret(snapshot)).catch(() => {});
+            this.whenReady().then(() => {
+                if (this._scrollRestoreGen !== restoreGen) return;
+                this.restorePersistentCaret(snapshot);
+            }).catch(() => {});
             return true;
         }
         const hasSavedScrollTop = snapshot.scrollTop !== null
@@ -1357,33 +1417,142 @@ export class HybridMarkdownEditor {
             if (!textarea) return false;
             const offset = Math.max(0, Number(snapshot.offset) || 0);
             const apply = () => {
+                if (this._scrollRestoreGen !== restoreGen) return;
                 const max = textarea.value.length;
                 textarea.setSelectionRange(Math.min(offset, max), Math.min(offset, max));
                 // 与快照同一容器。旧实现写 textarea.scrollTop（textarea 不自滚，
                 // 等于没恢复），切文/刷新后源码模式的阅读位置永远回到顶部。
                 const scroller = this.getScrollContainer();
                 if (scroller && targetScrollTop !== null) {
-                    scroller.scrollTop = targetScrollTop;
+                    scroller.scrollTop = resolveAnchoredScrollTop(null, scroller, snapshot);
                 }
             };
             requestAnimationFrame(apply);
             return true;
         }
         const offset = Math.max(0, Number(snapshot.visibleOffset ?? snapshot.offset) || 0);
-        requestAnimationFrame(() => {
+        const root = this.container.querySelector('.tiptap');
+        const shouldTrackScroll = hasSavedScrollTop || Boolean(snapshot.anchor);
+        const scrollerImmediate = shouldTrackScroll ? this.getScrollContainer() : null;
+        const maxImmediate = scrollerImmediate
+            ? Math.max(0, Number(scrollerImmediate.scrollHeight || 0) - Number(scrollerImmediate.clientHeight || 0))
+            : 0;
+        let lastWrittenTop = null;
+        if (scrollerImmediate && shouldTrackScroll && maxImmediate > 1) {
+            const immediateTop = resolveAnchoredScrollTop(root, scrollerImmediate, snapshot);
+            scrollerImmediate.scrollTop = immediateTop;
+            lastWrittenTop = scrollerImmediate.scrollTop;
+        }
+
+        const wasExternallyScrolled = (scroller) => {
+            if (!scroller || lastWrittenTop === null) return false;
+            const cur = scroller.scrollTop;
+            if (Math.abs(cur - lastWrittenTop) <= 2) return false;
+            const maxS = Math.max(0, (scroller.scrollHeight || 0) - (scroller.clientHeight || 0));
+            if (cur < lastWrittenTop && Math.abs(cur - maxS) <= 2) return false;
+            return true;
+        };
+
+        const applyScrollNow = (abortIfMoved = false) => {
+            if (this._scrollRestoreGen !== restoreGen || !shouldTrackScroll) return;
+            const scroller = this.getScrollContainer();
+            if (!scroller) return;
+            if (abortIfMoved && wasExternallyScrolled(scroller)) {
+                this.cancelScrollRestoreSettle();
+                return;
+            }
+            const liveRoot = this.container.querySelector('.tiptap');
+            const nextTop = resolveAnchoredScrollTop(liveRoot, scroller, snapshot);
+            scroller.scrollTop = nextTop;
+            lastWrittenTop = scroller.scrollTop;
+        };
+
+        let activeState = null;
+        if (shouldTrackScroll) {
+            const abortOnUserAction = () => {
+                if (this._activeScrollRestore === activeState) this.cancelScrollRestoreSettle();
+            };
+            const handleScrollCheck = () => {
+                if (this._activeScrollRestore !== activeState || lastWrittenTop === null) return;
+                const scroller = this.getScrollContainer();
+                if (wasExternallyScrolled(scroller)) {
+                    this.cancelScrollRestoreSettle();
+                }
+            };
+            const handleKeyAbort = (ev) => {
+                if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(ev.key)) {
+                    abortOnUserAction();
+                }
+            };
+            const scrollerTarget = this.scroller || this.container;
+            scrollerTarget?.addEventListener?.('wheel', abortOnUserAction, { passive: true });
+            scrollerTarget?.addEventListener?.('touchstart', abortOnUserAction, { passive: true });
+            scrollerTarget?.addEventListener?.('pointerdown', abortOnUserAction, { passive: true });
+            scrollerTarget?.addEventListener?.('scroll', handleScrollCheck, { passive: true });
+            window?.addEventListener?.('wheel', abortOnUserAction, { passive: true });
+            window?.addEventListener?.('touchstart', abortOnUserAction, { passive: true });
+            window?.addEventListener?.('scroll', handleScrollCheck, { passive: true });
+            window?.addEventListener?.('keydown', handleKeyAbort, { passive: true });
+
+            const onMediaLoad = () => {
+                if (this._scrollRestoreGen !== restoreGen || !activeState) return;
+                if (activeState.reflowRafId && typeof cancelAnimationFrame === 'function') {
+                    cancelAnimationFrame(activeState.reflowRafId);
+                }
+                activeState.reflowRafId = requestAnimationFrame(() => applyScrollNow(true));
+            };
+            root?.addEventListener?.('load', onMediaLoad, true);
+
+            const observer = typeof ResizeObserver === 'function' && root
+                ? new ResizeObserver(() => {
+                    if (this._scrollRestoreGen !== restoreGen || !activeState) return;
+                    if (activeState.reflowRafId && typeof cancelAnimationFrame === 'function') {
+                        cancelAnimationFrame(activeState.reflowRafId);
+                    }
+                    activeState.reflowRafId = requestAnimationFrame(() => applyScrollNow(true));
+                })
+                : null;
+            observer?.observe(root);
+
+            activeState = {
+                expiresAt: Date.now() + 1400,
+                rafId: null,
+                reflowRafId: null,
+                timer: setTimeout(() => {
+                    if (this._activeScrollRestore === activeState) this.cancelScrollRestoreSettle();
+                }, 1400),
+                observer,
+                cleanupListeners: () => {
+                    scrollerTarget?.removeEventListener?.('wheel', abortOnUserAction);
+                    scrollerTarget?.removeEventListener?.('touchstart', abortOnUserAction);
+                    scrollerTarget?.removeEventListener?.('pointerdown', abortOnUserAction);
+                    scrollerTarget?.removeEventListener?.('scroll', handleScrollCheck);
+                    window?.removeEventListener?.('wheel', abortOnUserAction);
+                    window?.removeEventListener?.('touchstart', abortOnUserAction);
+                    window?.removeEventListener?.('scroll', handleScrollCheck);
+                    window?.removeEventListener?.('keydown', handleKeyAbort);
+                    root?.removeEventListener?.('load', onMediaLoad, true);
+                },
+            };
+            this._activeScrollRestore = activeState;
+        }
+
+        const rafId = requestAnimationFrame(() => {
+            if (this._scrollRestoreGen !== restoreGen) return;
             if (!this.isReadingMode && !this.sourceMode) {
+                this._suppressCaretCallback = true;
                 try {
                     // 已持有显式 scrollTop（含 0）时禁止 tr.scrollIntoView() 把视口拉向旧光标。
                     this.setCaretAtVisibleOffset(offset, { scrollIntoView: !hasSavedScrollTop });
                 } catch (_error) {
                     // 光标恢复是尽力而为，绝不打断编辑。
+                } finally {
+                    this._suppressCaretCallback = false;
                 }
             }
-            if (targetScrollTop !== null) {
-                const scroller = this.getScrollContainer();
-                if (scroller) scroller.scrollTop = targetScrollTop;
-            }
+            applyScrollNow();
         });
+        if (activeState) activeState.rafId = rafId;
         return true;
     }
 
@@ -2340,6 +2509,7 @@ export class HybridMarkdownEditor {
 
     scrollRenderedElementIntoView(target, { flash = false } = {}) {
         if (!target) return;
+        this.cancelScrollRestoreSettle();
         // 与旧 vditor 适配器同机制：手算偏移后在真正承载滚动的容器上
         // scrollTo。不能用 target.scrollIntoView({smooth})——它会被点击
         // 流程里紧随其后的其他滚动/焦点处理取消（实测跳转后 scrollTop

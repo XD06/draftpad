@@ -7,6 +7,7 @@ const { JSDOM } = require('jsdom');
 const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
+const { pathToFileURL } = require('url');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -412,6 +413,66 @@ async function main() {
             if (origInnerHeightDesc) Object.defineProperty(dom.window, 'innerHeight', origInnerHeightDesc);
             if (origVvDesc) Object.defineProperty(dom.window, 'visualViewport', origVvDesc);
             else delete dom.window.visualViewport;
+        }
+    }
+
+    // 11. 块锚点滚动记忆：restorePersistentCaret 不误触发 onCaretChange，且块上方内容增高后仍锁定同一段落位置
+    {
+        const { captureScrollAnchor, resolveAnchoredScrollTop } = await import(
+            pathToFileURL(path.join(ROOT, 'public/managers/heading-index.js')).href
+        );
+        const mockRoot = document.createElement('div');
+        const h1 = document.createElement('h1');
+        h1.textContent = '引言';
+        const mermaidDiv = document.createElement('div');
+        mermaidDiv.textContent = 'diagram';
+        const h2 = document.createElement('h2');
+        h2.textContent = '目标章节锚点';
+        mockRoot.append(h1, mermaidDiv, h2);
+
+        let topShift = 0; // 模拟上方 Mermaid 图表异步渲染增高 +450px
+        const mockScroller = {
+            ownerDocument: document,
+            scrollTop: 520,
+            scrollHeight: 2600,
+            clientHeight: 800,
+            getBoundingClientRect: () => ({ top: 44, bottom: 844, height: 800, width: 820 }),
+        };
+        mockRoot.getBoundingClientRect = () => ({ top: 44 - mockScroller.scrollTop, height: 2200 + topShift, width: 820 });
+        h1.getBoundingClientRect = () => ({ top: 64 - mockScroller.scrollTop, bottom: 110 - mockScroller.scrollTop, height: 46, width: 740 });
+        mermaidDiv.getBoundingClientRect = () => ({ top: 120 - mockScroller.scrollTop, bottom: 260 + topShift - mockScroller.scrollTop, height: 140 + topShift, width: 740 });
+        h2.getBoundingClientRect = () => ({ top: 280 + topShift - mockScroller.scrollTop, bottom: 320 + topShift - mockScroller.scrollTop, height: 40, width: 740 });
+
+        // 滚到目标章节 h2 顶部下方 15px 处：280 - scrollTop = 44 - 15 => scrollTop = 251
+        mockScroller.scrollTop = 251;
+        const captured = captureScrollAnchor(mockRoot, mockScroller);
+        check('captureScrollAnchor records block index, tag, sample, and offsetInBlockPx',
+            captured.anchor && captured.anchor.tag === 'H2' && captured.anchor.textSample.includes('目标章节锚点') && Math.abs(captured.anchor.offsetInBlockPx - 15) <= 0.1,
+            captured);
+
+        // 现在模拟切回后上方 Mermaid 增高 +450px 且 scroller 初始仍在 251
+        topShift = 450;
+        mockScroller.scrollHeight = 3050;
+        const resolved = resolveAnchoredScrollTop(mockRoot, mockScroller, captured);
+        check('resolveAnchoredScrollTop compensates +450px above-fold growth back to exact block offset (701)',
+            resolved === 701,
+            { resolved, expected: 701 });
+
+        let caretCallbacks = 0;
+        const origOnCaretChange = editor.onCaretChange;
+        editor.onCaretChange = () => { caretCallbacks += 1; };
+        try {
+            editor.setValue('# 一级标题\n\n目标段落内容', false);
+            editor.restorePersistentCaret({ mode: 'wysiwyg', offset: 6, visibleOffset: 6, scrollTop: 0 });
+            await sleep(30);
+            check('restorePersistentCaret suppresses onCaretChange while setting saved offset',
+                caretCallbacks === 0,
+                { caretCallbacks });
+            editor.resetScrollPosition();
+            check('resetScrollPosition clears settle state and resets scrollTop to 0',
+                pageScroller.scrollTop === 0 && editor.isRestoringScroll() === false);
+        } finally {
+            editor.onCaretChange = origOnCaretChange;
         }
     }
 

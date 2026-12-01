@@ -260,3 +260,151 @@ export function computeReadingProgress({
     const offset = Number.isFinite(rawOffset) ? Math.max(0, rawOffset) : 0;
     return Math.max(0, Math.min(100, Math.round((offset / total) * 100)));
 }
+
+function isWholePageScroller(scroller) {
+    const doc = scroller?.ownerDocument || globalThis.document;
+    return Boolean(scroller && doc && (scroller === doc.scrollingElement || scroller === doc.documentElement || scroller === doc.body));
+}
+
+function normalizeAnchorSample(text) {
+    return String(text || '').replace(/\s+/g, ' ').trim().slice(0, 48);
+}
+
+/**
+ * 采集阅读/编辑位置的精确滚动快照：同时记录原始像素 `scrollTop`、底/顶边界状态、
+ * 滚动百分比，以及视口顶缘命中的正文顶层块锚点（块索引、标签、首段文本指纹与块内偏移）。
+ * 当切回文章遇到 Mermaid/图片异步撑高或栏宽变化时，可先靠块锚点回落到同一文字行。
+ */
+export function captureScrollAnchor(root, scroller) {
+    if (!scroller) {
+        return { scrollTop: 0, scrollRatio: 0, atTop: true, atBottom: false, contentWidth: 0, scrollHeight: 0, anchor: null };
+    }
+    const scrollTop = Math.max(0, Number(scroller.scrollTop) || 0);
+    const scrollHeight = Math.max(0, Number(scroller.scrollHeight) || 0);
+    const clientHeight = Math.max(0, Number(scroller.clientHeight) || 0);
+    const maxScroll = Math.max(0, scrollHeight - clientHeight);
+    const atTop = scrollTop <= 2;
+    const atBottom = maxScroll > 4 && (maxScroll - scrollTop) <= 2;
+    const scrollRatio = maxScroll > 0 ? Math.max(0, Math.min(1, scrollTop / maxScroll)) : 0;
+    const contentWidth = Math.round(Number(root?.clientWidth) || 0);
+
+    if (atTop || !root || typeof root.getBoundingClientRect !== 'function' || typeof scroller.getBoundingClientRect !== 'function') {
+        return { scrollTop, scrollRatio, atTop, atBottom, contentWidth, scrollHeight, anchor: null };
+    }
+
+    const rootRect = root.getBoundingClientRect();
+    if (!rootRect || rootRect.height <= 0) {
+        return { scrollTop, scrollRatio, atTop, atBottom, contentWidth, scrollHeight, anchor: null };
+    }
+
+    const viewTop = isWholePageScroller(scroller) ? 0 : scroller.getBoundingClientRect().top;
+    const children = Array.from(root.children || []);
+    let targetEl = null;
+    let targetIndex = -1;
+    let targetRect = null;
+
+    for (let i = 0; i < children.length; i += 1) {
+        const child = children[i];
+        if (!child || typeof child.getBoundingClientRect !== 'function') continue;
+        const rect = child.getBoundingClientRect();
+        if (rect.height <= 0 && rect.width <= 0) continue;
+        targetEl = child;
+        targetIndex = i;
+        targetRect = rect;
+        if (rect.bottom > viewTop + 1) break;
+    }
+
+    if (!targetEl || !targetRect) {
+        return { scrollTop, scrollRatio, atTop, atBottom, contentWidth, scrollHeight, anchor: null };
+    }
+
+    const offsetInBlockPx = viewTop - targetRect.top;
+    const offsetInBlockRatio = targetRect.height > 1
+        ? Math.max(0, Math.min(1, offsetInBlockPx / targetRect.height))
+        : 0;
+
+    return {
+        scrollTop,
+        scrollRatio,
+        atTop,
+        atBottom,
+        contentWidth,
+        scrollHeight,
+        anchor: {
+            blockIndex: targetIndex,
+            tag: targetEl.tagName,
+            textSample: normalizeAnchorSample(targetEl.textContent),
+            blockHeight: Math.round(targetRect.height * 100) / 100,
+            offsetInBlockPx: Math.round(offsetInBlockPx * 100) / 100,
+            offsetInBlockRatio: Math.round(offsetInBlockRatio * 10000) / 10000,
+        },
+    };
+}
+
+function findMatchingAnchorBlock(children, anchor) {
+    if (!anchor || !Array.isArray(children) || children.length === 0) return null;
+    const sample = anchor.textSample || '';
+    const samplePrefix = sample.slice(0, 20);
+    const matches = (el) => {
+        if (!el || el.tagName !== anchor.tag) return false;
+        if (!sample) return true;
+        const liveSample = normalizeAnchorSample(el.textContent);
+        return liveSample === sample || (samplePrefix.length >= 4 && liveSample.startsWith(samplePrefix));
+    };
+
+    if (anchor.blockIndex >= 0 && anchor.blockIndex < children.length && matches(children[anchor.blockIndex])) {
+        return children[anchor.blockIndex];
+    }
+    const maxOffset = Math.min(6, children.length);
+    for (let delta = 1; delta <= maxOffset; delta += 1) {
+        if (anchor.blockIndex + delta < children.length && matches(children[anchor.blockIndex + delta])) {
+            return children[anchor.blockIndex + delta];
+        }
+        if (anchor.blockIndex - delta >= 0 && matches(children[anchor.blockIndex - delta])) {
+            return children[anchor.blockIndex - delta];
+        }
+    }
+    return null;
+}
+
+/**
+ * 依据保存的滚动快照（优先顶层块锚点，其次保存像素 / 比例）解析当前布局下应当滚动到的目标 `scrollTop`。
+ * 在无真实布局环境（如 jsdom）下透明退回保存的 `scrollTop`，不破坏现有单测桩。
+ */
+export function resolveAnchoredScrollTop(root, scroller, snapshot = {}) {
+    if (!snapshot) return 0;
+    const rawScrollTop = Number(snapshot.scrollTop);
+    const fallbackScrollTop = Number.isFinite(rawScrollTop) ? Math.max(0, rawScrollTop) : 0;
+    if (snapshot.atTop === true || fallbackScrollTop === 0) return 0;
+    if (!scroller) return fallbackScrollTop;
+
+    const scrollHeight = Number(scroller.scrollHeight) || 0;
+    const clientHeight = Number(scroller.clientHeight) || 0;
+    const maxScroll = Math.max(0, scrollHeight - clientHeight);
+    if (maxScroll <= 1) {
+        return fallbackScrollTop;
+    }
+    if (snapshot.atBottom === true) return maxScroll;
+
+    const anchor = snapshot.anchor;
+    const rootRect = root && typeof root.getBoundingClientRect === 'function' ? root.getBoundingClientRect() : null;
+    if (anchor && root && rootRect && rootRect.height > 0 && typeof scroller.getBoundingClientRect === 'function') {
+        const children = Array.from(root.children || []);
+        const matchEl = findMatchingAnchorBlock(children, anchor);
+        if (matchEl && typeof matchEl.getBoundingClientRect === 'function') {
+            const liveRect = matchEl.getBoundingClientRect();
+            if (liveRect && liveRect.height > 0) {
+                const heightChanged = Math.abs(liveRect.height - (Number(anchor.blockHeight) || 0)) > 3;
+                const offsetInBlock = heightChanged
+                    ? Math.max(0, Math.min(liveRect.height, (Number(anchor.offsetInBlockRatio) || 0) * liveRect.height))
+                    : Number(anchor.offsetInBlockPx || 0);
+                const viewTop = isWholePageScroller(scroller) ? 0 : scroller.getBoundingClientRect().top;
+                const currentTop = Math.max(0, Number(scroller.scrollTop) || 0);
+                const target = currentTop + (liveRect.top + offsetInBlock) - viewTop;
+                return Math.max(0, Math.min(maxScroll, Math.round(target)));
+            }
+        }
+    }
+
+    return Math.max(0, Math.min(maxScroll, Math.round(fallbackScrollTop)));
+}
