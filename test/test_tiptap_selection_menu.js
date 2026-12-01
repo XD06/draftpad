@@ -927,6 +927,45 @@ async function main() {
         }
     }
 
+    // --- 首帧同步定位校验：show() 在取消 sm-measuring 前已写入目标坐标与 sm-below ---
+    {
+        const origCoordsAtPos = editor.editor.view.coordsAtPos.bind(editor.editor.view);
+        const origGetBoundingClientRect = dom.window.HTMLElement.prototype.getBoundingClientRect;
+        editor.setValue('菜单首帧无抖动定位校验文本', false);
+        const menuEl = menuRoot();
+        menuEl.style.left = '900px';
+        menuEl.style.top = '900px';
+        editor.editor.view.coordsAtPos = (pos) => (
+            pos <= 2
+                ? { left: 200, right: 208, top: 18, bottom: 38 }
+                : { left: 260, right: 268, top: 18, bottom: 38 }
+        );
+        menuEl.getBoundingClientRect = () => ({ left: 0, top: 0, right: 220, bottom: 50, width: 220, height: 50 });
+        try {
+            const { TextSelection } = global.DumbPadTiptap.PM.state;
+            editor.editor.view.dispatch(
+                editor.editor.state.tr.setSelection(TextSelection.create(editor.editor.state.doc, 1, 8))
+            );
+            // 同帧即可拿到已定位坐标（不再等下一帧才脱离旧坐标 900px）
+            const placedLeft = parseFloat(menuEl.style.left);
+            const placedTop = parseFloat(menuEl.style.top);
+            check('selection menu places synchronously inside show() instead of flashing at stale coords',
+                Number.isFinite(placedLeft) && placedLeft !== 900 && Number.isFinite(placedTop) && placedTop !== 900,
+                { left: menuEl.style.left, top: menuEl.style.top });
+            check('selection menu flips sm-below synchronously before first paint when near viewport top',
+                menuEl.classList.contains('sm-below') && !menuEl.classList.contains('sm-measuring'),
+                menuEl.className);
+            const tailProp = menuEl.style.getPropertyValue('--sm-tail-x');
+            check('selection menu snaps pixel coordinates and computes --sm-tail-x synchronously',
+                Number.isInteger(placedLeft) && Number.isInteger(placedTop) && tailProp.endsWith('px'),
+                { left: menuEl.style.left, top: menuEl.style.top, tailProp });
+        } finally {
+            editor.editor.view.coordsAtPos = origCoordsAtPos;
+            delete menuEl.getBoundingClientRect;
+            dom.window.HTMLElement.prototype.getBoundingClientRect = origGetBoundingClientRect;
+        }
+    }
+
     console.log('');
     if (failures > 0) {
         console.error(`${failures} selection menu checks failed`);

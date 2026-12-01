@@ -137,11 +137,20 @@ class SelectionMenuView {
         this.timeMarkerMenuCloseCleanup = null;
         this.outsideDismissTap = null;
         this.selectionSyncRaf = null;
+        this.positionRaf = null;
+        this.popoverPositionRaf = null;
+        this.timeMarkerPositionRaf = null;
         this.keyboardWasOpenBeforeAnnotation = false;
 
         this.root = document.createElement('div');
         this.root.className = 'selection-menu typora-selection-menu tiptap-selection-menu';
         this.root.style.display = 'none';
+        this.handleRootAnimationEnd = (event) => {
+            if (event.target === this.root && (event.animationName === 'smPop' || event.animationName === 'smPopBelow')) {
+                this.root.classList.add('sm-settled');
+            }
+        };
+        this.root.addEventListener('animationend', this.handleRootAnimationEnd);
 
         // iOS 风格图标条：按钮只有图标，文字标签作为可访问名称保留（视觉隐藏）。
         // 分组之间插分隔线（标记 / 文字样式 / 复制与剪切）。
@@ -555,38 +564,83 @@ class SelectionMenuView {
     }
 
     show(selection) {
+        const sameSelection = this.visible
+            && !this.annotationInputOpen
+            && this.pendingSelection?.from === selection.from
+            && this.pendingSelection?.to === selection.to;
+        if (sameSelection) return;
+
+        const wasVisible = this.visible;
         this.pendingSelection = { from: selection.from, to: selection.to };
         this.closeAnnotationInput();
         this.btnGroup.style.display = 'flex';
-        this.root.style.display = 'flex';
         this.visible = true;
-        this.position();
+        this.cancelPositionRaf();
+
+        if (!wasVisible) {
+            // 先在隐藏且禁动画、归零左上的测量态算出精确 coordsAtPos + placeAt，
+            // 再一次性放开显示与单次入场动效，消除首帧旧位闪现、rAF 瞬移与 sm-below 翻转重播。
+            this.root.classList.remove('sm-settled', 'sm-below');
+            this.root.classList.add('sm-measuring');
+            this.root.style.left = '0px';
+            this.root.style.top = '0px';
+            this.root.style.display = 'flex';
+            const placed = this.computeAndPlaceSync();
+            void this.root.offsetWidth;
+            this.root.classList.remove('sm-measuring');
+            if (!placed) {
+                this.position();
+            }
+            return;
+        }
+
+        this.root.classList.add('sm-settled');
+        this.root.style.display = 'flex';
+        if (!this.computeAndPlaceSync()) {
+            this.position();
+        }
     }
 
     hide() {
+        this.cancelPositionRaf();
         if (!this.visible) return;
         this.visible = false;
         this.pendingSelection = null;
         this.closeAnnotationInput();
+        this.root.classList.remove('sm-measuring', 'sm-settled');
         this.root.style.display = 'none';
+    }
+
+    cancelPositionRaf() {
+        if (this.positionRaf !== null) {
+            globalThis.cancelAnimationFrame?.(this.positionRaf);
+            this.positionRaf = null;
+        }
+    }
+
+    computeAndPlaceSync() {
+        if (!this.visible || !this.pendingSelection) return false;
+        const { from, to } = this.pendingSelection;
+        let start;
+        let end;
+        try {
+            start = this.view.coordsAtPos(from);
+            end = this.view.coordsAtPos(to);
+        } catch (_error) {
+            // jsdom 等无布局环境 coordsAtPos 会 throw：由调用方按异步兜底，不吞刚显示的菜单。
+            return false;
+        }
+        this.placeAt(start, end);
+        return true;
     }
 
     position() {
         if (!this.visible || !this.pendingSelection) return;
-        requestAnimationFrame(() => {
+        this.cancelPositionRaf();
+        this.positionRaf = requestAnimationFrame(() => {
+            this.positionRaf = null;
             if (!this.visible) return;
-            const { from, to } = this.pendingSelection;
-            let start;
-            let end;
-            try {
-                start = this.view.coordsAtPos(from);
-                end = this.view.coordsAtPos(to);
-            } catch (_error) {
-                // jsdom 等无布局环境 coordsAtPos 会 throw：只跳过定位，
-                // 不能把刚显示的菜单藏掉（真实浏览器不会 throw）。
-                return;
-            }
-            this.placeAt(start, end);
+            this.computeAndPlaceSync();
         });
     }
 
@@ -625,10 +679,10 @@ class SelectionMenuView {
             menuTop = rect.top + scrollY - menuRect.height - 10;
         }
         if (!isMobile && menuTop < minTop) menuTop = rect.bottom + scrollY + 10;
-        menuTop = Math.max(minTop, Math.min(menuTop, Math.max(minTop, maxBottom - menuRect.height)));
+        menuTop = Math.round(Math.max(minTop, Math.min(menuTop, Math.max(minTop, maxBottom - menuRect.height))));
         const minLeft = scrollX + vvLeft + 10;
         const maxLeft = Math.max(minLeft, scrollX + vvLeft + viewWidth - menuRect.width - 10);
-        menuLeft = Math.min(Math.max(menuLeft, minLeft), maxLeft);
+        menuLeft = Math.round(Math.min(Math.max(menuLeft, minLeft), maxLeft));
         this.root.style.left = `${menuLeft}px`;
         this.root.style.top = `${menuTop}px`;
         // 菜单在选区下方时（移动端默认、桌面顶到视口上缘翻转）：尖角移到顶边，
@@ -637,7 +691,7 @@ class SelectionMenuView {
         this.root.classList.toggle('sm-below', isBelow);
         // 尖角必须继续指向选区中心：菜单被视口夹住后不能再用写死的 50%。
         const tailX = rect.left + scrollX + rect.width / 2 - menuLeft - 6;
-        const clampedTail = Math.max(10, Math.min(tailX, menuRect.width - 16));
+        const clampedTail = Math.round(Math.max(10, Math.min(tailX, menuRect.width - 16)));
         this.root.style.setProperty('--sm-tail-x', `${clampedTail}px`);
     }
 
@@ -683,10 +737,14 @@ class SelectionMenuView {
         }
 
         this.popover.append(actions);
-        this.popover.style.display = 'flex';
+        this.placeFloatingElementSync(
+            this.popover,
+            'flex',
+            () => this.computePopoverCoords(element),
+            () => this.positionPopover(element),
+        );
         // 记下锚点元素：窗口尺寸/滚动变化时按它重算位置（元素被重绘掉就放弃）。
         this.popoverAnchor = element;
-        this.positionPopover(element);
         this.installPopoverCloseHandler();
     }
 
@@ -717,10 +775,50 @@ class SelectionMenuView {
         content.append(iconBox, text);
 
         this.popover.append(content);
-        this.popover.style.display = 'block';
+        this.placeFloatingElementSync(
+            this.popover,
+            'block',
+            () => this.computePopoverCoords(element),
+            () => this.positionPopover(element),
+        );
         this.popoverAnchor = element;
-        this.positionPopover(element);
         this.installPopoverCloseHandler();
+    }
+
+    placeFloatingElementSync(el, displayValue, placeFn, fallbackAsyncFn) {
+        el.classList.add('sm-measuring');
+        el.style.left = '0px';
+        el.style.top = '0px';
+        el.style.display = displayValue;
+        const ok = placeFn();
+        void el.offsetWidth;
+        el.classList.remove('sm-measuring');
+        if (!ok && fallbackAsyncFn) fallbackAsyncFn();
+    }
+
+    computePopoverCoords(element) {
+        if (this.popover.style.display === 'none') return false;
+        let rect;
+        try {
+            rect = element.getBoundingClientRect();
+        } catch (_error) {
+            return false;
+        }
+        const popRect = this.popover.getBoundingClientRect();
+        const scrollY = window.scrollY || 0;
+        const vv = window.visualViewport;
+        const viewWidth = Number(vv?.width || window.innerWidth || 0);
+        const vvLeft = Number(vv?.offsetLeft || 0);
+        let left = rect.left + rect.width / 2 - popRect.width / 2;
+        let top = rect.top + scrollY - popRect.height - 12;
+        if (top < scrollY + (vv?.offsetTop || 0) + 10) top = rect.bottom + scrollY + 12;
+        const minLeft = vvLeft + 10;
+        const maxLeft = Math.max(minLeft, vvLeft + viewWidth - popRect.width - 10);
+        left = Math.round(Math.min(Math.max(left, minLeft), maxLeft));
+        top = Math.round(top);
+        this.popover.style.left = `${left}px`;
+        this.popover.style.top = `${top}px`;
+        return true;
     }
 
     clearPopoverCloseHandler() {
@@ -749,27 +847,12 @@ class SelectionMenuView {
     }
 
     positionPopover(element) {
-        requestAnimationFrame(() => {
-            if (this.popover.style.display === 'none') return;
-            let rect;
-            try {
-                rect = element.getBoundingClientRect();
-            } catch (_error) {
-                return;
-            }
-            const popRect = this.popover.getBoundingClientRect();
-            const scrollY = window.scrollY || 0;
-            const vv = window.visualViewport;
-            const viewWidth = Number(vv?.width || window.innerWidth || 0);
-            const vvLeft = Number(vv?.offsetLeft || 0);
-            let left = rect.left + rect.width / 2 - popRect.width / 2;
-            let top = rect.top + scrollY - popRect.height - 12;
-            if (top < scrollY + (vv?.offsetTop || 0) + 10) top = rect.bottom + scrollY + 12;
-            const minLeft = vvLeft + 10;
-            const maxLeft = Math.max(minLeft, vvLeft + viewWidth - popRect.width - 10);
-            left = Math.min(Math.max(left, minLeft), maxLeft);
-            this.popover.style.left = `${left}px`;
-            this.popover.style.top = `${top}px`;
+        if (this.popoverPositionRaf !== null) {
+            globalThis.cancelAnimationFrame?.(this.popoverPositionRaf);
+        }
+        this.popoverPositionRaf = requestAnimationFrame(() => {
+            this.popoverPositionRaf = null;
+            this.computePopoverCoords(element);
         });
     }
 
@@ -923,8 +1006,12 @@ class SelectionMenuView {
         this.hideMarkPopover();
         this.activeTimeMarkerElement = element;
         const menu = this.ensureTimeMarkerMenuDom();
-        menu.style.display = 'flex';
-        this.positionTimeMarkerMenu(element);
+        this.placeFloatingElementSync(
+            menu,
+            'flex',
+            () => this.computeTimeMarkerMenuCoords(element),
+            () => this.positionTimeMarkerMenu(element),
+        );
         // 点其他位置收起（延迟挂载避免吞掉当前点击）。
         this.clearTimeMarkerCloseHandler();
         this.timeMarkerMenuCloseTimer = setTimeout(() => {
@@ -984,28 +1071,38 @@ class SelectionMenuView {
         return menu;
     }
 
+    computeTimeMarkerMenuCoords(element) {
+        if (!this.timeMarkerMenu || this.timeMarkerMenu.style.display === 'none') return false;
+        let rect;
+        try {
+            rect = element.getBoundingClientRect();
+        } catch (_error) {
+            return false;
+        }
+        const menuRect = this.timeMarkerMenu.getBoundingClientRect();
+        const scrollY = window.scrollY || 0;
+        const vv = window.visualViewport;
+        const viewWidth = Number(vv?.width || window.innerWidth || 0);
+        const vvLeft = Number(vv?.offsetLeft || 0);
+        let left = rect.left + rect.width / 2 - menuRect.width / 2;
+        let top = rect.top + scrollY - menuRect.height - 10;
+        if (top < scrollY + (vv?.offsetTop || 0) + 10) top = rect.bottom + scrollY + 10;
+        const minLeft = vvLeft + 10;
+        const maxLeft = Math.max(minLeft, vvLeft + viewWidth - menuRect.width - 10);
+        left = Math.round(Math.min(Math.max(left, minLeft), maxLeft));
+        top = Math.round(top);
+        this.timeMarkerMenu.style.left = `${left}px`;
+        this.timeMarkerMenu.style.top = `${top}px`;
+        return true;
+    }
+
     positionTimeMarkerMenu(element) {
-        requestAnimationFrame(() => {
-            if (!this.timeMarkerMenu || this.timeMarkerMenu.style.display === 'none') return;
-            let rect;
-            try {
-                rect = element.getBoundingClientRect();
-            } catch (_error) {
-                return;
-            }
-            const menuRect = this.timeMarkerMenu.getBoundingClientRect();
-            const scrollY = window.scrollY || 0;
-            const vv = window.visualViewport;
-            const viewWidth = Number(vv?.width || window.innerWidth || 0);
-            const vvLeft = Number(vv?.offsetLeft || 0);
-            let left = rect.left + rect.width / 2 - menuRect.width / 2;
-            let top = rect.top + scrollY - menuRect.height - 10;
-            if (top < scrollY + (vv?.offsetTop || 0) + 10) top = rect.bottom + scrollY + 10;
-            const minLeft = vvLeft + 10;
-            const maxLeft = Math.max(minLeft, vvLeft + viewWidth - menuRect.width - 10);
-            left = Math.min(Math.max(left, minLeft), maxLeft);
-            this.timeMarkerMenu.style.left = `${left}px`;
-            this.timeMarkerMenu.style.top = `${top}px`;
+        if (this.timeMarkerPositionRaf !== null) {
+            globalThis.cancelAnimationFrame?.(this.timeMarkerPositionRaf);
+        }
+        this.timeMarkerPositionRaf = requestAnimationFrame(() => {
+            this.timeMarkerPositionRaf = null;
+            this.computeTimeMarkerMenuCoords(element);
         });
     }
 
@@ -1070,11 +1167,14 @@ class SelectionMenuView {
     openAnnotationInput() {
         this.keyboardWasOpenBeforeAnnotation = isMobileKeyboardOpen(this.view);
         this.annotationInputOpen = true;
+        this.root.classList.add('sm-settled');
         this.btnGroup.style.display = 'none';
         this.inputGroup.style.display = 'flex';
         this.annoInput.value = '';
         this.annoInput.focus({ preventScroll: true });
-        this.position();
+        if (!this.computeAndPlaceSync()) {
+            this.position();
+        }
     }
 
     closeAnnotationInput() {
@@ -1244,6 +1344,15 @@ class SelectionMenuView {
     }
 
     destroy() {
+        this.cancelPositionRaf();
+        if (this.popoverPositionRaf !== null) {
+            globalThis.cancelAnimationFrame?.(this.popoverPositionRaf);
+            this.popoverPositionRaf = null;
+        }
+        if (this.timeMarkerPositionRaf !== null) {
+            globalThis.cancelAnimationFrame?.(this.timeMarkerPositionRaf);
+            this.timeMarkerPositionRaf = null;
+        }
         this.clearPopoverCloseHandler();
         this.clearTimeMarkerCloseHandler();
         this.clearAllowedEditMarked();
@@ -1252,6 +1361,7 @@ class SelectionMenuView {
             globalThis.cancelAnimationFrame?.(this.selectionSyncRaf);
             this.selectionSyncRaf = null;
         }
+        this.root.removeEventListener('animationend', this.handleRootAnimationEnd);
         window.removeEventListener('resize', this.handleResize);
         window.removeEventListener('scroll', this.handleScroll, { capture: true });
         window.removeEventListener('pointerup', this.handleWindowPointerUp, true);

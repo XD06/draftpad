@@ -50,10 +50,18 @@ export class ToastManager {
   _clearToastTimers(toast) {
     const entry = this._timers.get(toast);
     if (!entry) return;
+    if (entry.showRaf != null) globalThis.cancelAnimationFrame?.(entry.showRaf);
     if (entry.showTimer) clearTimeout(entry.showTimer);
     if (entry.fadeTimer) clearTimeout(entry.fadeTimer);
     if (entry.removeTimer) clearTimeout(entry.removeTimer);
     this._timers.delete(toast);
+  }
+
+  _scheduleNextFrame(callback) {
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      return { showRaf: globalThis.requestAnimationFrame(callback) };
+    }
+    return { showTimer: setTimeout(callback, 16) };
   }
 
   _scheduleTransientDismiss(toast, timeoutMs) {
@@ -93,6 +101,7 @@ export class ToastManager {
     if (existing) {
       this._clickHandlers.set(existing, typeof onClick === 'function' ? onClick : null);
       existing.style.cursor = typeof onClick === 'function' ? 'pointer' : 'default';
+      existing.classList.remove('toast-leaving');
       if (isStatic) {
         this._clearToastTimers(existing);
         existing.dataset.toastStatic = 'true';
@@ -100,10 +109,11 @@ export class ToastManager {
         this._scheduleTransientDismiss(existing, timeoutMs);
       }
       if (!existing.classList.contains('show')) {
+        void existing.offsetHeight;
         const current = this._timers.get(existing) || {};
-        current.showTimer = setTimeout(() => {
+        Object.assign(current, this._scheduleNextFrame(() => {
           if (existing.dataset.toastDismissing !== 'true') existing.classList.add('show');
-        }, 10);
+        }));
         this._timers.set(existing, current);
       }
       return existing;
@@ -123,25 +133,24 @@ export class ToastManager {
     const toast = this.buildToast(message, normalizedType);
     if (isStatic) toast.dataset.toastStatic = 'true';
     this._clickHandlers.set(toast, typeof onClick === 'function' ? onClick : null);
+    if (typeof onClick === 'function') {
+      toast.style.cursor = 'pointer';
+    }
+    toast.addEventListener('click', () => {
+      const currentHandler = this._clickHandlers.get(toast);
+      this.hide(toast);
+      if (currentHandler) currentHandler();
+    }, { once: true });
 
     this.container.appendChild(toast);
+    // 提交初始透明/位移态后再在下一帧挂 .show，防止快刷与 appendChild 合并跳帧生硬闪出。
+    void toast.offsetHeight;
 
-    const entry = {
-      showTimer: setTimeout(() => {
-        const handler = this._clickHandlers.get(toast);
-        if (handler) {
-          toast.style.cursor = 'pointer';
-        }
-        toast.addEventListener('click', () => {
-          const currentHandler = this._clickHandlers.get(toast);
-          this.hide(toast);
-          if (currentHandler) currentHandler();
-        }, { once: true });
-        if (toast.dataset.toastDismissing !== 'true') {
-          toast.classList.add('show');
-        }
-      }, 10),
-    };
+    const entry = this._scheduleNextFrame(() => {
+      if (toast.dataset.toastDismissing !== 'true') {
+        toast.classList.add('show');
+      }
+    });
 
     if (!isStatic) {
       entry.fadeTimer = setTimeout(() => {
@@ -156,12 +165,13 @@ export class ToastManager {
     if (!toast) return;
     toast.dataset.toastDismissing = 'true';
     this._clearToastTimers(toast);
+    toast.classList.add('toast-leaving');
     toast.classList.remove('show');
     const removeTimer = setTimeout(() => {
       if (toast.parentNode === this.container) {
         this.container.removeChild(toast);
       }
-    }, 300);
+    }, 340);
     this._timers.set(toast, { removeTimer });
   }
 

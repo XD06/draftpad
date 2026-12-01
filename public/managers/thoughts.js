@@ -3412,29 +3412,42 @@ export class ThoughtsManager {
 
     showThoughtSelectionToolbar(rect, { mode = 'format' } = {}) {
         const toolbar = this.ensureThoughtSelectionToolbar();
+        const wasHidden = Boolean(toolbar.hidden);
         toolbar.dataset.mode = mode;
+        if (wasHidden) {
+            toolbar.classList.remove('sm-settled', 'sm-below');
+        } else {
+            toolbar.classList.add('sm-settled');
+        }
+        toolbar.classList.add('sm-measuring');
+        toolbar.style.left = '0px';
+        toolbar.style.top = '0px';
         toolbar.hidden = false;
-        // 与文章编辑器选区菜单同一套定位：桌面在选区上方、窄屏（≤720px）在下方，
-        // 上下放不下时翻转并挂 .sm-below（尖角与动画方向随之反转，见 styles.css）。
+        // 与文章编辑器选区菜单同一套定位：先在隐藏测量态定好位再一次性显示，
+        // 避免首帧以旧坐标或折行宽度闪出再二次偏移；桌面在上方、窄屏（≤720px）在下方。
         const menuRect = toolbar.getBoundingClientRect();
         const menuWidth = toolbar.offsetWidth || menuRect.width || 150;
         const menuHeight = toolbar.offsetHeight || menuRect.height || 40;
         const isMobile = window.innerWidth <= 720;
         const scrollY = window.scrollY || 0;
         let left = rect.left + rect.width / 2 - menuWidth / 2;
-        left = Math.min(Math.max(left, 10), window.innerWidth - menuWidth - 10);
+        left = Math.round(Math.min(Math.max(left, 10), Math.max(10, window.innerWidth - menuWidth - 10)));
         let top = isMobile ? rect.bottom + scrollY + 10 : rect.top + scrollY - menuHeight - 10;
         if (isMobile && top + menuHeight > scrollY + window.innerHeight - 12) {
             top = rect.top + scrollY - menuHeight - 10;
         }
         if (!isMobile && top < scrollY + 10) top = rect.bottom + scrollY + 10;
-        top = Math.max(top, scrollY + 10);
+        top = Math.round(Math.max(top, scrollY + 10));
         toolbar.style.left = `${left}px`;
         toolbar.style.top = `${top}px`;
         toolbar.classList.toggle('sm-below', top > rect.bottom + scrollY);
         // 菜单被视口夹住后尖角仍要指向选区中心（tiptap 菜单用同一个变量）。
         const tailX = rect.left + rect.width / 2 - left - 6;
-        toolbar.style.setProperty('--sm-tail-x', `${Math.max(10, Math.min(tailX, menuWidth - 16))}px`);
+        toolbar.style.setProperty('--sm-tail-x', `${Math.round(Math.max(10, Math.min(tailX, menuWidth - 16)))}px`);
+        if (wasHidden) {
+            void toolbar.offsetWidth;
+        }
+        toolbar.classList.remove('sm-measuring');
     }
 
     ensureThoughtSelectionToolbar() {
@@ -3477,6 +3490,11 @@ export class ThoughtsManager {
             this.applySelectedThoughtStyle(style);
         });
         document.body.appendChild(toolbar);
+        toolbar.addEventListener('animationend', (event) => {
+            if (event.target === toolbar && (event.animationName === 'smPop' || event.animationName === 'smPopBelow')) {
+                toolbar.classList.add('sm-settled');
+            }
+        });
         document.addEventListener('selectionchange', () => {
             const selection = window.getSelection?.();
             if (toolbar.dataset.mode === 'clear' && this.activeThoughtSelection) return;
@@ -3490,7 +3508,10 @@ export class ThoughtsManager {
     }
 
     hideThoughtSelectionToolbar() {
-        if (this.thoughtSelectionToolbar) this.thoughtSelectionToolbar.hidden = true;
+        if (this.thoughtSelectionToolbar) {
+            this.thoughtSelectionToolbar.classList.remove('sm-measuring', 'sm-settled');
+            this.thoughtSelectionToolbar.hidden = true;
+        }
         this.activeThoughtSelection = null;
     }
 

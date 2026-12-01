@@ -89,11 +89,14 @@ async function main() {
     await wait(30);
     check('static toast fires its click handler', clicked === true);
 
-    /* ---- 6. 普通提示点击即关（不触发任何业务回调） ---- */
+    /* ---- 6. 普通提示点击即关（带平滑离场类，完成后再摘除节点） ---- */
     const plain = toaster.show('点我关掉', 'success', false, 5000);
     await wait(30);
     plain.click();
     check('plain toast leaves the shown state on click', !plain.classList.contains('show'), plain.className);
+    check('plain toast receives toast-leaving class during exit', plain.classList.contains('toast-leaving'), plain.className);
+    await wait(370);
+    check('plain toast is removed after exit transition completes', !plain.isConnected, plain.isConnected);
 
     /* ---- 7. clear() 清空静态提示 ---- */
     toaster.show('静态一', 'info', true, 0);
@@ -151,6 +154,9 @@ async function main() {
         iosTheme.match(/body\.fab-expanded\s+\.toast-container\s*\{[^}]*\}/)?.[0]);
     check('ios theme no longer overrides the toast radius with a pill',
         !/\.toast\s*\{[^}]*border-radius:\s*100px/.test(iosTheme));
+    check('toast uses dedicated leaving transition without sudden expo fade cliff',
+        /\.toast\.toast-leaving\s*\{[^}]*opacity:\s*0/.test(styles)
+        && /\.toast\.show\s*\{[^}]*transition:/.test(styles));
 
     console.log('');
     if (failures > 0) {

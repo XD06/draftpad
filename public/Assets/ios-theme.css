@@ -1355,11 +1355,15 @@ main {
     }
 
     html.keyboard-open .toast {
-        transform: translateY(-6px) scale(0.97);
+        transform: translateY(-10px) scale(0.96);
     }
 
     html.keyboard-open .toast.show {
-        transform: none;
+        transform: translateY(0) scale(1);
+    }
+
+    html.keyboard-open .toast.toast-leaving {
+        transform: translateY(-8px) scale(0.96);
     }
 
     /* interactive-widget=resizes-visual + 整页滚动下，浏览器已通过 visualViewport.offsetTop

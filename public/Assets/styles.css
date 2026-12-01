@@ -201,13 +201,13 @@ html[data-initial-workspace="today"] #header-title {
     display: flex;
     min-height: 96px;
     margin: 0 0 1em;
-    padding: 14px;
+    padding: 18px 16px;
     align-items: center;
     justify-content: center;
     overflow: auto;
-    border: 1px solid color-mix(in srgb, var(--border-color) 80%, transparent);
-    border-radius: 8px;
-    background: var(--code-bg);
+    border: 1px solid color-mix(in srgb, var(--border-color) 82%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--code-bg) 68%, var(--textarea-bg));
 }
 
 .typora-editor-shell.is-reading-mode .dumbpad-mermaid-render svg {
@@ -229,13 +229,13 @@ html[data-initial-workspace="today"] #header-title {
     display: flex;
     min-height: 96px;
     margin: 0 0 1em;
-    padding: 14px;
+    padding: 18px 16px;
     align-items: center;
     justify-content: center;
     overflow: auto;
-    border: 1px solid color-mix(in srgb, var(--border-color) 80%, transparent);
-    border-radius: 8px;
-    background: var(--code-bg);
+    border: 1px solid color-mix(in srgb, var(--border-color) 82%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--code-bg) 68%, var(--textarea-bg));
 }
 
 .typora-editor-shell .vditor-reset .vditor-wysiwyg__block.is-mermaid-preview .dumbpad-mermaid-render svg {
@@ -1390,15 +1390,36 @@ main {
     backdrop-filter: blur(16px) saturate(150%);
     -webkit-backdrop-filter: blur(16px) saturate(150%);
     opacity: 0;
-    transform: translateY(6px) scale(0.97);
+    transform: translateY(10px) scale(0.96);
+    will-change: opacity, transform;
     transition:
-        opacity 0.26s var(--ease-out-expo),
-        transform 0.26s var(--ease-out-expo);
+        opacity 0.28s cubic-bezier(0.4, 0, 0.2, 1),
+        transform 0.32s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .toast.show {
     opacity: 1;
-    transform: none;
+    transform: translateY(0) scale(1);
+    transition:
+        opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+        transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.toast.toast-leaving {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+    pointer-events: none;
+    transition:
+        opacity 0.28s cubic-bezier(0.4, 0, 0.2, 1),
+        transform 0.32s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .toast,
+    .toast.show,
+    .toast.toast-leaving {
+        transition-duration: 0.01ms;
+    }
 }
 
 /* 图标底座：类型色实心圆底 + 白色描边图标（22px 圆 / 13px 图形）。 */
@@ -8257,10 +8278,22 @@ body.reading-mode-active .three-column-layout {
     box-shadow: 0 12px 26px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.08);
     padding: 5px;
     gap: 0;
+    width: max-content;
     flex-wrap: nowrap;
     flex-direction: row;
-    animation: smPop 0.26s cubic-bezier(0.22, 1.15, 0.36, 1) backwards;
+    animation: smPop 0.18s cubic-bezier(0.16, 1, 0.3, 1);
     transform-origin: bottom center;
+}
+
+.selection-menu.typora-selection-menu.sm-measuring,
+.mark-popover.sm-measuring {
+    visibility: hidden !important;
+    animation: none !important;
+    pointer-events: none;
+}
+
+.selection-menu.typora-selection-menu:not(.time-marker-menu).sm-settled {
+    animation: none !important;
 }
 
 /* 上缘 0.7px 高光：玻璃厚度感，别删。（时间菜单有自己的一条，见上面 .time-marker-menu::before） */
@@ -8276,7 +8309,7 @@ body.reading-mode-active .three-column-layout {
 @keyframes smPop {
     from {
         opacity: 0;
-        transform: scale(0.92) translateY(7px);
+        transform: scale(0.95) translateY(4px);
     }
 
     to {
@@ -8387,7 +8420,7 @@ body.reading-mode-active .three-column-layout {
 @keyframes smPopBelow {
     from {
         opacity: 0;
-        transform: scale(0.92) translateY(-7px);
+        transform: scale(0.95) translateY(-4px);
     }
 
     to {
