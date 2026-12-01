@@ -166,6 +166,8 @@
     "test:auth-routes": "node test/test_auth_routes.js",
     "test:floating-actions-config": "node test/test_floating_actions_config.js",
     "test:settings-modal": "node test/test_settings_modal_redesign.js",
+    "test:desktop-workbench": "node test/test_desktop_workbench.js",
+    "test:desktop-workbench-browser": "node test/browser/desktop-workbench.js",
     "test:appearance-presets": "node test/test_appearance_presets.js",
     "test:audit-log": "node test/test_audit_log.js",
     "test:share-sanitizer": "node test/test_share_sanitizer.js",

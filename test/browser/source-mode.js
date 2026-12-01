@@ -38,9 +38,10 @@ const wait = (port, t = 25000) => new Promise((res, rej) => {
     const fill = await p1.locator('#toggle-source-mode svg').getAttribute('fill');
     check('图标为填充式（与参考一致）', fill === 'currentColor', fill);
     const btnBox = await p1.locator('#toggle-source-mode').boundingBox();
+    const readingBox = await p1.locator('#toggle-reading-mode').boundingBox();
     const otherBox = await p1.locator('#copy-all').boundingBox();
     check('按钮尺寸与其他按钮一致', btnBox && otherBox && Math.round(btnBox.width) === Math.round(otherBox.width) && Math.round(btnBox.height) === Math.round(otherBox.height), {btn: btnBox, other: otherBox});
-    check('按钮间距与相邻按钮一致(实测 2px)', btnBox && otherBox && Math.abs((btnBox.y + btnBox.height + 2) - otherBox.y) <= 2, {btnBottom: btnBox?.y + btnBox?.height, otherTop: otherBox?.y});
+    check('按钮间距与相邻按钮一致(顶栏水平间距 4px)', btnBox && readingBox && Math.abs(btnBox.y - readingBox.y) <= 1 && Math.abs((readingBox.x - (btnBox.x + btnBox.width)) - 4) <= 2, {btnBox, readingBox});
 
     // 图标「墨迹」尺寸必须与邻居一致：图形在 viewBox 里的占比各不相同，
     // 统一写 20×20 会有一圈视觉差。这里量的是 getBBox × 渲染缩放 = 实际可见

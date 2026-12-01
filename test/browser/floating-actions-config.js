@@ -122,8 +122,10 @@ async function openEditorPage(browser, port, expectedHidden, warnings) {
     page.on('pageerror', error => warnings.push(`[pageerror] ${error.message}`));
     await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => {
+        const rail = document.getElementById('desktop-rail');
         const toolbar = document.querySelector('.floating-actions');
-        return toolbar && getComputedStyle(toolbar).display !== 'none';
+        return (rail && getComputedStyle(rail).display !== 'none')
+            || (toolbar && getComputedStyle(toolbar).display !== 'none');
     }, null, { timeout: 10000 });
     // The toolbar ships the markup defaults and only converges once GET /api/config
     // has been applied; wait for that instead of sleeping, otherwise a slow boot would

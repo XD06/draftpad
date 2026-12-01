@@ -112,6 +112,52 @@ function run() {
     });
     assert(emptyAITags === '', 'AI tag suggestions should render nothing when no new suggestions remain');
 
+    const twelveTags = Array.from({ length: 12 }, (_, idx) => `T${String(idx + 1).padStart(2, '0')}`);
+    const collapsedFilters = renderThoughtTagFilters({
+        tags: twelveTags,
+        activeTag: 'T12',
+        collapsible: true,
+        expanded: false,
+        maxCollapsed: 10,
+        escapeHtml
+    });
+    assert(collapsedFilters.includes('data-tag-filter="T01"'), 'collapsed filters keep first 10 tags');
+    assert(!collapsedFilters.includes('data-tag-filter="T11"'), 'collapsed filters hide middle tags beyond top 10');
+    assert(collapsedFilters.includes('data-tag-filter="T12"'), 'collapsed filters always keep active tag visible');
+    assert(collapsedFilters.includes('展开全部 12 个'), 'collapsed filters show expand toggle count');
+
+    const expandedFilters = renderThoughtTagFilters({
+        tags: twelveTags,
+        activeTag: 'T12',
+        collapsible: true,
+        expanded: true,
+        maxCollapsed: 10,
+        escapeHtml
+    });
+    assert(expandedFilters.includes('data-tag-filter="T11"'), 'expanded filters include all tags');
+    assert(expandedFilters.includes('收起标签'), 'expanded filters show collapse toggle');
+
+    const collapsedChoices = renderQuickAddTagChoices({
+        tags: ['Alpha', 'Beta', 'Gamma'],
+        selectedTags: ['beta'],
+        collapsed: true,
+        collapsible: true,
+        escapeHtml
+    });
+    assert(!collapsedChoices.includes('data-quick-tag-choice="Alpha"'), 'collapsed composer hides unselected chips');
+    assert(collapsedChoices.includes('data-quick-tag-choice="Beta"'), 'collapsed composer keeps selected chips');
+    assert(collapsedChoices.includes('+ 标签 (3)'), 'collapsed composer shows tag picker count');
+
+    const expandedChoices = renderQuickAddTagChoices({
+        tags: ['Alpha', 'Beta', 'Gamma'],
+        selectedTags: ['beta'],
+        collapsed: false,
+        collapsible: true,
+        escapeHtml
+    });
+    assert(expandedChoices.includes('data-quick-tag-choice="Alpha"'), 'expanded composer renders all chips');
+    assert(expandedChoices.includes('收起标签'), 'expanded composer renders collapse toggle');
+
     console.log('Thought tag module checks passed');
 }
 
