@@ -163,6 +163,7 @@ function buildMediaNodeView({ node, editor, view, getPos }) {
             if (!liveNode || liveNode.type.name !== 'articleMedia') return;
             const prefix = latestInfo.kind === 'audio' ? ARTICLE_AUDIO_TITLE_PREFIX : ARTICLE_VIDEO_TITLE_PREFIX;
             const nextTitle = `${prefix};size=${Math.max(0, Number(latestInfo.size) || 0)};type=${encodeURIComponent(String(finalType).trim().slice(0, 120))};name=${encodeURIComponent(String(finalName).trim().slice(0, 120))}`;
+            let didRename = false;
             if (liveNode.attrs.title !== nextTitle) {
                 preserveViewportScroll(view, () => {
                     view.dispatch(view.state.tr.setNodeMarkup(latestPos, undefined, {
@@ -170,8 +171,12 @@ function buildMediaNodeView({ node, editor, view, getPos }) {
                         title: nextTitle,
                     }));
                 });
+                didRename = true;
             }
             settleEditorFocusAfterAction(view, { keepFocusOnDesktop: true });
+            if (didRename || finalName !== currentName) {
+                window.toaster?.show?.('媒体已重命名', 'success', false, 1600);
+            }
         });
         meta.append(renameButton);
 
@@ -205,6 +210,7 @@ function buildMediaNodeView({ node, editor, view, getPos }) {
                 view.dispatch(view.state.tr.delete(pos, pos + size));
             });
             settleEditorFocusAfterAction(view, { keepFocusOnDesktop: true, event });
+            window.toaster?.show?.('已删除媒体', 'info', false, 1500);
         });
         meta.append(deleteButton);
 

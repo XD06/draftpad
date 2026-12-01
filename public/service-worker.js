@@ -127,6 +127,7 @@ const RUNTIME_FP_KEY = '/__dumbpad_runtime_fp__';
 const NETWORK_FIRST_STATIC_EXTENSIONS = [".js", ".css", ".json"];
 // Fallback windows for unversioned requests and cold-cache first visits.
 const NAVIGATION_NETWORK_TIMEOUT = 600;
+const EXPLICIT_RELOAD_NETWORK_TIMEOUT = 4000;
 const STATIC_NETWORK_TIMEOUT = 450;
 
 const getConfig = async () => {
@@ -197,6 +198,14 @@ const installNewCache = async (version) => {
           }
         }
         try {
+          if (asset === '/index.html') {
+            const indexResponse = await fetch(asset, { cache: 'no-store' });
+            if (indexResponse && indexResponse.ok && !indexResponse.redirected) {
+              const toStore = typeof indexResponse.clone === 'function' ? indexResponse.clone() : indexResponse;
+              await cache.put(asset, toStore);
+            }
+            return;
+          }
           await cache.add(asset);
         } catch (error) {
           const fallback = await caches.match(asset);
@@ -402,6 +411,28 @@ const appShellInstantWithRevalidate = async (event) => {
       const copy2 = typeof response.clone === "function" ? response.clone() : response;
       await cache.put("/index.html", copy1);
       await cache.put(event.request, copy2);
+      // 导航拿到最新 App Shell 后联动检查版本与 SW 脚本更新，
+      // 避免已激活旧 SW 长期滞留在 5 分钟定时窗口外、导致新部署样式/模块错过预缓存。
+      void (async () => {
+        try {
+          const prevVersion = APP_VERSION;
+          const { updated, firstInstall } = await checkAndUpdateCache();
+          if (APP_VERSION !== prevVersion && typeof self.registration?.update === "function") {
+            await self.registration.update().catch(() => {});
+          }
+          if (updated && !firstInstall && self.clients?.matchAll) {
+            const clients = await self.clients.matchAll();
+            clients.forEach((client) => {
+              client.postMessage({
+                type: "UPDATE_AVAILABLE",
+                version: APP_VERSION,
+              });
+            });
+          }
+        } catch (_err) {
+          // 后台重验失败不影响 App Shell 返回
+        }
+      })();
     } else if (response && response.redirected) {
       const cache = await caches.open(CURRENT_CACHE_NAME);
       if (typeof cache.delete === "function") {
@@ -488,7 +519,7 @@ self.addEventListener("fetch", (event) => {
     }
     event.respondWith(
       networkFirstWithTimeout(event.request, {
-        timeout: NAVIGATION_NETWORK_TIMEOUT,
+        timeout: isExplicitReload ? EXPLICIT_RELOAD_NETWORK_TIMEOUT : NAVIGATION_NETWORK_TIMEOUT,
         fetchOptions: { cache: "no-store" },
         fallbackRequests: isAppShellNavigation ? ["/index.html"] : [],
         preloadResponse: event.preloadResponse,

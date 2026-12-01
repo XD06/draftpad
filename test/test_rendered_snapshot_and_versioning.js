@@ -409,10 +409,12 @@ async function testServiceWorkerColdStartPaths() {
     check('App Shell background revalidation refreshes cached HTML',
         updatedShell?.body === '__NETWORK_https://draft.example.test/__', updatedShell?.body);
 
-    // 4. Explicit reload -> waits for fresh network HTML
+    // 4. Explicit reload -> waits for fresh network HTML past 600ms (up to EXPLICIT_RELOAD_NETWORK_TIMEOUT)
+    await currentCache.put('/index.html', { ok: true, status: 200, redirected: false, body: '__STALE_SHELL__', clone() { return this; } });
+    await currentCache.put('https://draft.example.test/', { ok: true, status: 200, redirected: false, body: '__STALE_SHELL__', clone() { return this; } });
     navFetchMode = 'fresh';
     const reloadRes = await dispatchFetch({ mode: 'navigate', cache: 'reload', url: 'https://draft.example.test/' }).promise;
-    check('explicit browser reload bypasses SWR instant cache and fetches network',
+    check('explicit browser reload waits past 600ms and fetches fresh network instead of stale cache',
         reloadRes?.body === '__NETWORK_https://draft.example.test/__', reloadRes?.body);
 
     // 5. Redirected auth expiration in background clears cached shell

@@ -38,6 +38,11 @@ html:not([data-thoughts-styles-ready]) #thoughts-view {
     visibility: hidden !important;
 }
 
+/* 同理：即时草稿样式（today-drafts.css）异步就绪前保持隐藏，防止首屏闪出无样式纯文本或跳变。 */
+html:not([data-today-drafts-styles-ready]) #today-drafts-view {
+    visibility: hidden !important;
+}
+
 html[data-initial-workspace="today"] #today-drafts-view {
     display: block !important;
 }
@@ -2813,6 +2818,12 @@ html:not([data-app-ready]) .empty-state-container::before {
     font-size: 16.5px;
     line-height: 1.68;
     white-space: pre-wrap;
+    caret-color: var(--primary-color, var(--text-color));
+}
+
+.typora-editor-shell .tiptap.ProseMirror.ProseMirror-hideselection,
+.typora-editor-shell .tiptap.ProseMirror.ProseMirror-hideselection * {
+    caret-color: transparent;
 }
 
 .typora-editor-shell .tiptap p {

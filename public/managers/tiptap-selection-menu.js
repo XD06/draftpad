@@ -953,7 +953,8 @@ class SelectionMenuView {
             if (!next) return;
             input.blur?.();
             const annotationType = this.view.state.schema.marks.annotation;
-            if (annotationType && next !== comment) {
+            const changed = Boolean(annotationType && next !== comment);
+            if (changed) {
                 preserveViewportScroll(this.view, () => {
                     const tr = this.view.state.tr;
                     tr.removeMark(range.from, range.to, annotationType);
@@ -963,6 +964,7 @@ class SelectionMenuView {
             }
             this.hideMarkPopover();
             settleEditorFocusAfterAction(this.view, { keepFocusOnDesktop: true, clearDomSelection: true });
+            if (changed) notify('已保存批注');
         };
 
         const handleCancel = () => {

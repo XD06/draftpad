@@ -134,16 +134,35 @@
          first paint or native controls flash briefly during a refresh. -->
     <link id="thoughts-stylesheet" rel="stylesheet" href="Assets/thoughts.css" media="print" onload="this.media='all';document.documentElement.dataset.thoughtsStylesReady='true'">
     <script>
-        if (document.documentElement.dataset.initialWorkspace === 'thoughts') {
-            document.getElementById('thoughts-stylesheet').media = 'all';
-        }
+        (function () {
+            var thoughtsLink = document.getElementById('thoughts-stylesheet');
+            if (!thoughtsLink) return;
+            if (document.documentElement.dataset.initialWorkspace === 'thoughts') {
+                thoughtsLink.media = 'all';
+            }
+            if (thoughtsLink.sheet) {
+                thoughtsLink.media = 'all';
+                document.documentElement.dataset.thoughtsStylesReady = 'true';
+            }
+        })();
     </script>
     <noscript><link rel="stylesheet" href="Assets/thoughts.css"></noscript>
-    <link id="today-drafts-stylesheet" rel="stylesheet" href="Assets/today-drafts.css" media="print" onload="this.media='all'">
+    <link id="today-drafts-stylesheet" rel="stylesheet" href="Assets/today-drafts.css" media="print" onload="this.media='all';document.documentElement.dataset.todayDraftsStylesReady='true'">
     <script>
-        if (document.documentElement.dataset.initialWorkspace === 'today') {
-            document.getElementById('today-drafts-stylesheet').media = 'all';
-        }
+        (function () {
+            var todayLink = document.getElementById('today-drafts-stylesheet');
+            if (!todayLink) return;
+            if (document.documentElement.dataset.initialWorkspace === 'today') {
+                todayLink.media = 'all';
+                setTimeout(function () {
+                    document.documentElement.dataset.todayDraftsStylesReady = 'true';
+                }, 1200);
+            }
+            if (todayLink.sheet) {
+                todayLink.media = 'all';
+                document.documentElement.dataset.todayDraftsStylesReady = 'true';
+            }
+        })();
     </script>
     <noscript><link rel="stylesheet" href="Assets/today-drafts.css"></noscript>
     <link rel="stylesheet" href="Assets/ios-theme.css">

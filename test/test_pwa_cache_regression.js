@@ -75,8 +75,9 @@ assert(
 );
 assert(
     serviceWorker.includes('NAVIGATION_NETWORK_TIMEOUT = 600') &&
+    serviceWorker.includes('EXPLICIT_RELOAD_NETWORK_TIMEOUT = 4000') &&
     serviceWorker.includes('STATIC_NETWORK_TIMEOUT = 450'),
-    'service worker should use short cached-fallback windows for warm PWA starts'
+    'service worker should keep short cached-fallback windows for warm PWA starts while giving explicit reloads enough time for fresh HTML'
 );
 assert(
     serviceWorker.includes('getCacheState') &&
@@ -310,6 +311,12 @@ assert(
     themeScriptPos > 0 && workspaceScriptPos > 0 &&
     themeScriptPos < firstStylesheetPos && workspaceScriptPos < firstStylesheetPos,
     'index.html 的主题与工作区初始化内联脚本必须排在首个 <link rel="stylesheet"> 之前，防止外部样式表阻塞暗色首帧'
+);
+const stylesCssSource = fs.readFileSync(path.join(root, 'public', 'Assets', 'styles.css'), 'utf8');
+assert(
+    indexHtml.includes("document.documentElement.dataset.todayDraftsStylesReady='true'") &&
+    stylesCssSource.includes('html:not([data-today-drafts-styles-ready]) #today-drafts-view'),
+    'index.html 与 styles.css 必须为即时草稿样式提供与 thoughts 相同的 styles-ready 显隐门禁，防止弱网/部署瞬间的无样式闪烁或样式丢失'
 );
 assert(
     indexHtml.includes('bootEditor.dataset.prehydratedNotepadId = selected.id') &&

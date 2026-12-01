@@ -94,19 +94,28 @@ import { registerResultType } from './managers/command-search/result-type-regist
         return Boolean(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable));
     };
     const applyViewportHeight = () => {
+        const scale = Number(vv.scale || 1);
         const curWidth = Math.round(vv.width || window.innerWidth || 0);
         const curVvh = Math.round(vv.height || 0);
         const curInnerHeight = Math.round(window.innerHeight || 0);
+        const vkHeight = Math.round(Number(window.navigator?.virtualKeyboard?.boundingRect?.height || 0));
         if (Math.abs(curWidth - baselineWidth) > 24) {
             baselineWidth = curWidth;
             baselineHeight = Math.max(curInnerHeight, curVvh);
         } else if (!isEditableFocused() || Math.max(curInnerHeight, curVvh) > baselineHeight) {
-            baselineHeight = Math.max(baselineHeight, curInnerHeight, curVvh);
+            baselineHeight = Math.max(curInnerHeight, curVvh);
+        } else if (vkHeight === 0 && Math.abs(curInnerHeight - curVvh) <= 24 && (baselineHeight - curVvh) <= 150) {
+            // 移动端系统返回收起键盘不一定会 blur；若之前工具栏显隐推高了 baselineHeight，
+            // 视觉与布局视口差归零时重校基准，避免 html.keyboard-open 卡死隐藏悬浮按钮。
+            baselineHeight = Math.max(curInnerHeight, curVvh);
         }
-        const rawDelta = Math.max(
-            curInnerHeight - curVvh,
-            isEditableFocused() ? baselineHeight - curVvh : 0
-        );
+        const rawDelta = scale > 1.05
+            ? 0
+            : Math.max(
+                vkHeight,
+                curInnerHeight - curVvh,
+                isEditableFocused() ? baselineHeight - curVvh : 0
+            );
         const keyboardOpen = rawDelta > 120;
         const keyboardHeight = keyboardOpen ? Math.max(0, Math.round(rawDelta)) : 0;
         document.documentElement.style.setProperty('--dumbpad-vvh', `${curVvh}px`);
@@ -116,6 +125,13 @@ import { registerResultType } from './managers/command-search/result-type-regist
     vv.addEventListener('resize', applyViewportHeight);
     vv.addEventListener('scroll', applyViewportHeight);
     window.addEventListener('resize', applyViewportHeight);
+    window.addEventListener('pageshow', applyViewportHeight);
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+            baselineHeight = Math.max(Math.round(window.innerHeight || 0), Math.round(vv.height || 0));
+            applyViewportHeight();
+        }
+    });
     document.addEventListener('focusin', () => setTimeout(applyViewportHeight, 60), true);
     document.addEventListener('focusout', () => setTimeout(applyViewportHeight, 80), true);
     applyViewportHeight();
@@ -1307,7 +1323,14 @@ document.addEventListener('DOMContentLoaded', async () => {
             return await fetch(url, options); 
         } catch (error) {
             console.warn(error);
-            if (!silent) toaster.show(error?.message || String(error), "error", true);
+            const isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+            if (!silent && !isHidden) {
+                const rawMsg = error?.message || String(error);
+                const friendlyMsg = /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?)$/i.test(rawMsg.trim())
+                    ? '网络连接中断，请检查网络后重试'
+                    : rawMsg;
+                toaster.show(friendlyMsg, "error", false, 3200);
+            }
             throw error;
         }
     }
@@ -2041,7 +2064,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ theme: resolvedTheme, appearance }),
-            });
+            }, { silent: true });
         } catch (_err) {
             // Best-effort sync for external share views; never block local UI or share copy.
         }
@@ -2369,7 +2392,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             while (cursor < ids.length && runId === notePrefetchRun) {
                 const id = ids[cursor++];
                 try {
-                    const data = await fetchNoteData(id);
+                    const data = await fetchNoteData(id, { silent: true });
                     const existing = getCachedNote(id);
                     if (!existing?.dirty) {
                         cacheSyncedNote(id, data.content || '', { version: data.version });
@@ -3667,9 +3690,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         notepadIdToRename = id;
         renameInput.value = notepad.name;
         
-        // Auto-close sidebar
-        document.getElementById('sidebar-left')?.classList.remove('visible');
-        document.getElementById('sidebar-overlay')?.classList.remove('visible');
+        // Auto-close sidebar cleanly (must clear body.mobile-sidebar-open too)
+        closeMobileSidebar();
         
         showModal(renameModal, renameInput);
     }
@@ -3983,7 +4005,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 headers: { 'Content-Type': 'application/json' },
                 body: payloadText,
                 keepalive,
-            });
+            }, { silent: true });
             const result = await response.json().catch(() => ({}));
             if (!response?.ok) {
                 throw Object.assign(new Error(result?.error || `Save failed (${response?.status || 'network'})`), {
@@ -4005,8 +4027,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (showStatus) {
                 if (isAutoSave && savedContentStillCurrent) {
                     const settings = settingsManager.getSettings();
-                    toaster.show('Saved', 'success', false, settings.saveStatusMessageInterval); 
-                } else if (!isAutoSave && savedContentStillCurrent) toaster.show('Saved');
+                    toaster.show('已自动保存', 'success', false, settings.saveStatusMessageInterval);
+                } else if (!isAutoSave && savedContentStillCurrent) {
+                    toaster.show('已保存', 'success', false, 1600);
+                }
             }
             if (savedContentStillCurrent) {
                 hasUnsavedChanges = false;
@@ -4030,7 +4054,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const remoteVersion = Number(err?.payload?.currentVersion);
                 confirmRemoteNoteVersion(targetNotepadId, remoteVersion);
                 try {
-                    const remoteNote = await fetchNoteData(targetNotepadId);
+                    const remoteNote = await fetchNoteData(targetNotepadId, { silent: true });
                     // Read live editor text AFTER the RTT so continuous typing during
                     // 409 recovery never trips an outdated currentContent equality guard.
                     const latestLocal = currentNotepadId === targetNotepadId ? editor.value : content;
@@ -4111,8 +4135,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }, 1200 * (retryCount + 1));
             }
             setStartupSyncStatus('error', '保存失败，本地已保留');
-            if (!isAutoSave || retryCount >= 3) {
-                toaster.show('Error saving', 'error', false, 3000);
+            const isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+            if ((!isAutoSave || retryCount >= 3) && !isHidden) {
+                toaster.show('保存失败，已在本地保留', 'error', false, 3000);
             }
             return false;
         }
@@ -4553,9 +4578,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         
         notepadIdToDelete = id;
         
-        // Auto-close sidebar to prevent overlapping with modal
-        document.getElementById('sidebar-left')?.classList.remove('visible');
-        document.getElementById('sidebar-overlay')?.classList.remove('visible');
+        // Auto-close sidebar cleanly to prevent overlapping with modal or leaving mobile-sidebar-open stuck
+        closeMobileSidebar();
 
         const messageEl = deleteModal.querySelector('.modal-message');
         if (messageEl) messageEl.textContent = `确定将 '${notepad.name}' 移入垃圾桶吗？之后可以在设置里恢复。`;
@@ -4574,7 +4598,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             ? (currentNotepads[0]?.id || 'default')
             : currentNotepadId;
         currentNotepadId = nextNotepadId;
-        deleteModal.classList.remove('visible');
+        hideModal(deleteModal);
         notepadIdToDelete = null;
         renderNotepadLists(nextNotepadId);
         if (previousNotepadId === id && findNotepadByIdOrName(currentNotepads, nextNotepadId)) {
@@ -4591,7 +4615,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             if (notepad) wsClient.sendUpdate('notepad_change', { action: 'delete', notepadId: id, notepadName: notepad.name });
             removeRenderedSnapshot(id);
-            toaster.show('已移入垃圾桶');
+            toaster.show('已移入垃圾桶', 'success', false, 1600);
         } catch (err) {
             console.error('Error deleting notepad:', err);
             currentNotepads = previousNotepads;
@@ -5039,8 +5063,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (printNotepadHeaderBtn) printNotepadHeaderBtn.addEventListener('click', printNotepad);
         if (newNotepadSidebarBtn) newNotepadSidebarBtn.addEventListener('click', () => {
             createNotepad();
-            document.getElementById('sidebar-left').classList.remove('visible');
-            document.getElementById('sidebar-overlay')?.classList.remove('visible');
+            closeMobileSidebar();
         });
         if (renameNotepadBtn) {
             renameNotepadBtn.addEventListener('click', () => {
@@ -5050,7 +5073,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         renameConfirm.addEventListener('click', renameNotepad);
         renameCancel.addEventListener('click', () => hideModal(renameModal));
         if (deleteNotepadBtn) {
-            deleteNotepadBtn.addEventListener('click', () => showModal(deleteModal, deleteCancel));
+            deleteNotepadBtn.addEventListener('click', () => deleteNotepad());
         }
         deleteConfirm.addEventListener('click', doDeleteNotepad);
         deleteCancel.addEventListener('click', () => hideModal(deleteModal));
@@ -5144,7 +5167,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const saved = settingsManager.saveSettings();
             if (currentNotepadId) removeRenderedSnapshot(currentNotepadId);
             setTimeout(() => { persistCurrentRenderedSnapshot(); }, 250);
-            hideModal(settingsModal, 'Settings Saved');
+            hideModal(settingsModal, '设置已保存');
             void syncShareThemeToServer(currentTheme, saved?.appearance);
         });
         if (settingsReset) settingsReset.addEventListener('click', () => {
@@ -5152,7 +5175,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             settingsManager.loadSettings();
             if (currentNotepadId) removeRenderedSnapshot(currentNotepadId);
             setTimeout(() => { persistCurrentRenderedSnapshot(); }, 250);
-            toaster.show('Settings reset', 'success');
+            toaster.show('已恢复默认设置', 'success');
             void syncShareThemeToServer(currentTheme, resetSettings?.appearance);
         });
         if (settingsRetryLocalSync) settingsRetryLocalSync.addEventListener('click', retryCurrentLocalSync);
@@ -5367,7 +5390,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                 clipboardImportCoordinator?.open({ readClipboard: true });
                 return;
             }
-            if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); saveNotes(editor.value); }
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+                e.preventDefault();
+                editorInstance?.flushPendingInput?.();
+                clearTimeout(saveTimeout);
+                saveTimeout = null;
+                saveNotes(editor.value, false, true);
+            }
             if ((e.ctrlKey || e.metaKey) && e.altKey && e.key === 'ArrowDown') { e.preventDefault(); selectNextNotepad(true); }
             if ((e.ctrlKey || e.metaKey) && e.altKey && e.key === 'ArrowUp') { e.preventDefault(); selectNextNotepad(false); }
             if (e.altKey && e.key.toLowerCase() === 'r') {

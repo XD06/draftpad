@@ -478,6 +478,28 @@ async function main() {
         check('desktop mouse settle keeps focus without inputmode=none',
             document.activeElement === mobileRoot && mobileRoot.getAttribute('inputmode') === null);
 
+        // 10i) NodeSelection / 失焦后残留 ProseMirror-hideselection 必须自愈清理；纯滑动 pointercancel 不得阻止紧接着的轻点唤起键盘
+        mobileRoot.classList.add('ProseMirror-hideselection');
+        mobileView.dispatch(mobileView.state.tr.setSelection(TextSelection.create(mobileView.state.doc, 1)));
+        check('transaction update clears stale ProseMirror-hideselection for visible TextSelection',
+            mobileRoot.classList.contains('ProseMirror-hideselection') === false);
+
+        mobileRoot.classList.add('ProseMirror-hideselection');
+        focusEditorWithoutScroll(mobileView);
+        check('focusEditorWithoutScroll clears stale ProseMirror-hideselection',
+            mobileRoot.classList.contains('ProseMirror-hideselection') === false);
+
+        // 纯滑动触发 pointercancel（无范围选区）后立即轻点正文：必须放行 inputmode（允许唤起键盘）
+        sel.removeAllRanges();
+        plainPara.dispatchEvent(pointerEvent('pointerdown', { clientX: 20, clientY: 20, pointerType: 'touch' }));
+        plainPara.dispatchEvent(pointerEvent('pointercancel', { clientX: 20, clientY: 30, pointerType: 'touch' }));
+        plainPara.dispatchEvent(pointerEvent('pointerdown', { clientX: 20, clientY: 20, pointerType: 'touch' }));
+        plainPara.dispatchEvent(pointerEvent('pointerup', { clientX: 20, clientY: 20, pointerType: 'touch' }));
+        plainPara.dispatchEvent(pointerEvent('click', { clientX: 20, clientY: 20, pointerType: 'touch' }));
+        check('scroll pointercancel without range selection does not block subsequent tap unlock',
+            mobileRoot.getAttribute('inputmode') === null && mobileRoot.getAttribute('virtualkeyboardpolicy') === null,
+            `inputmode=${mobileRoot.getAttribute('inputmode')}`);
+
         mobileEditor.editor.destroy();
         mobileContainer.remove();
     } finally {

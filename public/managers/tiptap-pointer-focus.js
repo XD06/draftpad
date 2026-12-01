@@ -148,17 +148,39 @@ export function domHasRangeSelection(dom) {
     }
 }
 
+/** 选区可见（非 NodeSelection）时，清除可能因失焦或异步中断残留的 ProseMirror-hideselection 类。 */
+export function syncVisibleCaretState(view) {
+    const dom = view?.dom;
+    if (!dom?.classList) return;
+    const sel = view?.state?.selection;
+    if (sel && sel.visible !== false && dom.classList.contains('ProseMirror-hideselection')) {
+        dom.classList.remove('ProseMirror-hideselection');
+    }
+}
+
 /** 将残留的非空 ProseMirror TextSelection 折叠为起点空选区（不滚动、不夺焦）。 */
 export function collapseEditorTextSelection(view) {
     if (!view?.state?.selection || !view?.dispatch) return false;
     const { selection, doc } = view.state;
-    if (selection.empty) return false;
-    if (!(selection instanceof PM.state.TextSelection)) return false;
+    if (selection.empty) {
+        syncVisibleCaretState(view);
+        return false;
+    }
+    if (!(selection instanceof PM.state.TextSelection)) {
+        const clamped = Math.max(0, Math.min(selection.from, doc.content.size));
+        const collapsed = PM.state.TextSelection.near(doc.resolve(clamped), 1);
+        preserveViewportScroll(view, () => {
+            view.dispatch(view.state.tr.setSelection(collapsed).setMeta('addToHistory', false));
+        });
+        syncVisibleCaretState(view);
+        return true;
+    }
     const clamped = Math.max(0, Math.min(selection.from, doc.content.size));
     const collapsed = PM.state.TextSelection.near(doc.resolve(clamped), -1);
     preserveViewportScroll(view, () => {
         view.dispatch(view.state.tr.setSelection(collapsed).setMeta('addToHistory', false));
     });
+    syncVisibleCaretState(view);
     return true;
 }
 
@@ -176,6 +198,7 @@ export function focusEditorWithoutScroll(view) {
     const dom = view?.dom;
     if (!dom) return;
     unlockMobileInputMode(dom);
+    syncVisibleCaretState(view);
     try {
         if (typeof dom.focus === 'function') {
             dom.focus({ preventScroll: true });
@@ -190,6 +213,7 @@ export function focusEditorWithoutScroll(view) {
 /** 释放编辑器焦点（并在触屏/移动态写回 inputmode="none" 阻止软键盘弹出）。 */
 export function releaseEditorFocus(view, { clearDomSelection = false } = {}) {
     const dom = view?.dom;
+    syncVisibleCaretState(view);
     if (clearDomSelection && typeof window !== 'undefined' && typeof window.getSelection === 'function') {
         try {
             const sel = window.getSelection();
@@ -337,6 +361,7 @@ class PointerFocusGuardView {
                 lockMobileInputMode(editorView.dom);
             }
             this.lastSelectionDismissAt = 0;
+            this.lastLongPressAt = 0;
             // 普通文字区域或二次轻点编辑已标记文字：按下时不移除 inputmode="none"，
             // 保证长按划词期间不弹软键盘，只有短促单指轻点抬起才放开键盘。
             this.pendingPlainTextTap = {
@@ -394,12 +419,17 @@ class PointerFocusGuardView {
                 return;
             }
             unlockMobileInputMode(editorView.dom);
+            syncVisibleCaretState(editorView);
         };
 
         this.onPointerCancel = () => {
             this.pendingPlainTextTap = null;
             this.pendingSelectionDismiss = null;
-            this.lastLongPressAt = Date.now();
+            // 移动端正常滑动触发的 pointercancel 若无文本选区，不应写 lastLongPressAt：
+            // 否则滑屏后 800ms 内轻点正文会被 onClick 误伤（点不出输入法/光标）。
+            if (domHasRangeSelection(editorView.dom)) {
+                this.lastLongPressAt = Date.now();
+            }
         };
 
         this.onContextMenu = (event) => {
@@ -416,8 +446,10 @@ class PointerFocusGuardView {
         this.onClick = (event) => {
             if (!editorView.editable || !isTouchInteraction(editorView, event)) return;
             if (isTouchNoKeyboardTarget(event.target)) return;
+            syncVisibleCaretState(editorView);
             if (Date.now() - this.lastSelectionDismissAt < 800) {
                 this.lastSelectionDismissAt = 0;
+            this.lastLongPressAt = 0;
                 lockMobileInputMode(editorView.dom);
                 if (!domHasRangeSelection(editorView.dom)) {
                     collapseEditorTextSelection(editorView);
@@ -434,10 +466,12 @@ class PointerFocusGuardView {
             }
             if (!domHasRangeSelection(editorView.dom)) {
                 unlockMobileInputMode(editorView.dom);
+                syncVisibleCaretState(editorView);
             }
         };
 
         this.onFocus = () => {
+            syncVisibleCaretState(editorView);
             if (!editorView.editable || editorView.composing) return;
             if (!shouldLockMobileInputMode()) return;
             if (this.isKeyboardActive()) return;
@@ -540,6 +574,7 @@ class PointerFocusGuardView {
     }
 
     update(view) {
+        syncVisibleCaretState(view);
         if (!view.editable) {
             this.wasEditable = false;
             unlockMobileInputMode(view.dom);

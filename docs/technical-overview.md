@@ -207,8 +207,8 @@ Thought 关联面板里的“搜索并手动链接 Thought”使用 `/api/though
 PWA 缓存策略分为三层：
 
 - API 请求始终绕过 Service Worker 缓存，保证用户数据实时读取；`/s/` 公开分享路由复用 `preloadResponse` 或直接走网络 `fetch`，不走 600ms 壳超时与 `/index.html` 兜底，避免慢网移动端因回退 `/index.html`（其相对路径资源在 `/s/` 下 404）出现无样式壳页。
-- HTML 导航使用 network-first，仅根壳路径（`/`、`/index.html`）在离线或慢网时回退到缓存的 `index.html`。
-- JS/CSS/JSON 这类无 hash 的代码与样式资源使用 network-first，离线或慢网时回退缓存，避免普通刷新继续拿到旧样式或旧模块；图片、字体等稳定大资源仍使用 cache-first。
+- HTML 导航在默认冷启动与非强制刷新路径走 0ms SWR（同步返回缓存壳 + 后台重验并联动 SW/版本检查），用户显式刷新（`cache === 'reload' | 'no-cache'`）改用 `4000ms` network-first 超时窗口等待新版壳页，仅根壳路径（`/`、`/index.html`）在离线或超时时回退到缓存的 `index.html`。
+- JS/CSS/JSON 这类未携带 `?v=<sha1>` 哈希的静态资源保留 `450ms` network-first，携带 `?v=<sha1>` 的版本化资源走 0ms `cacheFirst`；懒加载工作区样式（`#thoughts-stylesheet` 与 `#today-drafts-stylesheet`）均配备 `styles-ready` 显隐门禁，即时草稿侧额外内置失效自愈重载以防止部署/弱网 504 导致无样式纯文本或跳变。
 
 Service Worker 的核心缓存包含入口页面、主 JS/CSS、Thought 拆分模块和被 SW 控制页引用的图标（由 `test_pwa_cache_regression.js` 递归遍历 `/app.js` 与 `/tiptap-editor.js` 的 ES module 依赖树断言 100% 覆盖）。`CURRENT_CACHE_NAME` 在顶层即由 `getCacheName(APP_VERSION)` 初始化，保证 SW 空闲挂起后被 `fetch` 事件直接唤醒时不会退回硬编码的 `DUMBPAD_CACHE_1.0.0`；`installNewCache` 在单条核心资源拉取失败时先从旧缓存桶兜底复用，并在清理旧缓存前继承已缓存的 `/vendor/`、`/font/` 不可变运行时。Tiptap bundle（`/vendor/tiptap/tiptap.bundle.js`）、`tiptap-editor.js` 与字体等大型可选资源不进安装预缓存（`WARM_ASSETS` 刻意留空，由 `test_pwa_cache_regression.js` 钉住），首屏靠 index.html 的 preload/modulepreload（含 `/vendor/vditor/index.css`）并行拉取，之后由运行时静态缓存按首次使用落缓存，避免安装期下载大文件。缓存名指纹（`scripts/build-version.js`）把 `public/` 全目录的 `路径:size:mtime` 与 `package.json`/`package-lock.json` 算成 sha1，但**排除启动时重写的 `Assets/manifest.json` 与 `Assets/asset-manifest.json`**——`writeFileSync` 每次都刷新 mtime，计入指纹会让每次服务重启都换缓存名，所有客户端因此重下整套预缓存并弹一条假的「新版本可用」；生成器自身也改用 `writeFileIfChanged` 仅在内容变化时写盘。
 

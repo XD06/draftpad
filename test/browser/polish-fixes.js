@@ -463,6 +463,129 @@ async function main() {
         assert(Math.abs(returnedScrollState.offset - savedScrollState.offset) <= 3,
             `anchored scroll drifted after rewrap switch: saved=${JSON.stringify(savedScrollState)}, returned=${JSON.stringify(returnedScrollState)}`);
 
+        /* --- 7. 移动端 390×844：即时草稿样式就绪、侧栏新建不隐藏悬浮栏、删除按钮接线、caret 自愈 --- */
+        const mobileContext = await browser.newContext({
+            viewport: { width: 390, height: 844 },
+            hasTouch: true,
+            isMobile: true,
+        });
+        const mobilePage = await mobileContext.newPage();
+        mobilePage.on('pageerror', (err) => pageErrors.push(`mobile: ${err.message}`));
+        await mobilePage.goto(`${baseUrl}/#today`, { waitUntil: 'domcontentloaded' });
+        await mobilePage.waitForSelector('#today-drafts-view .today-drafts-sheet', { state: 'visible', timeout: 15000 });
+        const todayStylesState = await mobilePage.evaluate(() => {
+            const sheet = document.querySelector('#today-drafts-view .today-drafts-sheet');
+            const style = sheet ? getComputedStyle(sheet) : null;
+            return {
+                ready: document.documentElement.dataset.todayDraftsStylesReady,
+                visibility: style?.visibility,
+                borderRadius: style?.borderRadius,
+                minHeight: parseFloat(style?.minHeight || '0'),
+            };
+        });
+        assert.equal(todayStylesState.ready, 'true', 'mobile #today must resolve todayDraftsStylesReady=true');
+        assert.equal(todayStylesState.visibility, 'visible', 'mobile #today sheet must become visible once styles ready');
+        assert(parseFloat(todayStylesState.borderRadius || '0') > 0 && todayStylesState.minHeight >= 300,
+            `today-drafts.css must be applied (${JSON.stringify(todayStylesState)})`);
+
+        await mobilePage.fill('#today-drafts-input', '移动端即时草稿 Toast 验证');
+        await mobilePage.click('#today-drafts-submit');
+        await mobilePage.waitForFunction(
+            () => [...document.querySelectorAll('#toast-container .toast')].some((el) => el.textContent.includes('已保存草稿')),
+            null,
+            { timeout: 5000 }
+        );
+
+        await mobilePage.goto(`${baseUrl}/#editor`, { waitUntil: 'domcontentloaded' });
+        await mobilePage.waitForSelector('#hybrid-editor .tiptap', { timeout: 20000 });
+        await mobilePage.waitForFunction(
+            () => document.documentElement.dataset.appReady === 'true',
+            null,
+            { timeout: 15000 }
+        );
+
+        await mobilePage.click('#mobile-menu-toggle');
+        await mobilePage.waitForFunction(() => document.body.classList.contains('mobile-sidebar-open'), null, { timeout: 5000 });
+        await mobilePage.evaluate(() => {
+            const btn = document.querySelector('#directory-tree .item-rename-btn[data-id="note-second"]');
+            const wrapper = btn?.closest('.sidebar-item-wrapper');
+            wrapper?.classList.add('show-actions');
+        });
+        await mobilePage.click('#directory-tree .item-rename-btn[data-id="note-second"]');
+        await mobilePage.waitForSelector('#rename-modal.visible', { timeout: 5000 });
+        await mobilePage.click('#rename-cancel');
+        await mobilePage.waitForFunction(() => {
+            const fab = document.querySelector('.floating-actions');
+            return !document.body.classList.contains('mobile-sidebar-open')
+                && parseFloat(getComputedStyle(fab).opacity) >= 0.99;
+        }, null, { timeout: 3000 });
+        const mobileFabAfterSidebarRename = await mobilePage.evaluate(() => {
+            const fab = document.querySelector('.floating-actions');
+            const style = fab ? getComputedStyle(fab) : null;
+            return {
+                sidebarOpenClass: document.body.classList.contains('mobile-sidebar-open'),
+                opacity: style?.opacity,
+                pointerEvents: style?.pointerEvents,
+            };
+        });
+        assert.equal(mobileFabAfterSidebarRename.sidebarOpenClass, false,
+            'renaming notepad from mobile sidebar must clear body.mobile-sidebar-open');
+        assert(parseFloat(mobileFabAfterSidebarRename.opacity) >= 0.99,
+            `floating actions must stay visible after sidebar rename (got ${mobileFabAfterSidebarRename.opacity})`);
+        assert.notEqual(mobileFabAfterSidebarRename.pointerEvents, 'none');
+
+        await mobilePage.evaluate(() => {
+            document.querySelector('#hybrid-editor .tiptap')?.classList.add('ProseMirror-hideselection');
+        });
+        await mobilePage.tap('#hybrid-editor .tiptap p');
+        await mobilePage.waitForTimeout(120);
+        const mobileCaretCheck = await mobilePage.evaluate(() => {
+            const tm = document.querySelector('#hybrid-editor .tiptap');
+            return {
+                hasHideSelection: tm?.classList.contains('ProseMirror-hideselection'),
+                inputmode: tm?.getAttribute('inputmode') ?? null,
+                caretColor: tm ? getComputedStyle(tm).caretColor : '',
+            };
+        });
+        assert.equal(mobileCaretCheck.hasHideSelection, false, 'stale ProseMirror-hideselection must clear on mobile tap/focus');
+        assert.equal(mobileCaretCheck.inputmode, null, 'plain tap must unlock inputmode=none for mobile keyboard');
+        assert.notEqual(mobileCaretCheck.caretColor, 'rgba(0, 0, 0, 0)', 'caret-color must never stay transparent after recovery');
+        await mobilePage.evaluate(() => document.querySelector('#hybrid-editor .tiptap')?.blur?.());
+
+        await mobilePage.click('#mobile-menu-toggle');
+        await mobilePage.waitForFunction(() => document.body.classList.contains('mobile-sidebar-open'), null, { timeout: 5000 });
+        await mobilePage.evaluate(() => {
+            const btn = document.querySelector('#directory-tree .item-delete-btn[data-id="note-second"]');
+            const wrapper = btn?.closest('.sidebar-item-wrapper');
+            wrapper?.classList.add('show-actions');
+        });
+        await mobilePage.click('#directory-tree .item-delete-btn[data-id="note-second"]');
+        await mobilePage.waitForSelector('#delete-modal.visible', { timeout: 5000 });
+        await mobilePage.click('#delete-confirm');
+        await mobilePage.waitForFunction(
+            () => [...document.querySelectorAll('#toast-container .toast')].some((el) => el.textContent.includes('已移入垃圾桶')),
+            null,
+            { timeout: 5000 }
+        );
+        await mobilePage.waitForFunction(() => {
+            const fab = document.querySelector('.floating-actions');
+            return !document.body.classList.contains('mobile-sidebar-open')
+                && parseFloat(getComputedStyle(fab).opacity) >= 0.99;
+        }, null, { timeout: 3000 });
+        const mobileFabAfterSidebarDelete = await mobilePage.evaluate(() => {
+            const fab = document.querySelector('.floating-actions');
+            const style = fab ? getComputedStyle(fab) : null;
+            return {
+                sidebarOpenClass: document.body.classList.contains('mobile-sidebar-open'),
+                opacity: style?.opacity,
+            };
+        });
+        assert.equal(mobileFabAfterSidebarDelete.sidebarOpenClass, false,
+            'deleting notepad from mobile sidebar must clear body.mobile-sidebar-open');
+        assert(parseFloat(mobileFabAfterSidebarDelete.opacity) >= 0.99,
+            `floating actions must stay visible after sidebar delete (got ${mobileFabAfterSidebarDelete.opacity})`);
+        await mobileContext.close();
+
         assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join('; ')}`);
         console.log('Polish fixes real Chrome regression passed (100%)');
     } finally {

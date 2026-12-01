@@ -759,6 +759,7 @@ class ArticleImageInteractionView {
             this.view.dispatch(this.view.state.tr.delete(pos, pos + node.nodeSize));
         });
         settleEditorFocusAfterAction(this.view, { keepFocusOnDesktop: true, clearDomSelection: true });
+        window.toaster?.show?.('已删除图片', 'info', false, 1500);
     }
 
     async renameImage() {
@@ -817,6 +818,7 @@ class ArticleImageInteractionView {
                 targetNode = atOld;
             }
         }
+        let didRename = false;
         if (targetNode && targetNode.attrs.alt !== nextName) {
             preserveViewportScroll(this.view, () => {
                 this.view.dispatch(this.view.state.tr.setNodeMarkup(targetPos, undefined, {
@@ -824,8 +826,12 @@ class ArticleImageInteractionView {
                     alt: nextName,
                 }));
             });
+            didRename = true;
         }
         settleEditorFocusAfterAction(this.view, { keepFocusOnDesktop: true, clearDomSelection: true });
+        if (didRename || nextName !== currentName) {
+            window.toaster?.show?.('图片已重命名', 'success', false, 1600);
+        }
     }
 
     /* ---------------- 阅读模式 lightbox ---------------- */
@@ -1127,6 +1133,7 @@ class ArticleImageInteractionView {
             this.view.dispatch(this.view.state.tr.delete(range.from, range.to));
         });
         settleEditorFocusAfterAction(this.view, { keepFocusOnDesktop: true, clearDomSelection: true, event });
+        window.toaster?.show?.('已删除附件', 'info', false, 1500);
     }
 
     async renameFileLink() {
@@ -1216,6 +1223,7 @@ class ArticleImageInteractionView {
                 articleFileClass: cat.id,
             });
             const currentText = state.doc.textBetween(targetRange.from, targetRange.to);
+            let didRename = false;
             if (currentText !== nextLabel || existingMark.attrs.title !== nextTitle) {
                 preserveViewportScroll(this.view, () => {
                     const tr = state.tr.replaceWith(
@@ -1225,7 +1233,13 @@ class ArticleImageInteractionView {
                     );
                     this.view.dispatch(tr);
                 });
+                didRename = true;
             }
+            settleEditorFocusAfterAction(this.view, { keepFocusOnDesktop: true, clearDomSelection: true });
+            if (didRename || finalName !== desc.name) {
+                window.toaster?.show?.('附件已重命名', 'success', false, 1600);
+            }
+            return;
         }
         settleEditorFocusAfterAction(this.view, { keepFocusOnDesktop: true, clearDomSelection: true });
     }

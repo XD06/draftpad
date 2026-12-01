@@ -119,6 +119,9 @@ export class InstantDraftsManager {
         this.menuAnchorId = null;
         this.flipFrameBudget = 0;
         this.flipSlowFrames = 0;
+        this._waitingStylesheetLoad = false;
+        this._retriedStylesheetHref = '';
+        this.ensureStylesheetReady();
         this.bindEvents();
         window.addEventListener('instant_drafts_update', event => this.handleSocketUpdate(event.detail || {}));
         // 移动端切后台/来电/切应用时浏览器可以吞掉 pointerup：翻页图层会卡在
@@ -212,7 +215,8 @@ export class InstantDraftsManager {
                 this.input?.focus();
                 return;
             }
-            this.add(value);
+            const created = this.add(value);
+            if (created) this.toaster?.show('已保存草稿', 'success', false, 1400);
         });
         this.list?.addEventListener('click', event => {
             if (event.target.closest('[data-today-draft-link]')) return;
@@ -308,13 +312,16 @@ export class InstantDraftsManager {
             // 链接点不动。先让 click 完成，再在独立任务里收尾。
             const draftId = row.dataset.todayDraftId;
             const value = input.value;
+            const initialText = input.dataset.initialText ?? value;
             setTimeout(() => {
                 if (this.isRendering) return;
                 if (!value.trim()) {
                     this.remove(draftId);
+                    if (initialText.trim()) this.toaster?.show('已删除草稿', 'info', false, 1400);
                     return;
                 }
                 this.render({ force: true });
+                if (value !== initialText) this.toaster?.show('已保存修改', 'success', false, 1400);
             }, 0);
         });
         this.bindPagerFlipActions();
@@ -638,6 +645,7 @@ pagerBox() {
             : true;
         if (!confirmed) return false;
         this.remove(id);
+        this.toaster?.show('已删除草稿', 'success', false, 1600);
         return true;
     }
 
@@ -1122,8 +1130,75 @@ pagerBox() {
         this.base?.classList.toggle('is-history', !isToday);
     }
 
+    ensureStylesheetReady() {
+        if (typeof document === 'undefined' || !document.documentElement) return;
+        const root = document.documentElement;
+        const link = document.getElementById('today-drafts-stylesheet');
+        if (!link) {
+            root.dataset.todayDraftsStylesReady = 'true';
+            return;
+        }
+        if (link.media !== 'all') link.media = 'all';
+        if (link.sheet) {
+            root.dataset.todayDraftsStylesReady = 'true';
+            return;
+        }
+        const markReadyAndRerender = () => {
+            this._waitingStylesheetLoad = false;
+            root.dataset.todayDraftsStylesReady = 'true';
+            this.invalidateLineMeasurements();
+            if (this.isActive) this.render({ force: true });
+        };
+        const retryStylesheetLoad = () => {
+            const rawHref = link.getAttribute('href') || 'Assets/today-drafts.css';
+            if (!rawHref || this._retriedStylesheetHref === rawHref) {
+                root.dataset.todayDraftsStylesReady = 'true';
+                return;
+            }
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                root.dataset.todayDraftsStylesReady = 'true';
+                return;
+            }
+            this._retriedStylesheetHref = rawHref;
+            const cleanBase = rawHref.replace(/([?&])retry=\d+/g, '$1').replace(/[?&]$/, '');
+            const retryUrl = `${cleanBase}${cleanBase.includes('?') ? '&' : '?'}retry=${Date.now()}`;
+            const replacement = document.createElement('link');
+            replacement.id = 'today-drafts-stylesheet';
+            replacement.rel = 'stylesheet';
+            replacement.media = 'all';
+            replacement.href = retryUrl;
+            replacement.addEventListener('load', markReadyAndRerender, { once: true });
+            replacement.addEventListener('error', () => {
+                root.dataset.todayDraftsStylesReady = 'true';
+            }, { once: true });
+            if (link.parentNode) {
+                link.parentNode.replaceChild(replacement, link);
+            } else {
+                document.head?.appendChild(replacement);
+            }
+            setTimeout(() => {
+                root.dataset.todayDraftsStylesReady = 'true';
+            }, 1200);
+        };
+        if (!this._waitingStylesheetLoad) {
+            this._waitingStylesheetLoad = true;
+            link.addEventListener('load', markReadyAndRerender, { once: true });
+            link.addEventListener('error', retryStylesheetLoad, { once: true });
+        }
+        setTimeout(() => {
+            const currentLink = document.getElementById('today-drafts-stylesheet');
+            if (!currentLink || currentLink.sheet) {
+                if (root.dataset.todayDraftsStylesReady !== 'true') markReadyAndRerender();
+                return;
+            }
+            if (this.isActive) retryStylesheetLoad();
+            else root.dataset.todayDraftsStylesReady = 'true';
+        }, 600);
+    }
+
     activate() {
         this.isActive = true;
+        this.ensureStylesheetReady();
         void this.refreshWindowDrafts();
         this.toggleButton?.classList.add('active');
         this.scheduleDayBoundary();
@@ -1250,7 +1325,9 @@ pagerBox() {
     }
 
     addImportedText(text) {
-        return this.add(text);
+        const created = this.add(text);
+        if (created) this.toaster?.show('已保存草稿', 'success', false, 1600);
+        return created;
     }
 
     // 历史页菜单「加入今日」：把同一行文本复制成一条今天的草稿，原记录留在历史日。
@@ -1501,6 +1578,7 @@ pagerBox() {
         return {
             id: row.dataset.todayDraftId,
             value: input.value,
+            initialText: input.dataset.initialText ?? input.value,
             selectionStart: input.selectionStart,
             selectionEnd: input.selectionEnd,
             selectionDirection: input.selectionDirection
@@ -1514,6 +1592,7 @@ pagerBox() {
         const input = this.beginEditingDraft(row, { focus: false });
         if (!input) return;
         input.value = state.value;
+        if (state.initialText !== undefined) input.dataset.initialText = state.initialText;
         input.style.height = 'auto';
         input.style.height = `${Math.max(44, input.scrollHeight)}px`;
         try {
@@ -1544,6 +1623,7 @@ pagerBox() {
         editor.rows = 1;
         editor.dataset.todayDraftText = '';
         editor.value = item?.text || '';
+        editor.dataset.initialText = editor.value;
         editor.setAttribute('aria-label', '草稿内容');
         editor.autocomplete = 'off';
         display.replaceWith(editor);

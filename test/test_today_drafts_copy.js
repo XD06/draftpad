@@ -333,6 +333,7 @@ async function run() {
     // ---- 8. 输入行内提交按钮：输入后高亮 .has-value，提交清空并新增 ----
     const form = document.getElementById('today-drafts-form');
     const input = document.getElementById('today-drafts-input');
+    toastCalls.length = 0;
     input.value = '通过行内按钮提交的新草稿';
     input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     assert.strictEqual(form.classList.contains('has-value'), true, 'inputting text activates .has-value state');
@@ -340,6 +341,25 @@ async function run() {
     assert(manager.items.some(item => item.text === '通过行内按钮提交的新草稿'), 'submitting form creates the draft');
     assert.strictEqual(input.value, '', 'submitting clears the composer');
     assert.strictEqual(form.classList.contains('has-value'), false, 'submitting clears .has-value');
+    assert(toastCalls.some(([message]) => message === '已保存草稿'), 'submitting form must surface a save toast');
+
+    // ---- 8b. 行内编辑失焦保存与删除操作需触发 toast ----
+    const createdItem = manager.items.find(item => item.text === '通过行内按钮提交的新草稿');
+    const createdDisplay = manager.list.querySelector(`[data-today-draft-id="${createdItem.id}"] [data-today-draft-text-display]`);
+    createdDisplay.click();
+    const createdEditor = manager.list.querySelector(`[data-today-draft-id="${createdItem.id}"] [data-today-draft-text]`);
+    createdEditor.value = '已修改的即时草稿正文';
+    createdEditor.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    toastCalls.length = 0;
+    createdEditor.blur();
+    createdEditor.dispatchEvent(new dom.window.Event('focusout', { bubbles: true }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert(toastCalls.some(([message]) => message === '已保存修改'), 'blurring a modified draft must surface a save toast');
+
+    toastCalls.length = 0;
+    await manager.confirmRemoveDraft(createdItem.id);
+    assert(!manager.items.some(item => item.id === createdItem.id), 'confirmRemoveDraft must delete the draft');
+    assert(toastCalls.some(([message]) => message === '已删除草稿'), 'confirmRemoveDraft must surface a delete toast');
 
     // ---- 9. 历史只读归档抽屉：失败重试、检索筛选、复制与保留状态加入今日 ----
     const archBtn = document.getElementById('today-drafts-archive-btn');

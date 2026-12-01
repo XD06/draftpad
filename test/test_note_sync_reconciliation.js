@@ -216,6 +216,28 @@ async function run() {
     knownUpdate.dom.window.close();
 
     console.log('Note reconciliation: cache isolation, version display, refresh, dirty protection, deduplication, retry and switching passed');
+    // Verify background hidden-document fetch errors do not emit toasts, and mobile sidebar / delete wiring invariants hold
+    const bgFetchTest = harness();
+    bgFetchTest.context.document = { visibilityState: 'hidden' };
+    let bgErr = null;
+    bgFetchTest.context.fetch = async () => { throw new TypeError('Failed to fetch'); };
+    try {
+        await bgFetchTest.context.fetchWithPin('/api/notes/note', { method: 'POST' }, { silent: false });
+    } catch (err) {
+        bgErr = err;
+    }
+    assert(bgErr && bgErr.message === 'Failed to fetch', 'hidden fetch still throws for caller retry logic');
+    assert.equal(bgFetchTest.toasts.length, 0, 'hidden document suppresses foreground error toast on Failed to fetch');
+    bgFetchTest.dom.window.close();
+
+    assert(
+        source.includes("deleteNotepadBtn.addEventListener('click', () => deleteNotepad());"),
+        'floating #delete-notepad button must call deleteNotepad() so notepadIdToDelete is set'
+    );
+    for (const fnMarker of ['async function renameNotepadById(', 'async function deleteNotepadById(', 'if (newNotepadSidebarBtn)']) {
+        const idx = source.indexOf(fnMarker);
+        assert(idx >= 0 && source.slice(idx, idx + 450).includes('closeMobileSidebar()'), `${fnMarker} must call closeMobileSidebar() so body.mobile-sidebar-open never gets stuck`);
+    }
 }
 
 run().catch(error => { console.error(error); process.exitCode = 1; });
