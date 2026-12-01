@@ -1411,17 +1411,8 @@ body.clipboard-import-open {
     height: 22px;
 }
 
-/* 「转为文章」是线框 + 三根横线的描边式图形，墨迹比同排的双方块/日历/灯泡
-   细一档：真机在 256px 渲染下沿中央竖列量到线宽 12px，邻居是 14~21px。
-   沿轮廓补一圈 currentColor 描边把它提到 16~17px（20px 实际尺寸约
-   0.94px → 1.29px），形状与尺寸都不变；14 是肉眼对比 0/6/10/14/18 后定的值。
-   这条必须压过共享 .sm-ic 的 stroke:none，所以补足三个基类前缀。 */
-.selection-menu.typora-selection-menu.today-draft-action-menu button[data-tdam-action="article"] .sm-ic {
-    stroke: currentColor;
-    stroke-width: 14;
-    stroke-linejoin: round;
-    stroke-linecap: round;
-}
+/* 「转为文章」卷轴图标的 25 单位光学描边已统一内置于 sm-sprite 的 <symbol id="sm-article">
+   与 index.html #rail-workspace-editor 自身，避免与外部 .sm-ic CSS 叠加双描边。 */
 
 @media (prefers-reduced-motion: reduce) {
     .selection-menu.typora-selection-menu.today-draft-action-menu {

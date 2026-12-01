@@ -8,6 +8,10 @@
 
 ### 新增 / 优化
 
+- **全局统一替换为卷轴式文章图标**：
+  - 将 [index.html](public/index.html) 左侧工作区竖轨入口 `#rail-workspace-editor` 与共享精灵 [selection-menu-icons.js](public/managers/selection-menu-icons.js) 的 `#sm-article`（即时草稿行操作菜单「转为文章」等共同引用）统一替换为新版卷轴文稿 SVG 图标，按 Chrome `getBBox()` 实测（`973.76 × 912.89`）以 `translate(39.65 38.20) scale(0.924250)` 居中归一化进 `900` 网格，清理底角零面积毛刺子路径并内嵌 `25` 单位 `paint-order: stroke fill` 光学描边与 `currentColor` 着色，使尺寸、视觉比重及线条粗细与同排 `#toggle-today-drafts` / `#toggle-thoughts` / `#toggle-plan` 保持一致；同时移除 [today-drafts.css](public/Assets/today-drafts.css) 中旧图标专属的 `stroke-width: 14` 覆盖。
+  - **回归**：同步更新 [test_today_drafts_action_menu.js](test/test_today_drafts_action_menu.js)，校验 `#rail-workspace-editor` 与 `#sm-article` 逐字同源且全仓无旧文章图标残留。
+
 - **移动端 / PWA 阅读模式顶部阅读进度条（`≤ 767px`）**：
   - **独立正文边界进度引擎**：新增 [reading-progress.js](public/managers/reading-progress.js)（纳入 [service-worker.js](public/service-worker.js) `CORE_ASSETS` 预缓存），由 `MobileReadingProgressController` 通过 `{ passive: true }` 监听 `scroll` / `resize` / `visualViewport` 与 `ResizeObserver` + `rAF` 合并驱动 `#reading-progress-bar`（`transform: scaleX(...)` 仅限移动端阅读文章态显示，桌面/平板、编辑态、源码态、Thoughts、即时草稿及空文章自动隐藏）。
   - **`contain` 进度口径与 Headroom 防跳变**：仅绑定当前显示态正文容器 `.reading-content`（兼容冷启动 0ms `#boot-preview-content` 与 Tiptap `#hybrid-editor .tiptap` 并排除 `.vditor-wysiwyg` 底留白与 `.article-meta` 页脚）；通过固定头部布局框静态偏移（`header.offsetTop + header.offsetHeight`，忽略 Headroom 隐藏时的 `translateY`）对齐 `0%` 基准线，保证向下滚动收起顶部胶囊期间零跳变、到达正文底沿精确 `100%` 并支持反向实时回退；短内容（`height <= viewportHeight`）默认隐藏，纯计算函数 `computeContainReadingProgress` 同步支持 `showShortContent` 按可见占比/完整/不可见兜底。
