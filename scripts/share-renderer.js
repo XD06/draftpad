@@ -84,6 +84,39 @@ function escapeHtml(str) {
         .replace(/'/g, '&#39;');
 }
 
+const SHARE_THEME_ALLOWLIST = Object.freeze({
+    accent: new Set(['default', 'blue', 'sage', 'plum', 'slate']),
+    drawColor: new Set(['default', 'cobalt', 'teal', 'amber', 'rose']),
+    highlightColor: new Set(['default', 'mint', 'sky', 'lavender', 'peach']),
+    annotationColor: new Set(['default', 'amber', 'indigo', 'berry', 'teal']),
+    calloutStyle: new Set(['default', 'tint', 'quote']),
+    headingStyle: new Set(['default', 'bookmark', 'section', 'underline', 'diamond']),
+    listStyle: new Set(['default', 'tinted', 'geometric', 'guide']),
+});
+
+function pickShareEnum(set, value) {
+    const key = typeof value === 'string' ? value.trim() : '';
+    return key && set.has(key) ? key : 'default';
+}
+
+function sanitizeShareTheme(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const app = src.appearance && typeof src.appearance === 'object' ? src.appearance : {};
+    const theme = src.theme === 'dark' ? 'dark' : (src.theme === 'light' ? 'light' : null);
+    return {
+        theme,
+        appearance: {
+            accent: pickShareEnum(SHARE_THEME_ALLOWLIST.accent, app.accent),
+            drawColor: pickShareEnum(SHARE_THEME_ALLOWLIST.drawColor, app.drawColor),
+            highlightColor: pickShareEnum(SHARE_THEME_ALLOWLIST.highlightColor, app.highlightColor),
+            annotationColor: pickShareEnum(SHARE_THEME_ALLOWLIST.annotationColor, app.annotationColor),
+            calloutStyle: pickShareEnum(SHARE_THEME_ALLOWLIST.calloutStyle, app.calloutStyle),
+            headingStyle: pickShareEnum(SHARE_THEME_ALLOWLIST.headingStyle, app.headingStyle),
+            listStyle: pickShareEnum(SHARE_THEME_ALLOWLIST.listStyle, app.listStyle),
+        },
+    };
+}
+
 function decodeBasicEntities(str) {
     return String(str == null ? '' : str)
         .replace(/&quot;/g, '"')
@@ -594,9 +627,24 @@ function buildMetaItemsHtml(notepad, stats) {
     return items;
 }
 
-function renderSharePage({ notepad, content, marked, sanitizeHtml }) {
+function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = null }) {
     const title = String(notepad?.name || 'Untitled');
     const safeTitle = escapeHtml(title);
+    const normalizedShareTheme = sanitizeShareTheme(shareTheme);
+    const hasServerTheme = normalizedShareTheme.theme === 'dark' || normalizedShareTheme.theme === 'light';
+    const initialTheme = hasServerTheme ? normalizedShareTheme.theme : 'light';
+    const app = normalizedShareTheme.appearance;
+    const htmlThemeAttrs = [
+        `data-theme="${initialTheme}"`,
+        hasServerTheme ? 'data-has-server-theme="1"' : '',
+        app.accent !== 'default' ? `data-accent="${app.accent}"` : '',
+        app.drawColor !== 'default' ? `data-draw-color="${app.drawColor}"` : '',
+        app.highlightColor !== 'default' ? `data-highlight-color="${app.highlightColor}"` : '',
+        app.annotationColor !== 'default' ? `data-annotation-color="${app.annotationColor}"` : '',
+        app.calloutStyle !== 'default' ? `data-callout-style="${app.calloutStyle}"` : '',
+        app.headingStyle !== 'default' ? `data-heading-style="${app.headingStyle}"` : '',
+        app.listStyle !== 'default' ? `data-list-style="${app.listStyle}"` : '',
+    ].filter(Boolean).join(' ');
     const { frontmatterRaw, bodyMarkdown } = extractFrontmatter(content);
     const frontmatterHtml = renderFrontmatterCardHtml(frontmatterRaw);
     const htmlBody = renderShareBody({ content: bodyMarkdown, notepadName: title, marked, sanitizeHtml });
@@ -617,7 +665,7 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml }) {
     const bodyClass = hasHeadings ? 'has-toc' : 'no-toc';
 
     return `<!DOCTYPE html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN" ${htmlThemeAttrs}>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -625,18 +673,52 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml }) {
     <link rel="icon" type="image/png" href="/Assets/dumbpad-icon-192.png?v=3">
     <script>
         (function () {
+            var root = document.documentElement;
             var t = null;
-            try { t = localStorage.getItem('dumbpad_share_theme'); } catch (_e) {}
+            try {
+                var shareTheme = localStorage.getItem('dumbpad_share_theme');
+                if (shareTheme === 'dark' || shareTheme === 'light') t = shareTheme;
+            } catch (_e) {}
             if (!t) {
                 try {
                     var raw = localStorage.getItem('dumbpad_theme');
-                    if (raw) t = JSON.parse(raw);
+                    if (raw) {
+                        var parsedTheme = JSON.parse(raw);
+                        if (parsedTheme === 'dark' || parsedTheme === 'light') t = parsedTheme;
+                    }
                 } catch (_e) {}
             }
             if (t !== 'dark' && t !== 'light') {
-                t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+                if (root.getAttribute('data-has-server-theme') === '1') {
+                    t = root.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+                } else {
+                    t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+                }
             }
-            document.documentElement.setAttribute('data-theme', t);
+            root.setAttribute('data-theme', t);
+            try {
+                var rawSettings = JSON.parse(localStorage.getItem('dumbpad_settings') || 'null');
+                var appearance = rawSettings && rawSettings.appearance;
+                if (appearance && typeof appearance === 'object') {
+                    var specs = [
+                        ['accent', 'data-accent', ['default', 'blue', 'sage', 'plum', 'slate']],
+                        ['drawColor', 'data-draw-color', ['default', 'cobalt', 'teal', 'amber', 'rose']],
+                        ['highlightColor', 'data-highlight-color', ['default', 'mint', 'sky', 'lavender', 'peach']],
+                        ['annotationColor', 'data-annotation-color', ['default', 'amber', 'indigo', 'berry', 'teal']],
+                        ['calloutStyle', 'data-callout-style', ['default', 'tint', 'quote']],
+                        ['headingStyle', 'data-heading-style', ['default', 'bookmark', 'section', 'underline', 'diamond']],
+                        ['listStyle', 'data-list-style', ['default', 'tinted', 'geometric', 'guide']]
+                    ];
+                    specs.forEach(function (spec) {
+                        var val = typeof appearance[spec[0]] === 'string' ? appearance[spec[0]].trim() : '';
+                        if (val && val !== 'default' && spec[2].indexOf(val) !== -1) {
+                            root.setAttribute(spec[1], val);
+                        } else {
+                            root.removeAttribute(spec[1]);
+                        }
+                    });
+                }
+            } catch (_e) {}
         })();
     </script>
     <style>
@@ -659,6 +741,7 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml }) {
             --separator: rgba(60, 60, 67, 0.08);
             --primary: #E5A100;
             --primary-soft: rgba(229, 161, 0, 0.12);
+            --primary-ink: #1C1C1E;
             --code-bg: #F5F5F8;
             --code-header: #ECECF1;
             --mark-bg: rgba(255, 214, 10, 0.36);
@@ -689,6 +772,7 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml }) {
             --separator: rgba(255, 255, 255, 0.09);
             --primary: #FFD60A;
             --primary-soft: rgba(255, 214, 10, 0.15);
+            --primary-ink: #1C1C1E;
             --code-bg: #1E1E20;
             --code-header: #252528;
             --mark-bg: rgba(255, 214, 10, 0.25);
@@ -701,6 +785,43 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml }) {
             --shadow-card: 0 4px 18px rgba(0, 0, 0, 0.28);
             --shadow-pill: 0 8px 28px rgba(0, 0, 0, 0.35);
         }
+
+        /* Synced Appearance Palettes (mirrored from public/managers/appearance-presets.js) */
+        html[data-accent="blue"] { --primary: #2563EB; --primary-soft: rgba(37, 99, 235, 0.12); --primary-ink: #FFFFFF; }
+        html[data-theme="dark"][data-accent="blue"] { --primary: #60A5FA; --primary-soft: rgba(96, 165, 250, 0.16); --primary-ink: #1C1C1E; }
+        html[data-accent="sage"] { --primary: #15803D; --primary-soft: rgba(21, 128, 61, 0.12); --primary-ink: #FFFFFF; }
+        html[data-theme="dark"][data-accent="sage"] { --primary: #4ADE80; --primary-soft: rgba(74, 222, 128, 0.16); --primary-ink: #1C1C1E; }
+        html[data-accent="plum"] { --primary: #7C3AED; --primary-soft: rgba(124, 58, 237, 0.12); --primary-ink: #FFFFFF; }
+        html[data-theme="dark"][data-accent="plum"] { --primary: #A78BFA; --primary-soft: rgba(167, 139, 250, 0.16); --primary-ink: #1C1C1E; }
+        html[data-accent="slate"] { --primary: #475569; --primary-soft: rgba(71, 85, 105, 0.12); --primary-ink: #FFFFFF; }
+        html[data-theme="dark"][data-accent="slate"] { --primary: #CBD5E1; --primary-soft: rgba(203, 213, 225, 0.16); --primary-ink: #1C1C1E; }
+
+        html[data-draw-color="cobalt"] { --draw-color: #1D4ED8; }
+        html[data-theme="dark"][data-draw-color="cobalt"] { --draw-color: #38BDF8; }
+        html[data-draw-color="teal"] { --draw-color: #0D9488; }
+        html[data-theme="dark"][data-draw-color="teal"] { --draw-color: #2DD4BF; }
+        html[data-draw-color="amber"] { --draw-color: #D97706; }
+        html[data-theme="dark"][data-draw-color="amber"] { --draw-color: #FBBF24; }
+        html[data-draw-color="rose"] { --draw-color: #E11D48; }
+        html[data-theme="dark"][data-draw-color="rose"] { --draw-color: #FB7185; }
+
+        html[data-highlight-color="mint"] { --mark-bg: rgba(52, 211, 153, 0.24); }
+        html[data-theme="dark"][data-highlight-color="mint"] { --mark-bg: rgba(52, 211, 153, 0.22); }
+        html[data-highlight-color="sky"] { --mark-bg: rgba(56, 189, 248, 0.24); }
+        html[data-theme="dark"][data-highlight-color="sky"] { --mark-bg: rgba(56, 189, 248, 0.22); }
+        html[data-highlight-color="lavender"] { --mark-bg: rgba(167, 139, 250, 0.24); }
+        html[data-theme="dark"][data-highlight-color="lavender"] { --mark-bg: rgba(167, 139, 250, 0.24); }
+        html[data-highlight-color="peach"] { --mark-bg: rgba(251, 113, 133, 0.22); }
+        html[data-theme="dark"][data-highlight-color="peach"] { --mark-bg: rgba(251, 113, 133, 0.22); }
+
+        html[data-annotation-color="amber"] { --danger-note: #EA580C; --danger-soft: rgba(234, 88, 12, 0.11); }
+        html[data-theme="dark"][data-annotation-color="amber"] { --danger-note: #FB923C; --danger-soft: rgba(251, 146, 60, 0.16); }
+        html[data-annotation-color="indigo"] { --danger-note: #4F46E5; --danger-soft: rgba(79, 70, 229, 0.11); }
+        html[data-theme="dark"][data-annotation-color="indigo"] { --danger-note: #818CF8; --danger-soft: rgba(129, 140, 248, 0.16); }
+        html[data-annotation-color="berry"] { --danger-note: #DB2777; --danger-soft: rgba(219, 39, 119, 0.11); }
+        html[data-theme="dark"][data-annotation-color="berry"] { --danger-note: #F472B6; --danger-soft: rgba(244, 114, 182, 0.16); }
+        html[data-annotation-color="teal"] { --danger-note: #0F766E; --danger-soft: rgba(15, 118, 110, 0.11); }
+        html[data-theme="dark"][data-annotation-color="teal"] { --danger-note: #2DD4BF; --danger-soft: rgba(45, 212, 191, 0.16); }
 
         *, *::before, *::after { box-sizing: border-box; }
         html {
@@ -769,7 +890,7 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml }) {
             height: 24px;
             border-radius: 7px;
             background: var(--primary);
-            color: #1C1C1E;
+            color: var(--primary-ink, #1C1C1E);
             display: inline-flex;
             align-items: center;
             justify-content: center;
@@ -1363,6 +1484,158 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml }) {
         .markdown-body h4 { font-size: 1em; margin: 1.15em 0 0.4em; }
         .markdown-body :is(h1, h2, h3, h4, h5, h6)[data-align="center"] { text-align: center; }
 
+        /* Synced Heading Presets (bookmark / section / underline / diamond) */
+        html[data-heading-style="bookmark"] .markdown-body > :is(h1, h2, h3),
+        html[data-heading-style="section"] .markdown-body > :is(h1, h2, h3),
+        html[data-heading-style="underline"] .markdown-body > :is(h1, h2, h3),
+        html[data-heading-style="diamond"] .markdown-body > :is(h1, h2, h3) {
+            position: relative;
+        }
+        html[data-heading-style="bookmark"] .markdown-body > h1,
+        html[data-heading-style="section"] .markdown-body > h1,
+        html[data-heading-style="diamond"] .markdown-body > h1 {
+            padding-bottom: 0;
+            border-bottom: none;
+        }
+        html[data-heading-style="bookmark"] .markdown-body > h1 { padding-left: 14px; }
+        html[data-heading-style="bookmark"] .markdown-body > h1::before {
+            content: "";
+            position: absolute;
+            left: 0; top: 0.2em; bottom: 0.2em;
+            width: 4px;
+            border-radius: 999px;
+            background: var(--primary);
+            opacity: 0.96;
+        }
+        html[data-heading-style="bookmark"] .markdown-body > h2 { padding-left: 12px; }
+        html[data-heading-style="bookmark"] .markdown-body > h2::before {
+            content: "";
+            position: absolute;
+            left: 0; top: 0.22em; bottom: 0.22em;
+            width: 3px;
+            border-radius: 999px;
+            background: var(--primary);
+            opacity: 0.92;
+        }
+        html[data-heading-style="bookmark"] .markdown-body > h3 { padding-left: 11px; }
+        html[data-heading-style="bookmark"] .markdown-body > h3::before {
+            content: "";
+            position: absolute;
+            left: 0; top: 0.26em; bottom: 0.26em;
+            width: 2px;
+            border-radius: 999px;
+            background: color-mix(in srgb, var(--primary) 68%, var(--text-muted));
+            opacity: 0.88;
+        }
+
+        html[data-heading-style="section"] .markdown-body > h1 { padding-left: 19px; }
+        html[data-heading-style="section"] .markdown-body > h1::before {
+            content: "#";
+            position: absolute;
+            left: 0; top: 1.04em;
+            transform: translateY(-50%);
+            font-family: var(--font-mono);
+            font-size: 0.64em; line-height: 1; font-weight: 700;
+            color: var(--primary);
+            opacity: 0.92;
+        }
+        html[data-heading-style="section"] .markdown-body > h2 { padding-left: 23px; }
+        html[data-heading-style="section"] .markdown-body > h2::before {
+            content: "##";
+            position: absolute;
+            left: 0; top: 1.14em;
+            transform: translateY(-50%);
+            font-family: var(--font-mono);
+            font-size: 0.58em; line-height: 1; font-weight: 650; letter-spacing: -0.06em;
+            color: color-mix(in srgb, var(--primary) 82%, var(--text-muted));
+            opacity: 0.92;
+        }
+        html[data-heading-style="section"] .markdown-body > h3 { padding-left: 18px; }
+        html[data-heading-style="section"] .markdown-body > h3::before {
+            content: "§";
+            position: absolute;
+            left: 0; top: 0.87em;
+            transform: translateY(-50%);
+            font-family: var(--font-sans);
+            font-size: 0.76em; line-height: 1; font-weight: 600;
+            color: color-mix(in srgb, var(--text-muted) 82%, var(--text-primary));
+            opacity: 0.88;
+        }
+
+        html[data-heading-style="underline"] .markdown-body > h1 {
+            padding-bottom: 8px;
+            border-bottom: 1px solid color-mix(in srgb, var(--text-muted) 20%, transparent);
+        }
+        html[data-heading-style="underline"] .markdown-body > h1::after {
+            content: "";
+            position: absolute;
+            left: 0; bottom: -1px;
+            width: 44px; height: 2.5px;
+            border-radius: 999px;
+            background: var(--primary);
+            pointer-events: none;
+        }
+        html[data-heading-style="underline"] .markdown-body > h2 {
+            padding-bottom: 6px;
+            border-bottom: 1px solid color-mix(in srgb, var(--text-muted) 18%, transparent);
+        }
+        html[data-heading-style="underline"] .markdown-body > h2::after {
+            content: "";
+            position: absolute;
+            left: 0; bottom: -1px;
+            width: 32px; height: 2px;
+            border-radius: 999px;
+            background: var(--primary);
+            pointer-events: none;
+        }
+
+        html[data-heading-style="diamond"] .markdown-body > h1 { padding-left: 19px; }
+        html[data-heading-style="diamond"] .markdown-body > h1::before {
+            content: "";
+            position: absolute;
+            left: 2px; top: 0.66em;
+            transform: translateY(-50%) rotate(45deg);
+            width: 8px; height: 8px; border-radius: 2px;
+            background: var(--primary);
+            box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--primary) 20%, transparent);
+            opacity: 0.96;
+        }
+        html[data-heading-style="diamond"] .markdown-body > h2 { padding-left: 16px; }
+        html[data-heading-style="diamond"] .markdown-body > h2::before {
+            content: "";
+            position: absolute;
+            left: 2px; top: 0.66em;
+            transform: translateY(-50%) rotate(45deg);
+            width: 7px; height: 7px; border-radius: 2px;
+            background: var(--primary);
+            opacity: 0.92;
+        }
+        html[data-heading-style="diamond"] .markdown-body > h3 { padding-left: 14px; }
+        html[data-heading-style="diamond"] .markdown-body > h3::before {
+            content: "";
+            position: absolute;
+            left: 2px; top: 0.66em;
+            transform: translateY(-50%);
+            width: 6px; height: 6px; border-radius: 999px;
+            border: 1.5px solid color-mix(in srgb, var(--primary) 76%, var(--text-muted));
+            background: transparent;
+            opacity: 0.9;
+        }
+        html[data-heading-style="bookmark"] .markdown-body > :is(h1, h2, h3)[data-align="center"],
+        html[data-heading-style="section"] .markdown-body > :is(h1, h2, h3)[data-align="center"],
+        html[data-heading-style="diamond"] .markdown-body > :is(h1, h2, h3)[data-align="center"] {
+            width: fit-content;
+            min-width: 72px;
+            max-width: 100%;
+            margin-left: auto;
+            margin-right: auto;
+            padding-right: 12px;
+        }
+        html[data-heading-style="underline"] .markdown-body > :is(h1, h2)[data-align="center"]::after {
+            left: 50%;
+            transform: translateX(-50%);
+        }
+
         .toc-flash {
             animation: tocTargetPulse 1.6s ease;
         }
@@ -1462,6 +1735,68 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml }) {
         .ios-callout-body > :first-child { margin-top: 0; }
         .ios-callout-body > :last-child { margin-bottom: 0; }
 
+        /* Synced Callout Presets (tint / quote) */
+        html[data-callout-style="tint"] .markdown-body blockquote.ios-callout {
+            position: relative;
+            border: 0;
+            border-left: 0;
+            border-radius: 10px;
+            padding: 12px 16px;
+            overflow: hidden;
+            background: color-mix(in srgb, var(--callout-accent) 6%, var(--card-bg));
+        }
+        html[data-callout-style="tint"][data-theme="dark"] .markdown-body blockquote.ios-callout {
+            background: color-mix(in srgb, var(--callout-accent) 10.5%, var(--card-bg));
+        }
+        html[data-callout-style="tint"] .markdown-body blockquote.ios-callout::before {
+            content: "";
+            position: absolute;
+            left: 0; top: 0; bottom: 0;
+            width: 3px;
+            background: var(--callout-accent);
+            pointer-events: none;
+        }
+        html[data-callout-style="tint"] .markdown-body blockquote.ios-callout .ios-callout-icon {
+            width: 19px;
+            height: 19px;
+            background: var(--callout-accent);
+            color: #fff;
+        }
+        html[data-callout-style="tint"][data-theme="dark"] .markdown-body blockquote.ios-callout .ios-callout-icon {
+            color: #18181b;
+        }
+        html[data-callout-style="tint"] .markdown-body blockquote.ios-callout .ios-callout-title {
+            color: color-mix(in srgb, var(--callout-accent) 86%, var(--text-primary));
+        }
+        html[data-callout-style="quote"] .markdown-body blockquote.ios-callout {
+            position: relative;
+            border: 0;
+            border-left: 0;
+            border-radius: 0;
+            padding: 6px 4px 6px 16px;
+            background: transparent;
+            grid-template-columns: 16px minmax(0, 1fr);
+            gap: 8px;
+        }
+        html[data-callout-style="quote"] .markdown-body blockquote.ios-callout::before {
+            content: "";
+            position: absolute;
+            left: 0; top: 4px; bottom: 4px;
+            width: 2.5px;
+            border-radius: 999px;
+            background: color-mix(in srgb, var(--callout-accent) 76%, transparent);
+            pointer-events: none;
+        }
+        html[data-callout-style="quote"] .markdown-body blockquote.ios-callout .ios-callout-icon {
+            width: 16px;
+            height: 16px;
+            background: transparent;
+            color: color-mix(in srgb, var(--callout-accent) 88%, var(--text-primary));
+        }
+        html[data-callout-style="quote"] .markdown-body blockquote.ios-callout .ios-callout-title {
+            color: color-mix(in srgb, var(--callout-accent) 88%, var(--text-primary));
+        }
+
         /* Lists (Typora-aligned: ul / ol / taskList share 1.55em text origin & balanced vertical rhythm) */
         .markdown-body ul, .markdown-body ol {
             margin: 0.45em 0 0.8em;
@@ -1509,6 +1844,72 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml }) {
         }
         .markdown-body ul ul ul > li:not(.task-item):not(:has(> .task-check)):not(:has(> p > .task-check))::marker {
             content: "▪\\2004\\2006";
+        }
+
+        /* Synced List Presets (tinted / geometric / guide) */
+        html[data-list-style="tinted"] .markdown-body ul > li:not(.task-item):not(:has(> .task-check)):not(:has(> p > .task-check))::marker {
+            color: color-mix(in srgb, var(--primary) 78%, var(--text-primary) 10%);
+        }
+        html[data-list-style="tinted"] .markdown-body ul ul > li:not(.task-item):not(:has(> .task-check)):not(:has(> p > .task-check))::marker {
+            color: color-mix(in srgb, var(--primary) 58%, var(--text-muted));
+        }
+        html[data-list-style="tinted"] .markdown-body ul ul ul > li:not(.task-item):not(:has(> .task-check)):not(:has(> p > .task-check))::marker {
+            color: var(--text-muted);
+        }
+        html[data-list-style="tinted"] .markdown-body ol > li:not(.task-item)::marker {
+            color: color-mix(in srgb, var(--primary) 78%, var(--text-primary) 10%);
+            font-weight: 600;
+        }
+
+        html[data-list-style="geometric"] .markdown-body ul > li:not(.task-item):not(:has(> .task-check)):not(:has(> p > .task-check))::marker {
+            content: "▪\\2004\\2006";
+            font-size: 1.14em;
+            color: color-mix(in srgb, var(--primary) 80%, var(--text-primary) 10%);
+        }
+        html[data-list-style="geometric"] .markdown-body ul ul > li:not(.task-item):not(:has(> .task-check)):not(:has(> p > .task-check))::marker {
+            content: "▫\\2004\\2006";
+            font-size: 1.14em;
+            color: var(--text-muted);
+        }
+        html[data-list-style="geometric"] .markdown-body ul ul ul > li:not(.task-item):not(:has(> .task-check)):not(:has(> p > .task-check))::marker {
+            content: "–\\2004\\2006";
+            font-size: 1em;
+            color: var(--text-muted);
+        }
+        html[data-list-style="geometric"] .markdown-body ol > li:not(.task-item)::marker {
+            content: counter(list-item, decimal-leading-zero) "\\2004\\2006";
+            font-family: var(--font-mono);
+            font-size: 0.88em;
+            font-weight: 600;
+            color: color-mix(in srgb, var(--primary) 80%, var(--text-primary) 10%);
+        }
+
+        html[data-list-style="guide"] .markdown-body ul > li:not(.task-item):not(:has(> .task-check)):not(:has(> p > .task-check))::marker {
+            color: color-mix(in srgb, var(--primary) 78%, var(--text-primary) 10%);
+        }
+        html[data-list-style="guide"] .markdown-body ul ul > li:not(.task-item):not(:has(> .task-check)):not(:has(> p > .task-check))::marker {
+            color: color-mix(in srgb, var(--text-muted) 85%, var(--text-primary));
+        }
+        html[data-list-style="guide"] .markdown-body ol > li:not(.task-item)::marker {
+            color: color-mix(in srgb, var(--primary) 78%, var(--text-primary) 10%);
+            font-weight: 600;
+        }
+        html[data-list-style="guide"] .markdown-body :is(ul, ol) :is(ul, ol) {
+            position: relative;
+        }
+        html[data-list-style="guide"] .markdown-body :is(ul, ol) :is(ul, ol)::before {
+            content: "";
+            position: absolute;
+            left: -0.78em;
+            top: 0.16em;
+            bottom: 0.16em;
+            width: 2px;
+            border-radius: 999px;
+            background: color-mix(in srgb, var(--primary) 44%, color-mix(in srgb, var(--text-muted) 24%, transparent));
+            pointer-events: none;
+        }
+        html[data-list-style="guide"] .markdown-body :is(ul, ol) :is(ul, ol) :is(ul, ol)::before {
+            background: color-mix(in srgb, var(--primary) 26%, color-mix(in srgb, var(--text-muted) 22%, transparent));
         }
 
         /* 3-State Task List (applied strictly per task <li>, never suppresses sibling bullets in mixed lists!) */
@@ -1562,7 +1963,7 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml }) {
             top: 1.5px;
             width: 4px;
             height: 7.5px;
-            border: solid #1C1C1E;
+            border: solid var(--primary-ink, #1C1C1E);
             border-width: 0 2px 2px 0;
             transform: rotate(42deg);
         }
@@ -2348,6 +2749,87 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml }) {
                 return /class="error-message"|>Syntax error|No "graph types" were found/i.test(String(svg || ''));
             };
 
+            var buildShareMermaidConfig = function () {
+                var isDark = root.getAttribute('data-theme') === 'dark';
+                var cs = getComputedStyle(root);
+                var parseHex = function (val, fb) {
+                    var s = String(val || '').trim();
+                    var m = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+                    if (!m) {
+                        var r = s.match(/^rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)/i);
+                        return r ? [Number(r[1]), Number(r[2]), Number(r[3])] : fb;
+                    }
+                    var h = m[1];
+                    return h.length === 3
+                        ? [parseInt(h[0] + h[0], 16), parseInt(h[1] + h[1], 16), parseInt(h[2] + h[2], 16)]
+                        : [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+                };
+                var toHex = function (rgb) {
+                    return '#' + rgb.map(function (c) { return Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, '0'); }).join('');
+                };
+                var mix = function (a, b, w) {
+                    return [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w];
+                };
+                var pRgb = parseHex(cs.getPropertyValue('--primary'), isDark ? [255, 214, 10] : [229, 161, 0]);
+                var cRgb = parseHex(cs.getPropertyValue('--bg-sheet'), isDark ? [28, 30, 34] : [255, 255, 255]);
+                var iRgb = parseHex(cs.getPropertyValue('--ink'), isDark ? [232, 234, 240] : [28, 28, 30]);
+                var pHex = toHex(pRgb);
+                var inkHex = toHex(iRgb);
+                var nFill = toHex(mix(cRgb, pRgb, isDark ? 0.19 : 0.10));
+                var nBorder = toHex(mix(cRgb, pRgb, isDark ? 0.56 : 0.50));
+                var sFill = isDark ? toHex(mix(cRgb, [255, 255, 255], 0.05)) : '#f4f6f9';
+                var sBorder = isDark ? '#3d4554' : '#d2dae6';
+                var cFill = isDark ? toHex(mix(cRgb, [0, 0, 0], 0.22)) : toHex(mix([247, 248, 251], pRgb, 0.03));
+                var cBorder = isDark ? '#363e4d' : '#cfd7e3';
+                var lineHex = isDark ? '#98a2b3' : '#64748b';
+                var edgeBg = isDark ? toHex(cRgb) : '#ffffff';
+                return {
+                    startOnLoad: false,
+                    securityLevel: 'strict',
+                    theme: 'base',
+                    fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif',
+                    flowchart: { curve: 'basis', nodeSpacing: 36, rankSpacing: 44, padding: 14, htmlLabels: true },
+                    themeVariables: {
+                        darkMode: isDark,
+                        background: 'transparent',
+                        fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif',
+                        fontSize: '13.5px',
+                        primaryColor: nFill,
+                        primaryBorderColor: nBorder,
+                        primaryTextColor: inkHex,
+                        secondaryColor: sFill,
+                        secondaryBorderColor: sBorder,
+                        secondaryTextColor: inkHex,
+                        tertiaryColor: cFill,
+                        tertiaryBorderColor: cBorder,
+                        tertiaryTextColor: inkHex,
+                        mainBkg: nFill,
+                        nodeBkg: nFill,
+                        nodeBorder: nBorder,
+                        clusterBkg: cFill,
+                        clusterBorder: cBorder,
+                        lineColor: lineHex,
+                        textColor: inkHex,
+                        titleColor: inkHex,
+                        edgeLabelBackground: edgeBg,
+                        actorBkg: nFill,
+                        actorBorder: nBorder,
+                        actorTextColor: inkHex,
+                        actorLineColor: lineHex,
+                        signalColor: lineHex,
+                        signalTextColor: inkHex,
+                        noteBkgColor: toHex(mix(cRgb, pRgb, isDark ? 0.24 : 0.16)),
+                        noteBorderColor: nBorder,
+                        noteTextColor: inkHex,
+                        pie1: pHex,
+                        pie2: isDark ? '#60a5fa' : '#3b82f6',
+                        pie3: isDark ? '#34d399' : '#10b981',
+                        pie4: isDark ? '#fb7185' : '#f43f5e'
+                    },
+                    themeCSS: '.node rect, .node circle, .node ellipse, .node polygon, .node path { stroke-width: 1.25px; } .node rect { rx: 7px; ry: 7px; } .edgePath .path, .flowchart-link, .transition { fill: none !important; stroke-width: 1.35px; } .cluster rect { rx: 9px; ry: 9px; stroke-width: 1.15px; stroke-dasharray: 4 3; } .edgeLabel rect, .labelBkg { rx: 4px; ry: 4px; } .edgeLabel { font-size: 12px; }'
+                };
+            };
+
             var renderAllMermaid = function () {
                 if (mermaidCards.length === 0) return;
                 loadMermaidRuntime().then(function (runtime) {
@@ -2355,11 +2837,7 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml }) {
                     if (!mermaid || typeof mermaid.render !== 'function') {
                         throw new Error('Mermaid render API unavailable');
                     }
-                    mermaid.initialize({
-                        startOnLoad: false,
-                        securityLevel: 'strict',
-                        theme: root.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
-                    });
+                    mermaid.initialize(buildShareMermaidConfig());
                     return mermaidCards.reduce(function (chain, item) {
                         return chain.then(function () {
                             var renderId = 'dumbpad-share-mermaid-' + (mermaidSeq += 1);
@@ -3037,5 +3515,6 @@ module.exports = {
     stripDuplicateLeadingHeading,
     applyImageWidthHints,
     computeReadingStats,
-    escapeHtml
+    escapeHtml,
+    sanitizeShareTheme
 };

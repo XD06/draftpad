@@ -427,18 +427,75 @@ async function testRendererUnitCases() {
     assert(shareQuotes[3].querySelector('.ios-callout-body').textContent.includes('注意边界风险'));
     assert(!shareQuotes[4].classList.contains('ios-callout'), 'CAUTION is intentionally omitted from minimal 3 callouts');
     assert(calloutDoc.querySelector('#article-body .ios-code-card pre code').textContent.includes('[!NOTE]'), 'callout tag inside code fence must stay literal');
+
+    // Theme & appearance preset syncing (SSR + client localStorage)
+    const themedHtml = renderSharePage({
+        notepad: { id: 'note-themed', name: '主题跟随验证', createdAt: 0, updatedAt: 0, editCount: 1 },
+        content: '# 主题跟随验证\n\n## 二级标题\n\n> [!NOTE]\n> 提示内容\n\n- 列表条目\n\n==高亮== 与 <span data-draw="true">划线</span>',
+        marked,
+        sanitizeHtml,
+        shareTheme: {
+            theme: 'dark',
+            appearance: {
+                accent: 'blue',
+                drawColor: 'teal',
+                highlightColor: 'mint',
+                annotationColor: 'indigo',
+                calloutStyle: 'tint',
+                headingStyle: 'bookmark',
+                listStyle: 'guide',
+            },
+        },
+    });
+    assertSecurityInvariants(themedHtml);
+    assert(themedHtml.includes('data-theme="dark"'), 'SSR share page should apply dark theme attribute');
+    assert(themedHtml.includes('data-accent="blue"'), 'SSR share page should apply accent preset');
+    assert(themedHtml.includes('data-draw-color="teal"'), 'SSR share page should apply drawColor preset');
+    assert(themedHtml.includes('data-highlight-color="mint"'), 'SSR share page should apply highlightColor preset');
+    assert(themedHtml.includes('data-annotation-color="indigo"'), 'SSR share page should apply annotationColor preset');
+    assert(themedHtml.includes('data-callout-style="tint"'), 'SSR share page should apply calloutStyle preset');
+    assert(themedHtml.includes('data-heading-style="bookmark"'), 'SSR share page should apply headingStyle preset');
+    assert(themedHtml.includes('data-list-style="guide"'), 'SSR share page should apply listStyle preset');
+    assert(themedHtml.includes('html[data-theme="dark"][data-accent="blue"]'), 'share CSS should support dark/light variants of accent palettes');
+
+    // Same-origin localStorage settings override SSR attributes synchronously in head bootstrap
+    const syncedDom = new JSDOM(themedHtml, {
+        runScripts: 'dangerously',
+        url: 'http://127.0.0.1/s/note-themed?t=abc',
+        beforeParse(win) {
+            win.localStorage.setItem('dumbpad_theme', JSON.stringify('light'));
+            win.localStorage.setItem('dumbpad_settings', JSON.stringify({
+                appearance: {
+                    accent: 'sage',
+                    calloutStyle: 'quote',
+                    headingStyle: 'section',
+                    listStyle: 'geometric',
+                },
+            }));
+        },
+    });
+    const syncedRoot = syncedDom.window.document.documentElement;
+    assert.strictEqual(syncedRoot.getAttribute('data-theme'), 'light', 'same-origin dumbpad_theme should override server theme when share toggle unset');
+    assert.strictEqual(syncedRoot.getAttribute('data-accent'), 'sage', 'same-origin dumbpad_settings should sync accent on load');
+    assert.strictEqual(syncedRoot.getAttribute('data-callout-style'), 'quote');
+    assert.strictEqual(syncedRoot.getAttribute('data-heading-style'), 'section');
+    assert.strictEqual(syncedRoot.getAttribute('data-list-style'), 'geometric');
+    assert.strictEqual(syncedRoot.getAttribute('data-draw-color'), null, 'default values should clear stale SSR attrs');
 }
 
 async function testShareRoutesHttp() {
     const secret = 'share-page-test-secret';
     const getShareToken = (id) => crypto.createHmac('sha256', secret).update(`dumbpad-share-v1:${id}`).digest('hex').slice(0, 16);
     const app = express();
+    let persistedShareTheme = null;
     registerShareRoutes(app, {
         storage: {
             readNotepadsMeta: async () => ({
                 notepads: [{ id: 'n-ok', name: 'HTTP 验证笔记', createdAt: 1700000000000, updatedAt: 1700000100000, editCount: 2 }]
             }),
-            readNoteContent: async () => '## 第一节\n\n- [~] Doing item\n\n正文段落'
+            readNoteContent: async () => '## 第一节\n\n- [~] Doing item\n\n正文段落',
+            readShareTheme: async () => persistedShareTheme,
+            writeShareTheme: async (val) => { persistedShareTheme = val; },
         },
         marked,
         baseUrl: 'https://share.example.test',
@@ -459,6 +516,19 @@ async function testShareRoutesHttp() {
         const apiBody = await apiRes.json();
         assert.strictEqual(apiBody.shareUrl, `https://share.example.test/s/n-ok?t=${token}`);
 
+        const themePutRes = await fetch(`${base}/api/share/theme`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                theme: 'dark',
+                appearance: { accent: 'plum', calloutStyle: 'tint', headingStyle: 'diamond', invalidField: 'xss' },
+            }),
+        });
+        assert.strictEqual(themePutRes.status, 200);
+        const themePutBody = await themePutRes.json();
+        assert.strictEqual(themePutBody.shareTheme.theme, 'dark');
+        assert.strictEqual(themePutBody.shareTheme.appearance.accent, 'plum');
+
         const badRes = await fetch(`${base}/s/n-ok?t=invalidtoken1234`);
         assert.strictEqual(badRes.status, 403);
 
@@ -471,6 +541,8 @@ async function testShareRoutesHttp() {
         const pageHtml = await okRes.text();
         assert(pageHtml.includes('class="ios-sheet"'), 'HTTP share route should render B+C sheet layout');
         assert(pageHtml.includes('data-task-state="doing"'), 'HTTP share route should render 3-state doing task');
+        assert(pageHtml.includes('data-theme="dark"') && pageHtml.includes('data-accent="plum"') && pageHtml.includes('data-heading-style="diamond"'),
+            'HTTP share route should SSR-render persisted shareTheme');
     } finally {
         await new Promise((resolve) => server.close(resolve));
     }

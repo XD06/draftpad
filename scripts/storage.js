@@ -34,6 +34,7 @@ const TRASH_DIR = path.join(DATA_DIR, 'trash');
 const TRASH_NOTEPADS_DIR = path.join(TRASH_DIR, 'notepads');
 const TRASH_THOUGHTS_DIR = path.join(TRASH_DIR, 'thoughts');
 const TRASH_INDEX_FILE = path.join(TRASH_DIR, 'index.json');
+const SHARE_THEME_FILE = path.join(DATA_DIR, 'share-theme.json');
 const STORAGE_LAYOUT = process.env.STORAGE_LAYOUT === 'split' ? 'split' : 'legacy';
 const STORAGE_BACKEND = process.env.STORAGE_BACKEND === 's3' ? 's3' : 'local';
 const STORAGE_STATE_FILE = path.join(__dirname, '..', 'config', 'storage-state.json');
@@ -1791,6 +1792,21 @@ async function getSearchDocuments() {
     return [...notepadDocuments, ...thoughtDocuments];
 }
 
+async function readShareTheme() {
+    if (isS3Backend()) {
+        return s3ReadJSON('share-theme.json', null);
+    }
+    return readJSON(SHARE_THEME_FILE, null);
+}
+
+async function writeShareTheme(value) {
+    if (isS3Backend()) {
+        await s3WriteJSON('share-theme.json', value);
+        return;
+    }
+    await writeJSON(SHARE_THEME_FILE, value);
+}
+
 module.exports = {
     init,
     withThoughtWriteLock,
@@ -1851,6 +1867,8 @@ module.exports = {
     writeIndex,
     rebuildIndexes,
     getSearchDocuments,
+    readShareTheme,
+    writeShareTheme,
     paths: {
         DATA_DIR,
         NOTEPADS_FILE,
@@ -1865,7 +1883,8 @@ module.exports = {
         AGENT_RUNS_DIR,
         AGENT_RUNS_ACTIVE_INDEX_FILE,
         TRASH_DIR,
-        TRASH_INDEX_FILE
+        TRASH_INDEX_FILE,
+        SHARE_THEME_FILE
     },
     getS3Prefix,
     setS3Prefix,

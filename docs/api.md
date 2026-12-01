@@ -1811,6 +1811,40 @@ loosely_related
   - 单文档上限 50 条，超出由 `occurrencesTruncated: true` 标记（`matchCount` 始终是未截断的真实总数）。
 - 排序：文档级——标题命中 > `coLineCount` 多 > 命中数多 > 更新时间新；域内排序一致，域间按 notepad → thought → instant_draft。
 
+### PUT /api/share/theme
+
+保存分享页默认跟随的深浅主题与外观预设（需登录鉴权，`express.json({ limit: '16kb' })`）。
+
+**请求体：**
+
+```json
+{
+  "theme": "dark",
+  "appearance": {
+    "accent": "indigo",
+    "drawColor": "emerald",
+    "highlightColor": "pink",
+    "annotationColor": "rose",
+    "calloutStyle": "quote",
+    "headingStyle": "underline",
+    "listStyle": "guide"
+  }
+}
+```
+
+**响应：**
+
+```json
+{
+  "ok": true,
+  "shareTheme": {
+    "theme": "dark",
+    "appearance": { "...": "..." },
+    "updatedAt": 1778966668430
+  }
+}
+```
+
 ### GET /api/share/:id
 
 生成只读分享链接。
@@ -1825,7 +1859,7 @@ loosely_related
 
 ### GET /s/:id?t=token
 
-公开只读分享页，返回 HTML。token 无效返回 `403`，文章不存在返回 `404`。
+公开只读分享页，返回 HTML；默认应用服务端保存的 `share-theme.json`（及同源浏览器预设）并保留分享页独立的主题切换记忆。token 无效返回 `403`，文章不存在返回 `404`。
 
 ---
 

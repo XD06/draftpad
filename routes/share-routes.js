@@ -1,5 +1,6 @@
 const crypto = require('crypto');
-const { renderSharePage } = require('../scripts/share-renderer');
+const express = require('express');
+const { renderSharePage, sanitizeShareTheme } = require('../scripts/share-renderer');
 
 function escapeHtml(str) {
     return String(str == null ? '' : str)
@@ -77,6 +78,22 @@ function sanitizeHtml(html) {
 function registerShareRoutes(app, context) {
     const { storage, marked, baseUrl, getShareToken } = context;
 
+    // Sync non-sensitive theme & appearance presets from the authenticated app so
+    // shared links reflect the owner's configured palette across browsers/devices.
+    app.put('/api/share/theme', express.json({ limit: '16kb' }), async (req, res) => {
+        try {
+            const shareTheme = sanitizeShareTheme(req.body);
+            const payload = { ...shareTheme, updatedAt: Date.now() };
+            if (typeof storage?.writeShareTheme === 'function') {
+                await storage.writeShareTheme(payload);
+            }
+            res.json({ ok: true, shareTheme: payload });
+        } catch (err) {
+            console.error('Failed to persist share theme:', err);
+            res.status(500).json({ error: 'Failed to save share theme' });
+        }
+    });
+
     // Secure Sharing API
     app.get('/api/share/:id', (req, res) => {
         const { id } = req.params;
@@ -102,12 +119,17 @@ function registerShareRoutes(app, context) {
         }
 
         try {
-            const data = await storage.readNotepadsMeta();
+            const [data, shareTheme] = await Promise.all([
+                storage.readNotepadsMeta(),
+                typeof storage?.readShareTheme === 'function'
+                    ? storage.readShareTheme().catch(() => null)
+                    : Promise.resolve(null),
+            ]);
             const notepad = data.notepads.find(n => n.id === id);
             if (!notepad) return res.status(404).send('<h1>Notepad not found.</h1>');
 
             const content = await storage.readNoteContent(notepad);
-            const htmlContent = renderSharePage({ notepad, content, marked, sanitizeHtml });
+            const htmlContent = renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme });
             res.setHeader('Cache-Control', 'no-store');
             res.send(htmlContent);
         } catch (err) {
