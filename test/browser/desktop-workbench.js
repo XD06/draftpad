@@ -133,6 +133,8 @@ async function run() {
                 rightW: Math.round(right.width),
                 topbarH: Math.round(topbar.height),
                 editorTop: Math.round(editorRect.top),
+                editorBottom: Math.round(editorRect.bottom),
+                winH: window.innerHeight,
                 editorBg: getComputedStyle(editorMain).backgroundColor,
                 cardBorderTopWidth: parseFloat(getComputedStyle(card).borderTopWidth),
                 cardShadow: getComputedStyle(card).boxShadow,
@@ -150,6 +152,8 @@ async function run() {
         assert(wideGeom.rightW >= 240 && wideGeom.rightW <= 270, `right pane width unexpected: ${wideGeom.rightW}`);
         assert.equal(wideGeom.topbarH, 44, 'center topbar must be 44px');
         assert.equal(wideGeom.editorTop, 44, 'edge-to-edge canvas begins directly at y=44px');
+        assert(Math.abs(wideGeom.editorBottom - wideGeom.winH) <= 2,
+            `desktop editor canvas must reach full viewport bottom (${wideGeom.editorBottom} vs ${wideGeom.winH})`);
         assert.equal(wideGeom.cardBorderTopWidth, 0, 'edge-to-edge card removes outer box border');
         assert.equal(wideGeom.cardShadow, 'none', 'edge-to-edge card removes box-shadow');
         assert(wideGeom.tocHeadingHeight <= 24, `TOC heading must not wrap vertically, got ${wideGeom.tocHeadingHeight}px`);
@@ -232,6 +236,8 @@ async function run() {
             const composerUnselectedChips = document.querySelectorAll('#quick-add-tags-list .quick-add-tag-chip').length;
             const composerPickerText = document.querySelector('#quick-add-tags-list [data-quick-tags-toggle]')?.textContent?.trim() || '';
             const firstCardHeightBefore = Math.round(document.querySelector('#thoughts-timeline .thought-card').getBoundingClientRect().height);
+            const viewportRect = document.querySelector('#thoughts-view .thoughts-scroll-viewport').getBoundingClientRect();
+            const afterOverlay = getComputedStyle(document.querySelector('#thoughts-view .thoughts-scroll-viewport'), '::after');
             return {
                 title: document.querySelector('#header-title h1')?.textContent,
                 composerDisplay: getComputedStyle(document.getElementById('quick-add-bar')).display,
@@ -240,6 +246,11 @@ async function run() {
                 flexDirection: timelineStyle.flexDirection,
                 timelineW: Math.round(timelineRect.width),
                 composerW: Math.round(composerRect.width),
+                viewportBottom: Math.round(viewportRect.bottom),
+                winH: window.innerHeight,
+                afterDisplay: afterOverlay.display,
+                afterHeight: parseFloat(afterOverlay.height),
+                afterBackdrop: afterOverlay.backdropFilter || afterOverlay.webkitBackdropFilter || '',
                 sidebarTagCount,
                 sidebarToggleText,
                 composerUnselectedChips,
@@ -254,6 +265,11 @@ async function run() {
         assert.equal(thoughtsState.flexDirection, 'column', 'Thoughts stacks vertically');
         assert(thoughtsState.timelineW <= 762, `Thoughts column width should cap at 760px, got ${thoughtsState.timelineW}`);
         assert(thoughtsState.composerW <= 762, `Composer width should match 760px feed, got ${thoughtsState.composerW}`);
+        assert(Math.abs(thoughtsState.viewportBottom - thoughtsState.winH) <= 2,
+            `Thoughts scroll viewport must extend all the way to bottom (${thoughtsState.viewportBottom} vs ${thoughtsState.winH})`);
+        assert.notEqual(thoughtsState.afterDisplay, 'none', 'Desktop Thoughts bottom fade/blur overlay must be active');
+        assert(thoughtsState.afterHeight >= 40, `Bottom progressive fade height must be >= 40px, got ${thoughtsState.afterHeight}`);
+        assert(thoughtsState.afterBackdrop.includes('blur'), `Bottom edge veil should apply backdrop blur, got ${thoughtsState.afterBackdrop}`);
         assert.equal(thoughtsState.sidebarTagCount, 10, 'Left sidebar collapses to top 10 tags by default');
         assert(thoughtsState.sidebarToggleText.includes('展开全部'), `Expected expand tag button, got ${thoughtsState.sidebarToggleText}`);
         assert.equal(thoughtsState.composerUnselectedChips, 0, 'Inline composer collapses unselected tag chips by default');

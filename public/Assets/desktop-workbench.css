@@ -202,6 +202,7 @@
         width: auto !important;
         max-width: none !important;
         height: 100% !important;
+        max-height: none !important;
         min-height: 0 !important;
         margin: 0 !important;
         padding: 0 !important;
@@ -332,6 +333,7 @@
         flex: 1 1 0 !important;
         min-width: 0 !important;
         height: 100% !important;
+        max-height: none !important;
         min-height: 0 !important;
         display: flex !important;
         flex-direction: column !important;
@@ -498,6 +500,7 @@
         width: 100% !important;
         max-width: none !important;
         height: auto !important;
+        max-height: none !important;
         margin: 0 !important;
         padding: 0 !important;
         top: 0 !important;
@@ -528,6 +531,7 @@
         min-height: 0 !important;
         width: 100% !important;
         height: 100% !important;
+        max-height: none !important;
         margin: 0 !important;
         padding: 0 !important;
         border: 0 !important;
@@ -774,6 +778,7 @@
         width: 100% !important;
         max-width: none !important;
         height: auto !important;
+        max-height: none !important;
         margin: 0 !important;
         padding: 16px 24px 20px !important;
         display: flex;
@@ -792,7 +797,7 @@
         margin: 0 auto !important;
     }
 
-    /* ── Thoughts 工作区（左栏筛选 + 顶部直写输入框 + 双列自适应流） ── */
+    /* ── Thoughts 工作区（左栏筛选 + 顶部直写输入框 + 单列舒适阅读流） ── */
     body.desktop-workbench-active #thoughts-view {
         flex: 1 1 0 !important;
         min-width: 0 !important;
@@ -800,6 +805,7 @@
         width: 100% !important;
         max-width: none !important;
         height: auto !important;
+        max-height: none !important;
         margin: 0 !important;
         padding: 0 !important;
         display: flex;
@@ -946,6 +952,74 @@
         display: flex !important;
         flex-direction: column !important;
         box-sizing: border-box !important;
+        position: relative !important;
+    }
+
+    /* 上下边缘渐进模糊淡出纱幕（仿 Grok 过渡边缘，static pointer-events:none 不挡滚轮不进热路径） */
+    body.desktop-workbench-active #thoughts-view .thoughts-scroll-viewport::before,
+    body.desktop-workbench-active #thoughts-view .thoughts-scroll-viewport::after {
+        content: '';
+        position: absolute;
+        left: 0;
+        right: 6px;
+        pointer-events: none;
+        z-index: 4;
+        display: block !important;
+    }
+
+    body.desktop-workbench-active #thoughts-view .thoughts-scroll-viewport::before {
+        top: 0;
+        height: 42px;
+        background: linear-gradient(
+            to bottom,
+            color-mix(in srgb, var(--bg-color) 88%, transparent) 0%,
+            color-mix(in srgb, var(--bg-color) 42%, transparent) 42%,
+            transparent 100%
+        );
+        -webkit-backdrop-filter: blur(14px) saturate(118%);
+        backdrop-filter: blur(14px) saturate(118%);
+        -webkit-mask-image: linear-gradient(
+            to bottom,
+            #000 0%,
+            rgba(0, 0, 0, 0.72) 32%,
+            rgba(0, 0, 0, 0.18) 64%,
+            transparent 100%
+        );
+        mask-image: linear-gradient(
+            to bottom,
+            #000 0%,
+            rgba(0, 0, 0, 0.72) 32%,
+            rgba(0, 0, 0, 0.18) 64%,
+            transparent 100%
+        );
+    }
+
+    body.desktop-workbench-active #thoughts-view .thoughts-scroll-viewport::after {
+        bottom: 0;
+        height: 60px;
+        background: linear-gradient(
+            to top,
+            color-mix(in srgb, var(--bg-color) 92%, transparent) 0%,
+            color-mix(in srgb, var(--bg-color) 48%, transparent) 44%,
+            color-mix(in srgb, var(--bg-color) 14%, transparent) 76%,
+            transparent 100%
+        );
+        -webkit-backdrop-filter: blur(14px) saturate(118%);
+        backdrop-filter: blur(14px) saturate(118%);
+        -webkit-mask-image: linear-gradient(
+            to top,
+            #000 0%,
+            rgba(0, 0, 0, 0.76) 36%,
+            rgba(0, 0, 0, 0.22) 68%,
+            transparent 100%
+        );
+        mask-image: linear-gradient(
+            to top,
+            #000 0%,
+            rgba(0, 0, 0, 0.76) 36%,
+            rgba(0, 0, 0, 0.22) 68%,
+            transparent 100%
+        );
     }
 
     body.desktop-workbench-active #thoughts-view .thoughts-scroll-area {
@@ -957,7 +1031,7 @@
         overflow-y: auto !important;
         overflow-x: hidden !important;
         margin: 0 !important;
-        padding: 18px 24px 72px !important;
+        padding: 24px 24px 92px !important;
         box-sizing: border-box !important;
     }
 
@@ -1498,6 +1572,6 @@
     }
 
     body.desktop-workbench-drawer #thoughts-view .thoughts-scroll-area {
-        padding: 14px 16px 68px !important;
+        padding: 22px 16px 84px !important;
     }
 }
