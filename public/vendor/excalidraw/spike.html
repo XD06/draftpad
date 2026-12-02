@@ -1,0 +1,1416 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>DumbPad Stage 0 · Excalidraw 官网同版验证</title>
+  <link rel="icon" href="/Assets/dumbpad-icon-192.png?v=3">
+  <link rel="stylesheet" href="./entry.css">
+  <style>
+    :root {
+      --dp-island-bg: #ffffff;
+      --dp-surface-subtle: #ececf4;
+      --dp-hover-bg: #f1f0ff;
+      --dp-border: rgba(0, 0, 0, 0.08);
+      --dp-divider: rgba(0, 0, 0, 0.1);
+      --dp-text: #1b1b1f;
+      --dp-muted: #6e6e77;
+      --dp-active-bg: #e0dfff;
+      --dp-active-fg: #5b57d1;
+      --dp-danger-fg: #c92a2a;
+      --dp-danger-bg: #fff5f5;
+      --dp-shadow: 0 1px 5px rgba(0, 0, 0, 0.08), 0 4px 16px rgba(0, 0, 0, 0.08);
+    }
+    body[data-theme="dark"] {
+      --dp-island-bg: #232329;
+      --dp-surface-subtle: #2e2e36;
+      --dp-hover-bg: #363547;
+      --dp-border: rgba(255, 255, 255, 0.10);
+      --dp-divider: rgba(255, 255, 255, 0.12);
+      --dp-text: #e3e3e8;
+      --dp-muted: #9a9aa6;
+      --dp-active-bg: #403e6a;
+      --dp-active-fg: #c4c2ff;
+      --dp-danger-fg: #ffa8a8;
+      --dp-danger-bg: #46171a;
+      --dp-shadow: 0 2px 8px rgba(0, 0, 0, 0.36), 0 6px 20px rgba(0, 0, 0, 0.32);
+    }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      overscroll-behavior: none;
+    }
+    #canvas-host {
+      position: fixed;
+      inset: 0;
+      touch-action: none;
+    }
+    [hidden] { display: none !important; }
+
+    body[data-touch-ui="phone"] #canvas-host,
+    body[data-touch-ui="tablet"] #canvas-host {
+      inset: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    }
+
+    /* 保留 Excalidraw 原生 .mobile-toolbar 宽度计算，不强撑 min-width 以免把 ⋮（含油漆桶/便利贴）挤出视口 */
+    body[data-touch-ui="phone"] .excalidraw .mobile-toolbar,
+    body[data-touch-ui="tablet"] .excalidraw .mobile-toolbar {
+      display: flex;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      overflow-y: hidden;
+      scrollbar-width: none;
+    }
+    body[data-touch-ui="phone"] .excalidraw .mobile-toolbar::-webkit-scrollbar,
+    body[data-touch-ui="tablet"] .excalidraw .mobile-toolbar::-webkit-scrollbar {
+      display: none;
+    }
+    body[data-touch-ui="phone"] .excalidraw .mobile-toolbar .ToolIcon,
+    body[data-touch-ui="tablet"] .excalidraw .mobile-toolbar .ToolIcon,
+    body[data-touch-ui="phone"] .excalidraw .main-menu-trigger,
+    body[data-touch-ui="tablet"] .excalidraw .main-menu-trigger,
+    body[data-touch-ui="phone"] .excalidraw .sidebar-trigger,
+    body[data-touch-ui="tablet"] .excalidraw .sidebar-trigger,
+    body[data-touch-ui="phone"] .excalidraw .undo-redo-buttons button,
+    body[data-touch-ui="tablet"] .excalidraw .undo-redo-buttons button {
+      min-height: 40px;
+    }
+    body[data-touch-ui="phone"] .excalidraw [role="menuitem"],
+    body[data-touch-ui="tablet"] .excalidraw [role="menuitem"],
+    body[data-touch-ui="phone"] .excalidraw .dropdown-menu-item,
+    body[data-touch-ui="tablet"] .excalidraw .dropdown-menu-item {
+      min-height: 44px;
+    }
+    body[data-touch-ui="phone"] .excalidraw .dropdown-menu,
+    body[data-touch-ui="tablet"] .excalidraw .dropdown-menu,
+    body[data-touch-ui="phone"] .excalidraw [role="menu"],
+    body[data-touch-ui="tablet"] .excalidraw [role="menu"] {
+      max-height: calc(100dvh - 140px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+
+    .dp-touch-pill {
+      position: fixed;
+      z-index: 2495;
+      box-sizing: border-box;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 10px;
+      border: 1px solid var(--dp-border);
+      background: var(--dp-island-bg);
+      color: var(--dp-text);
+      box-shadow: var(--dp-shadow);
+      font: 500 12px/1.2 system-ui, -apple-system, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+    #touch-studio-bar {
+      height: 40px;
+      padding: 0;
+      gap: 0;
+    }
+    body[data-touch-ui="tablet"] #touch-fit-btn {
+      display: none;
+    }
+
+    .dp-icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-width: 36px;
+      height: 36px;
+      padding: 0;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--dp-text);
+      font: 500 12px/1.2 system-ui, -apple-system, sans-serif;
+      white-space: nowrap;
+      cursor: pointer;
+      flex-shrink: 0;
+      touch-action: manipulation;
+      transition: background-color 0.12s ease, color 0.12s ease, transform 0.08s ease;
+    }
+    #touch-studio-bar .dp-icon-btn {
+      min-width: 40px;
+      height: 38px;
+      border-radius: 9px;
+    }
+    #touch-fit-btn {
+      width: auto;
+      min-width: 44px;
+      padding: 0 8px;
+      font-variant-numeric: tabular-nums;
+      font-size: 11.5px;
+      color: var(--dp-muted);
+    }
+    #touch-selection-bar {
+      height: 46px;
+      padding: 3px;
+      gap: 2px;
+      max-width: calc(100vw - 16px);
+      overflow-x: auto;
+      overflow-y: hidden;
+      scrollbar-width: none;
+    }
+    #touch-selection-bar::-webkit-scrollbar { display: none; }
+    #touch-selection-bar .dp-icon-btn {
+      min-width: 40px;
+      height: 38px;
+    }
+    .dp-pill-divider {
+      width: 1px;
+      height: 20px;
+      margin: 0 2px;
+      background: var(--dp-divider);
+      flex-shrink: 0;
+    }
+
+    .dp-icon-btn:hover { background: var(--dp-hover-bg); }
+    .dp-icon-btn:active { transform: scale(0.94); }
+    .dp-icon-btn.is-active,
+    .dp-icon-btn[aria-pressed="true"] {
+      background: var(--dp-active-bg);
+      color: var(--dp-active-fg);
+    }
+    .dp-icon-btn[data-variant="danger"] {
+      color: var(--dp-danger-fg);
+    }
+    .dp-icon-btn[data-variant="danger"]:hover {
+      background: var(--dp-danger-bg);
+    }
+    .dp-svg {
+      width: 18px;
+      height: 18px;
+      display: block;
+      flex-shrink: 0;
+    }
+
+    #touch-popover-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 2490;
+      background: transparent;
+      touch-action: none;
+    }
+
+    #touch-templates-popover {
+      position: fixed;
+      z-index: 2500;
+      box-sizing: border-box;
+      width: min(264px, calc(100vw - 16px));
+      max-height: calc(100dvh - 120px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 10px;
+      border-radius: 12px;
+      border: 1px solid var(--dp-border);
+      background: var(--dp-island-bg);
+      color: var(--dp-text);
+      box-shadow: var(--dp-shadow);
+      font: 12px/1.4 system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .dp-pop-section {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .dp-pop-title {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--dp-muted);
+      padding: 0 2px;
+    }
+    .dp-pop-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .dp-pop-shape-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .dp-pop-shape-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      height: 40px;
+      padding: 0;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: var(--dp-surface-subtle);
+      color: var(--dp-text);
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .dp-pop-shape-btn:hover { background: var(--dp-hover-bg); }
+    .dp-pop-shape-btn:active { transform: scale(0.95); }
+    .dp-pop-shape-btn .dp-svg {
+      width: 18px;
+      height: 18px;
+    }
+    .dp-pop-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      width: 100%;
+      box-sizing: border-box;
+      min-height: 40px;
+      padding: 0 10px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: var(--dp-surface-subtle);
+      color: var(--dp-text);
+      font: 500 12px/1.2 system-ui, -apple-system, sans-serif;
+      white-space: nowrap;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .dp-pop-btn:hover { background: var(--dp-hover-bg); }
+    .dp-pop-btn:active { transform: scale(0.97); }
+    .dp-pop-btn.is-active,
+    .dp-pop-btn[aria-pressed="true"] {
+      background: var(--dp-active-bg);
+      color: var(--dp-active-fg);
+    }
+    .dp-pop-btn .dp-svg {
+      width: 15px;
+      height: 15px;
+    }
+
+    #touch-connect-handles {
+      position: fixed;
+      inset: 0;
+      z-index: 2350;
+      pointer-events: none;
+    }
+    .dp-connect-dot {
+      position: fixed;
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      border-radius: 999px;
+      border: 1.5px solid var(--dp-active-fg);
+      background: var(--dp-island-bg);
+      color: var(--dp-active-fg);
+      font: 600 18px/1 system-ui, sans-serif;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: var(--dp-shadow);
+      pointer-events: auto;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .dp-connect-dot:active { transform: scale(0.9); }
+
+    @media (max-height: 500px) {
+      #touch-studio-bar {
+        height: 36px;
+      }
+      #touch-studio-bar .dp-icon-btn {
+        min-width: 36px;
+        height: 34px;
+      }
+      #touch-selection-bar {
+        height: 42px;
+      }
+      #touch-selection-bar .dp-icon-btn {
+        min-width: 36px;
+        height: 34px;
+      }
+      body[data-touch-ui="phone"] .excalidraw .mobile-toolbar .ToolIcon,
+      body[data-touch-ui="phone"] .excalidraw .main-menu-trigger,
+      body[data-touch-ui="phone"] .excalidraw .sidebar-trigger {
+        min-height: 36px;
+      }
+    }
+
+    #stage0-hud {
+      position: fixed;
+      z-index: 3000;
+      top: 84px;
+      right: 12px;
+      width: min(310px, calc(100vw - 24px));
+      max-height: calc(100dvh - 170px);
+      overflow: auto;
+      padding: 12px;
+      border-radius: 12px;
+      color: #f4f4f5;
+      background: rgba(24, 24, 27, 0.94);
+      font: 12px/1.5 system-ui, sans-serif;
+      box-shadow: 0 8px 28px #0003;
+    }
+    #stage0-hud header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    #stage0-hud dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; }
+    #stage0-hud dd { margin: 0; overflow-wrap: anywhere; }
+    #stage0-hud button { min-height: 40px; padding: 8px 10px; border: 0; border-radius: 6px; color: inherit; background: #3f3f46; cursor: pointer; font: inherit; }
+    #stage0-hud button:disabled { opacity: .4; }
+    #stage0-hud .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    #stage0-hud .ok { color: #6ee7b7; }
+    #stage0-hud .danger { color: #fda4af; }
+    #stage0-hud.collapsed { width: auto; padding: 4px 8px; }
+    #stage0-hud.collapsed .hud-body { display: none; }
+    @media (pointer: coarse) {
+      #stage0-hud button { min-width: 44px; min-height: 44px; }
+    }
+  </style>
+</head>
+<body data-touch-ui="none">
+  <div id="canvas-host" aria-label="Excalidraw 画布"></div>
+
+  <!-- 手机/平板融合原生顶栏的图标优先快捷组：桌面端始终 hidden -->
+  <div id="touch-studio-bar" class="dp-touch-pill" hidden role="toolbar" aria-label="触屏快捷工具">
+    <button id="touch-templates-btn" class="dp-icon-btn" type="button" aria-label="模板与样式" title="模板与样式" aria-expanded="false" aria-controls="touch-templates-popover">
+      <svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+        <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+        <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+        <path d="M6.5 10v7.5H14"/>
+      </svg>
+    </button>
+    <button id="touch-fit-btn" class="dp-icon-btn" type="button" aria-label="适屏缩放，双击重置 100%" title="单点适屏，双击 100%">100%</button>
+    <button id="touch-pen-only-btn" class="dp-icon-btn" type="button" aria-label="仅笔绘模式" title="仅笔绘模式（开启后手指仅缩放平移）" aria-pressed="false">
+      <svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L8 18l-4 1 1-4Z"/>
+        <path d="m14 6 3 3"/>
+        <path d="M15 19h5"/>
+      </svg>
+    </button>
+  </div>
+
+  <div id="touch-popover-backdrop" hidden aria-hidden="true"></div>
+
+  <!-- 模板/绘风/插图轻量弹窗 -->
+  <div id="touch-templates-popover" hidden role="dialog" aria-label="模板与样式">
+    <div class="dp-pop-section">
+      <div class="dp-pop-title">起步模板</div>
+      <div class="dp-pop-grid">
+        <button id="tpl-flowchart" class="dp-pop-btn" type="button">
+          <svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="3" width="10" height="5" rx="1.5"/><path d="M12 8v4"/><path d="m12 12 4 4-4 4-4-4Z"/></svg>
+          <span>流程图</span>
+        </button>
+        <button id="tpl-mindmap" class="dp-pop-btn" type="button">
+          <svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="9" width="6" height="6" rx="1.5"/><rect x="15" y="4" width="7" height="5" rx="1.5"/><rect x="15" y="15" width="7" height="5" rx="1.5"/><path d="M8 12c3.5 0 3.5-5.5 7-5.5"/><path d="M8 12c3.5 0 3.5 5.5 7 5.5"/></svg>
+          <span>思维导图</span>
+        </button>
+      </div>
+    </div>
+    <div class="dp-pop-section">
+      <div class="dp-pop-title">更多形状</div>
+      <div id="touch-shapes-grid" class="dp-pop-shape-grid" role="group" aria-label="扩展形状"></div>
+    </div>
+    <div class="dp-pop-section">
+      <div class="dp-pop-title">绘图风格</div>
+      <div class="dp-pop-grid">
+        <button id="preset-standard" class="dp-pop-btn is-active" type="button" aria-pressed="true">规整商务</button>
+        <button id="preset-sketch" class="dp-pop-btn" type="button" aria-pressed="false">手绘草图</button>
+      </div>
+    </div>
+    <div class="dp-pop-section">
+      <div class="dp-pop-title">画布辅助</div>
+      <div class="dp-pop-grid">
+        <label id="touch-insert-image" class="dp-pop-btn" for="touch-image-input">
+          <svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5L5 20"/></svg>
+          <span>插图</span>
+        </label>
+        <button id="touch-reset-zoom" class="dp-pop-btn" type="button">
+          <svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/></svg>
+          <span>重置 100%</span>
+        </button>
+        <button id="touch-toggle-hud" class="dp-pop-btn" type="button" style="grid-column: span 2;">诊断浮窗</button>
+      </div>
+      <input id="touch-image-input" type="file" accept="image/*" hidden>
+    </div>
+  </div>
+
+  <!-- 触屏图标优先上下文胶囊（仿 Freeform / Miro） -->
+  <div id="touch-selection-bar" class="dp-touch-pill" hidden role="toolbar" aria-label="选中节点快捷操作"></div>
+
+  <!-- 平板端单选图形四向 + 快连圆点 -->
+  <div id="touch-connect-handles" hidden aria-label="快速连接节点"></div>
+
+  <aside id="stage0-hud" hidden aria-label="Stage 0 诊断">
+    <header><strong>Stage 0 诊断</strong><button id="btn-hud-toggle" type="button" aria-expanded="true">收起</button></header>
+    <div class="hud-body">
+      <dl>
+        <dt>Native build</dt><dd id="hud-build">加载中</dd>
+        <dt>Kernel</dt><dd id="hud-kernel"></dd>
+        <dt>Bundle load</dt><dd id="hud-load"></dd>
+        <dt>Pointer</dt><dd id="hud-pointer">—</dd>
+        <dt>External Req</dt><dd id="hud-external" class="ok">0</dd>
+        <dt>Heap Delta</dt><dd id="hud-heap"></dd>
+        <dt>Local draft</dt><dd id="hud-save">浏览器 IndexedDB</dd>
+      </dl>
+      <div class="actions">
+        <button id="btn-load-flowchart" type="button">流程图模板</button>
+        <button id="btn-load-mindmap" type="button">导图模板</button>
+        <button id="btn-node-down" type="button" disabled>下一节点</button>
+        <button id="btn-mem-bench" type="button">连开关 10 次测内存</button>
+      </div>
+    </div>
+  </aside>
+  <script type="module">
+    const hostEl = document.getElementById('canvas-host');
+    const hud = document.getElementById('stage0-hud');
+    const studioBar = document.getElementById('touch-studio-bar');
+    const templatesBtn = document.getElementById('touch-templates-btn');
+    const fitBtn = document.getElementById('touch-fit-btn');
+    const penOnlyBtn = document.getElementById('touch-pen-only-btn');
+    const popoverBackdrop = document.getElementById('touch-popover-backdrop');
+    const templatesPopover = document.getElementById('touch-templates-popover');
+    const shapesGrid = document.getElementById('touch-shapes-grid');
+    const selectionBar = document.getElementById('touch-selection-bar');
+    const connectHandles = document.getElementById('touch-connect-handles');
+    const presetStandardBtn = document.getElementById('preset-standard');
+    const presetSketchBtn = document.getElementById('preset-sketch');
+    const touchImageInput = document.getElementById('touch-image-input');
+    const diagnostic = new URLSearchParams(location.search).has('diagnostics');
+    hud.hidden = !diagnostic;
+
+    let currentHost = null;
+    let currentApi = null;
+    let primaryShape = null;
+    let selectionInfo = { selectedIds: [], selectedElements: [], primaryShape: null, isPolygonShape: false, canEditExtendedText: false, canGroup: false, canUngroup: false, appState: null };
+    let uiInfo = { formFactor: 'desktop', isTouchScreen: false, isLandscape: true, penMode: false, zoomPercent: 100, editingText: false, isDragging: false, openOverlay: false, viewModeEnabled: false, roughness: 0 };
+    let currentTouchMode = 'none';
+    let currentStylePreset = 'standard';
+    let popoverOpen = false;
+    let lastFitTapAt = 0;
+    let layoutRaf = 0;
+
+    let isBenchRunning = false;
+    let saveTimer = null;
+    let pendingSave = null;
+    let lastSignature = '';
+    let saveFailed = false;
+    let pointerCancelCount = 0;
+    let lastPointerType = '—';
+    const externalUrls = new Set();
+    const external = document.getElementById('hud-external');
+    const heap = document.getElementById('hud-heap');
+    const saveStatus = document.getElementById('hud-save');
+
+    const ACTION_META = {
+      'node-down': {
+        label: '向下一步节点',
+        svg: '<svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="3" width="10" height="5" rx="1.5"/><path d="M12 8v6"/><path d="m9.5 11.5 2.5 2.5 2.5-2.5"/><rect x="6" y="16" width="12" height="5" rx="1.5"/></svg>',
+      },
+      'node-right': {
+        label: '向右分支节点',
+        svg: '<svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="7" width="6" height="10" rx="1.5"/><path d="M8.5 12h6"/><path d="m12 9.5 2.5 2.5-2.5 2.5"/><rect x="15.5" y="7" width="6" height="10" rx="1.5"/></svg>',
+      },
+      'node-diamond': {
+        label: '添加判断节点',
+        svg: '<svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4"/><path d="m9.5 5 2.5 2.5L14.5 5"/><path d="m12 9 7 6-7 6-7-6Z"/></svg>',
+      },
+      'node-child': {
+        label: '添加子节点',
+        svg: '<svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="9" width="6" height="6" rx="1.5"/><path d="M8.5 12c3.5 0 3.5-5 7-5"/><path d="M12 12v5h3.5"/><rect x="15.5" y="4.5" width="6" height="5" rx="1.5"/><circle cx="18.5" cy="17" r="2"/></svg>',
+      },
+      'node-sibling': {
+        label: '添加同级节点',
+        svg: '<svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4v13h4"/><path d="M5 8h4"/><rect x="9" y="5" width="11" height="5" rx="1.5"/><rect x="9" y="14" width="11" height="5" rx="1.5"/></svg>',
+      },
+      'edit-text': {
+        label: '编辑文字',
+        svg: '<svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+      },
+      'group': {
+        label: '编组',
+        svg: '<svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 2"/><rect x="7" y="7" width="5" height="5" rx="1"/><rect x="12" y="12" width="5" height="5" rx="1"/></svg>',
+      },
+      'ungroup': {
+        label: '取消编组',
+        svg: '<svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/><path d="M16 4h4v4"/><path d="M8 20H4v-4"/></svg>',
+      },
+      'duplicate': {
+        label: '复制',
+        svg: '<svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+      },
+      'delete': {
+        label: '删除',
+        svg: '<svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>',
+      },
+    };
+
+    function recordResource(name) {
+      if (!name || /^(data|blob):/.test(name)) return;
+      try {
+        if (new URL(name, location.href).origin === location.origin) return;
+        externalUrls.add(name);
+        external.textContent = String(externalUrls.size);
+        external.className = 'danger';
+      } catch {}
+    }
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) recordResource(entry.name);
+    }).observe({ type: 'resource', buffered: true });
+    window.addEventListener('securitypolicyviolation', (event) => recordResource(event.blockedURI));
+    window.addEventListener('pointerdown', (event) => {
+      lastPointerType = event.pointerType;
+      document.getElementById('hud-pointer').textContent = lastPointerType + ' | cancel: ' + pointerCancelCount;
+    }, { capture: true, passive: true });
+    window.addEventListener('pointercancel', () => {
+      pointerCancelCount += 1;
+      document.getElementById('hud-pointer').textContent = lastPointerType + ' | cancel: ' + pointerCancelCount;
+    }, { passive: true });
+    document.getElementById('hud-kernel').textContent = (navigator.userAgent.match(/(?:ArkWeb|Chrome)\/[\d.]+/) || ['Unknown'])[0] + ' | SW: ' + ('serviceWorker' in navigator);
+    document.getElementById('btn-hud-toggle').addEventListener('click', (event) => {
+      const collapsed = hud.classList.toggle('collapsed');
+      event.currentTarget.textContent = collapsed ? '展开' : '收起';
+      event.currentTarget.setAttribute('aria-expanded', String(!collapsed));
+      scheduleTouchLayout();
+    });
+
+    const database = new Promise((resolve, reject) => {
+      const request = indexedDB.open('DumbPadStage0NativeCanvas', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('drafts');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(new Error('草稿数据库被其他页面占用'));
+    });
+    // Observe rejection immediately while the bundle is loading.
+    database.catch(() => {});
+    async function readDraft() {
+      const db = await database;
+      return new Promise((resolve, reject) => {
+        const request = db.transaction('drafts').objectStore('drafts').get('active');
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error);
+      });
+    }
+    function reportSaveError(error) {
+      saveStatus.textContent = '保存失败：请导出文件备份';
+      saveStatus.className = 'danger';
+      if (!saveFailed) currentApi?.setToast?.({ message: '浏览器草稿保存失败，请使用菜单导出文件备份。', duration: 8000 });
+      saveFailed = true;
+      console.error('Stage 0 browser draft:', error);
+    }
+    async function flushSave() {
+      clearTimeout(saveTimer);
+      if (!pendingSave || isBenchRunning) return;
+      const snapshot = pendingSave;
+      pendingSave = null;
+      try {
+        const db = await database;
+        await new Promise((resolve, reject) => {
+          const transaction = db.transaction('drafts', 'readwrite');
+          transaction.objectStore('drafts').put(snapshot, 'active');
+          transaction.oncomplete = resolve;
+          transaction.onerror = () => reject(transaction.error);
+          transaction.onabort = () => reject(transaction.error);
+        });
+        saveFailed = false;
+        saveStatus.textContent = '已保存于此浏览器';
+        saveStatus.className = 'ok';
+      } catch (error) {
+        reportSaveError(error);
+      }
+    }
+
+    function computeTouchMode() {
+      const formFactor = currentHost?.getEditorInterface?.()?.formFactor || uiInfo.formFactor || 'desktop';
+      const coarse = window.matchMedia('(pointer: coarse)').matches;
+      const isTouch = coarse || (Boolean(uiInfo.isTouchScreen) && formFactor !== 'desktop');
+      if (!isTouch && formFactor === 'desktop') return 'none';
+      if (formFactor === 'phone' || (isTouch && (window.innerWidth < 600 || window.innerHeight <= 500))) {
+        return 'phone';
+      }
+      return isTouch ? 'tablet' : 'none';
+    }
+
+    function getVisibleRects(selectors) {
+      const rects = [];
+      for (const selector of selectors) {
+        for (const el of hostEl.querySelectorAll(selector)) {
+          if (el.getClientRects().length === 0) continue;
+          const style = getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden') continue;
+          const r = el.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) rects.push(r);
+        }
+      }
+      return rects;
+    }
+
+    function rectsOverlap(a, b, gap = 4) {
+      return !(a.right + gap <= b.left || a.left - gap >= b.right || a.bottom + gap <= b.top || a.top - gap >= b.bottom);
+    }
+
+    let lastTouchActionAt = 0;
+
+    function bindTouchAction(el, handler) {
+      if (!el) return;
+      let activePointer = null;
+      let moved = false;
+
+      const stop = (event) => {
+        event.stopPropagation();
+      };
+      el.addEventListener('touchstart', stop, { passive: true });
+      el.addEventListener('pointerdown', (event) => {
+        event.stopPropagation();
+        if (event.pointerType === 'touch' || event.pointerType === 'pen') {
+          activePointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+          moved = false;
+        } else if (event.pointerType === 'mouse') {
+          lastTouchActionAt = 0;
+        }
+      });
+      el.addEventListener('pointermove', (event) => {
+        if (!activePointer || event.pointerId !== activePointer.id) return;
+        if (Math.hypot(event.clientX - activePointer.x, event.clientY - activePointer.y) > 10) {
+          moved = true;
+        }
+      }, { passive: true });
+      el.addEventListener('pointercancel', () => {
+        activePointer = null;
+        moved = false;
+      }, { passive: true });
+      el.addEventListener('pointerup', (event) => {
+        event.stopPropagation();
+        if (!activePointer || event.pointerId !== activePointer.id) return;
+        const wasMoved = moved;
+        activePointer = null;
+        moved = false;
+        lastTouchActionAt = performance.now();
+        if (!wasMoved) {
+          handler(event);
+        }
+      });
+      el.addEventListener('click', (event) => {
+        event.stopPropagation();
+        if (performance.now() - lastTouchActionAt < 450) return;
+        handler(event);
+      });
+    }
+
+    function setPopoverOpen(nextOpen) {
+      popoverOpen = Boolean(nextOpen) && currentTouchMode !== 'none';
+      popoverBackdrop.hidden = !popoverOpen;
+      templatesPopover.hidden = !popoverOpen;
+      templatesBtn.setAttribute('aria-expanded', String(popoverOpen));
+      templatesBtn.classList.toggle('is-active', popoverOpen);
+      scheduleTouchLayout();
+    }
+
+    function syncPresetButtons(styleName) {
+      currentStylePreset = styleName === 'sketch' ? 'sketch' : 'standard';
+      const isStd = currentStylePreset === 'standard';
+      presetStandardBtn.classList.toggle('is-active', isStd);
+      presetStandardBtn.setAttribute('aria-pressed', String(isStd));
+      presetSketchBtn.classList.toggle('is-active', !isStd);
+      presetSketchBtn.setAttribute('aria-pressed', String(!isStd));
+    }
+
+    function getSelectionViewportBounds() {
+      const appState = selectionInfo.appState || currentApi?.getAppState?.();
+      const els = selectionInfo.selectedElements || [];
+      if (!appState || !els.length) return null;
+      const hostRect = hostEl.getBoundingClientRect();
+      const zoom = appState.zoom?.value || 1;
+      const scrollX = appState.scrollX || 0;
+      const scrollY = appState.scrollY || 0;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const el of els) {
+        if (Array.isArray(el.points) && el.points.length) {
+          for (const pt of el.points) {
+            const vx = (el.x + pt[0] + scrollX) * zoom + hostRect.left;
+            const vy = (el.y + pt[1] + scrollY) * zoom + hostRect.top;
+            minX = Math.min(minX, vx);
+            minY = Math.min(minY, vy);
+            maxX = Math.max(maxX, vx);
+            maxY = Math.max(maxY, vy);
+          }
+        } else {
+          const x1 = (el.x + scrollX) * zoom + hostRect.left;
+          const y1 = (el.y + scrollY) * zoom + hostRect.top;
+          const x2 = (el.x + (el.width || 0) + scrollX) * zoom + hostRect.left;
+          const y2 = (el.y + (el.height || 0) + scrollY) * zoom + hostRect.top;
+          minX = Math.min(minX, x1, x2);
+          minY = Math.min(minY, y1, y2);
+          maxX = Math.max(maxX, x1, x2);
+          maxY = Math.max(maxY, y1, y2);
+        }
+      }
+      if (!Number.isFinite(minX)) return null;
+      return { left: minX, top: minY, right: maxX, bottom: maxY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
+    }
+
+    function makeActionButton(action, extraAttrs = {}) {
+      const meta = ACTION_META[action] || { label: action, svg: '' };
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'dp-icon-btn';
+      btn.dataset.action = action;
+      btn.setAttribute('aria-label', meta.label);
+      btn.setAttribute('title', meta.label);
+      btn.innerHTML = meta.svg;
+      for (const [k, v] of Object.entries(extraAttrs)) {
+        if (v != null) btn.setAttribute(k, String(v));
+      }
+      bindTouchAction(btn, () => runSelectionAction(action));
+      return btn;
+    }
+
+    function makeDivider() {
+      const sep = document.createElement('span');
+      sep.className = 'dp-pill-divider';
+      sep.setAttribute('aria-hidden', 'true');
+      return sep;
+    }
+
+    function rebuildSelectionBar() {
+      const els = selectionInfo.selectedElements || [];
+      selectionBar.replaceChildren();
+      if (!els.length) return;
+      if (selectionInfo.primaryShape) {
+        const isMindmap = selectionInfo.primaryShape.customData?.dumbpad?.role === 'mindmap-node';
+        if (isMindmap) {
+          selectionBar.append(
+            makeActionButton('node-child'),
+            makeActionButton('node-sibling')
+          );
+        } else {
+          selectionBar.append(
+            makeActionButton('node-down'),
+            makeActionButton('node-right'),
+            makeActionButton('node-diamond')
+          );
+        }
+        selectionBar.append(
+          makeDivider(),
+          makeActionButton('edit-text'),
+          makeActionButton('duplicate'),
+          makeActionButton('delete', { 'data-variant': 'danger' })
+        );
+        return;
+      }
+      if (els.length >= 2) {
+        if (selectionInfo.canEditExtendedText) {
+          selectionBar.append(makeActionButton('edit-text'));
+        }
+        if (selectionInfo.canGroup) {
+          selectionBar.append(makeActionButton('group'));
+        } else if (selectionInfo.canUngroup) {
+          selectionBar.append(makeActionButton('ungroup'));
+        }
+        selectionBar.append(
+          makeActionButton('duplicate'),
+          makeActionButton('delete', { 'data-variant': 'danger' })
+        );
+        return;
+      }
+      if (els[0].type === 'text' || selectionInfo.canEditExtendedText) {
+        selectionBar.append(makeActionButton('edit-text'));
+      }
+      selectionBar.append(
+        makeActionButton('duplicate'),
+        makeActionButton('delete', { 'data-variant': 'danger' })
+      );
+    }
+
+    function runSelectionAction(action) {
+      if (!currentHost) return;
+      const shape = selectionInfo.primaryShape;
+      const style = currentStylePreset;
+      if (action === 'node-down' && shape) {
+        currentHost.appendConnectedNode(shape.id, { direction: 'down', shapeType: 'rectangle', labelText: '下一步', style });
+      } else if (action === 'node-right' && shape) {
+        currentHost.appendConnectedNode(shape.id, { direction: 'right', shapeType: 'rectangle', labelText: '分支', style });
+      } else if (action === 'node-diamond' && shape) {
+        currentHost.appendConnectedNode(shape.id, { direction: 'down', shapeType: 'diamond', labelText: '判断？', style });
+      } else if (action === 'node-child' && shape) {
+        currentHost.appendConnectedNode(shape.id, { relation: 'child', shapeType: 'rectangle', labelText: '子主题', style });
+      } else if (action === 'node-sibling' && shape) {
+        currentHost.appendConnectedNode(shape.id, { relation: 'sibling', shapeType: 'rectangle', labelText: '同级主题', style });
+      } else if (action === 'edit-text') {
+        currentHost.focusSelectedText();
+      } else if (action === 'duplicate') {
+        currentHost.duplicateSelected();
+      } else if (action === 'delete') {
+        currentHost.deleteSelected();
+      } else if (action === 'group' || action === 'ungroup') {
+        currentHost.toggleGroupSelected();
+      }
+    }
+
+    function layoutTouchUI() {
+      layoutRaf = 0;
+      currentTouchMode = computeTouchMode();
+      document.body.dataset.touchUi = currentTouchMode;
+
+      if (currentTouchMode === 'none') {
+        studioBar.hidden = true;
+        popoverBackdrop.hidden = true;
+        templatesPopover.hidden = true;
+        selectionBar.hidden = true;
+        connectHandles.hidden = true;
+        popoverOpen = false;
+        hud.style.top = '';
+        hud.style.right = '';
+        return;
+      }
+
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const hiddenAll = Boolean(uiInfo.editingText || uiInfo.isDragging || uiInfo.openOverlay || uiInfo.viewModeEnabled);
+
+      const topRightRects = getVisibleRects([
+        '.excalidraw-ui-top-right',
+        '.layer-ui__wrapper__top-right',
+        '.sidebar-trigger',
+        '.ToolIcon__penMode',
+      ]).filter((r) => r.top < vh * 0.45 && r.right > vw * 0.5);
+
+      const topBarrierRects = getVisibleRects([
+        '.excalidraw-ui-top-left',
+        '.main-menu-trigger',
+        '.App-toolbar-container',
+      ]).filter((r) => r.top < vh * 0.45);
+
+      const allTopRects = getVisibleRects([
+        '.excalidraw-ui-top-left',
+        '.excalidraw-ui-top-right',
+        '.App-menu_top',
+        '.layer-ui__wrapper__top-right',
+        '.App-toolbar-container',
+        '.main-menu-trigger',
+        '.sidebar-trigger',
+        '.ToolIcon__penMode',
+      ]).filter((r) => r.top < vh * 0.45);
+
+      const bottomRects = getVisibleRects([
+        '.App-bottom-bar',
+        '.layer-ui__wrapper__footer',
+        '.zoom-actions',
+        '.undo-redo-buttons',
+        '.minimap-toggle',
+        '.help-icon',
+      ]).filter((r) => r.top > vh * 0.45);
+
+      let topSafe = 12;
+      for (const r of allTopRects) {
+        topSafe = Math.max(topSafe, r.bottom + 8);
+      }
+      let bottomSafe = vh - 12;
+      for (const r of bottomRects) {
+        bottomSafe = Math.min(bottomSafe, r.top - 8);
+      }
+
+      // 1. 融入原生顶栏的紧凑图标快捷组：优先与右上角 sidebar-trigger 同行左邻；仅在平板竖屏顶栏空间不足时紧贴其下方
+      studioBar.hidden = hiddenAll;
+      let studioRect = null;
+      if (!hiddenAll) {
+        const barW = studioBar.offsetWidth || (currentTouchMode === 'tablet' ? 84 : 130);
+        const barH = studioBar.offsetHeight || 40;
+        let topRightLeft = vw - 12;
+        let topRightRight = vw - 12;
+        let topRightTop = 12;
+        let topRightBottom = 52;
+        if (topRightRects.length) {
+          topRightLeft = Math.min(...topRightRects.map((r) => r.left));
+          topRightRight = Math.max(...topRightRects.map((r) => r.right));
+          topRightTop = Math.min(...topRightRects.map((r) => r.top));
+          topRightBottom = Math.max(...topRightRects.map((r) => r.bottom));
+        }
+        let leftBarrier = 12;
+        for (const r of topBarrierRects) {
+          if (r.left < topRightLeft) {
+            leftBarrier = Math.max(leftBarrier, r.right + 8);
+          }
+        }
+        const sameRowRight = Math.round(vw - topRightLeft + 8);
+        const sameRowLeft = topRightLeft - 8 - barW;
+        const canPlaceSameRow = topRightRects.length > 0 && sameRowLeft >= leftBarrier;
+
+        if (canPlaceSameRow) {
+          studioBar.style.top = `${Math.round(topRightTop)}px`;
+          studioBar.style.right = `${Math.max(8, sameRowRight)}px`;
+          studioBar.style.left = 'auto';
+        } else {
+          const fallbackTop = Math.max(12, Math.min(topRightBottom + 8, Math.max(12, bottomSafe - barH)));
+          const fallbackRight = Math.max(10, Math.round(vw - topRightRight));
+          studioBar.style.top = `${Math.round(fallbackTop)}px`;
+          studioBar.style.right = `${fallbackRight}px`;
+          studioBar.style.left = 'auto';
+        }
+        studioRect = studioBar.getBoundingClientRect();
+      }
+
+      // 诊断 HUD 若开启，自动避让 studioBar
+      if (!hud.hidden) {
+        const hudTop = Math.max(topSafe, studioRect ? Math.round(studioRect.bottom + 8) : 64);
+        if (vh <= 500 && studioRect) {
+          hud.style.top = '58px';
+          hud.style.right = 'auto';
+          hud.style.left = '12px';
+        } else {
+          hud.style.top = `${Math.min(hudTop, Math.max(12, bottomSafe - 160))}px`;
+          hud.style.right = '12px';
+          hud.style.left = 'auto';
+        }
+      }
+
+      // 2. 模板/绘风弹窗定位
+      if (popoverOpen && !hiddenAll && studioRect) {
+        popoverBackdrop.hidden = false;
+        templatesPopover.hidden = false;
+        const popW = templatesPopover.offsetWidth || 260;
+        const popH = templatesPopover.offsetHeight || 220;
+        const left = Math.max(8, Math.min(studioRect.right - popW, vw - popW - 8));
+        const top = Math.max(8, Math.min(studioRect.bottom + 8, Math.max(8, vh - popH - 12)));
+        templatesPopover.style.left = `${Math.round(left)}px`;
+        templatesPopover.style.top = `${Math.round(top)}px`;
+      } else {
+        popoverBackdrop.hidden = true;
+        templatesPopover.hidden = true;
+      }
+
+      // 3. 上下文选中操作栏
+      const showSelection = !hiddenAll && !popoverOpen && (selectionInfo.selectedElements?.length || 0) >= 1;
+      const selBounds = showSelection ? getSelectionViewportBounds() : null;
+      let selBarRect = null;
+      if (showSelection && selBounds) {
+        selectionBar.hidden = false;
+        const barW = selectionBar.offsetWidth || 240;
+        const barH = selectionBar.offsetHeight || 46;
+        const barLeft = Math.max(8, Math.min(selBounds.cx - barW / 2, vw - barW - 8));
+        const aboveTop = selBounds.top - barH - 12;
+        const belowTop = selBounds.bottom + 12;
+        const minAllowedTop = Math.max(topSafe, 12);
+        const maxAllowedTop = Math.max(minAllowedTop, bottomSafe - barH);
+
+        let barTop = aboveTop;
+        if (aboveTop < minAllowedTop) {
+          barTop = belowTop <= maxAllowedTop ? belowTop : maxAllowedTop;
+        }
+        barTop = Math.max(minAllowedTop, Math.min(barTop, maxAllowedTop));
+
+        const candidate = { left: barLeft, top: barTop, right: barLeft + barW, bottom: barTop + barH };
+        if (studioRect && rectsOverlap(candidate, studioRect, 6)) {
+          const pushedDown = studioRect.bottom + 8;
+          if (pushedDown <= maxAllowedTop) {
+            barTop = pushedDown;
+          }
+        }
+        selectionBar.style.left = `${Math.round(barLeft)}px`;
+        selectionBar.style.top = `${Math.round(barTop)}px`;
+        selBarRect = selectionBar.getBoundingClientRect();
+      } else {
+        selectionBar.hidden = true;
+      }
+
+      // 4. 平板端四向 + 快连圆点
+      connectHandles.replaceChildren();
+      if (currentTouchMode === 'tablet' && showSelection && selectionInfo.primaryShape && selBounds) {
+        connectHandles.hidden = false;
+        const shape = selectionInfo.primaryShape;
+        const isMindmap = shape.customData?.dumbpad?.role === 'mindmap-node';
+        const dotSize = 34;
+        const offset = 24;
+        const candidates = [
+          { dir: 'up', label: '向上连接节点', cx: selBounds.cx, cy: selBounds.top - offset },
+          { dir: 'right', label: isMindmap ? '向右添加子节点' : '向右分支节点', cx: selBounds.right + offset, cy: selBounds.cy },
+          { dir: 'down', label: '向下一步节点', cx: selBounds.cx, cy: selBounds.bottom + offset },
+          { dir: 'left', label: '向左连接节点', cx: selBounds.left - offset, cy: selBounds.cy },
+        ];
+        for (const item of candidates) {
+          const left = Math.round(item.cx - dotSize / 2);
+          const top = Math.round(item.cy - dotSize / 2);
+          const rect = { left, top, right: left + dotSize, bottom: top + dotSize };
+          if (rect.left < 8 || rect.right > vw - 8 || rect.top < topSafe || rect.bottom > bottomSafe) continue;
+          if (selBarRect && rectsOverlap(rect, selBarRect, 4)) continue;
+          if (studioRect && rectsOverlap(rect, studioRect, 4)) continue;
+          const dot = document.createElement('button');
+          dot.type = 'button';
+          dot.className = 'dp-connect-dot';
+          dot.textContent = '+';
+          dot.dataset.dir = item.dir;
+          dot.setAttribute('aria-label', item.label);
+          dot.style.left = `${left}px`;
+          dot.style.top = `${top}px`;
+          bindTouchAction(dot, () => {
+            if (!currentHost) return;
+            currentHost.appendConnectedNode(shape.id, {
+              direction: item.dir,
+              shapeType: 'rectangle',
+              relation: isMindmap && item.dir === 'right' ? 'child' : 'flow',
+              labelText: isMindmap ? '子主题' : '下一步',
+              style: currentStylePreset,
+            });
+          });
+          connectHandles.append(dot);
+        }
+        if (!connectHandles.children.length) connectHandles.hidden = true;
+      } else {
+        connectHandles.hidden = true;
+      }
+    }
+
+    function scheduleTouchLayout() {
+      if (layoutRaf) return;
+      layoutRaf = requestAnimationFrame(layoutTouchUI);
+    }
+
+    const importStart = performance.now();
+    const runtime = await import('./entry.js');
+    const importElapsed = Math.round(performance.now() - importStart);
+    const {
+      mountExcalidrawHost,
+      sanitizeSceneForSave,
+      buildStarterTemplateElements,
+      exportSceneWebpBase64,
+      EXTENDED_SHAPES_CATALOG,
+    } = runtime;
+    document.getElementById('hud-load').textContent = importElapsed + ' ms';
+    document.getElementById('hud-build').textContent = runtime.NATIVE_EXCALIDRAW_BUILD.version;
+
+    if (shapesGrid && Array.isArray(EXTENDED_SHAPES_CATALOG)) {
+      shapesGrid.replaceChildren();
+      for (const spec of EXTENDED_SHAPES_CATALOG) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'dp-pop-shape-btn';
+        btn.dataset.shape = spec.key;
+        btn.setAttribute('aria-label', spec.name);
+        btn.setAttribute('title', spec.name);
+        btn.innerHTML = spec.svgIcon;
+        bindTouchAction(btn, () => {
+          currentHost?.insertExtendedShape(spec.key);
+          setPopoverOpen(false);
+        });
+        shapesGrid.append(btn);
+      }
+    }
+
+    function queueSave(elements, state, files) {
+      if (isBenchRunning || state.isLoading || state.newElement) return;
+      const signature = elements.map((element) => element.id + ':' + element.version + ':' + element.isDeleted).join('|')
+        + '|' + state.viewBackgroundColor + '|' + state.gridSize + '|' + state.scrollX + '|' + state.scrollY + '|' + state.zoom.value;
+      if (signature === lastSignature) return;
+      lastSignature = signature;
+      pendingSave = sanitizeSceneForSave(elements, state, files);
+      pendingSave.appState = {
+        ...pendingSave.appState,
+        scrollX: state.scrollX, scrollY: state.scrollY, zoom: state.zoom, name: state.name,
+      };
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(flushSave, 250);
+    }
+
+    let preferences = { theme: 'system', language: 'zh-CN' };
+    try {
+      const stored = JSON.parse(localStorage.getItem('dumbpad_stage0_native_preferences') || 'null');
+      if (stored) preferences = stored;
+    } catch {}
+    function savePreferences(next) {
+      preferences = next;
+      try { localStorage.setItem('dumbpad_stage0_native_preferences', JSON.stringify(next)); } catch {}
+    }
+
+    async function mountCanvas(initialData = null) {
+      currentHost?.unmount();
+      currentHost = null;
+      currentApi = null;
+      primaryShape = null;
+      selectionInfo = { selectedIds: [], selectedElements: [], primaryShape: null, isPolygonShape: false, canEditExtendedText: false, canGroup: false, canUngroup: false, appState: null };
+      return new Promise((resolve) => {
+        let resolved = false;
+        currentHost = mountExcalidrawHost(hostEl, {
+          initialData,
+          theme: ['light', 'dark', 'system'].includes(preferences.theme) ? preferences.theme : 'system',
+          langCode: preferences.language || 'zh-CN',
+          onPreferencesChange: savePreferences,
+          onApiReady(api) {
+            currentApi = api;
+            scheduleTouchLayout();
+            const settle = () => {
+              if (currentApi !== api || resolved) return;
+              if (api.getAppState().isLoading) return requestAnimationFrame(settle);
+              resolved = true;
+              scheduleTouchLayout();
+              resolve(api);
+            };
+            requestAnimationFrame(settle);
+          },
+          onSceneChange(elements, state, files) {
+            document.body.dataset.theme = state.theme;
+            queueSave(elements, state, files);
+            if (!resolved && currentApi && !state.isLoading) {
+              resolved = true;
+              const api = currentApi;
+              requestAnimationFrame(() => resolve(api));
+            }
+          },
+          onUiStateChange(nextUi) {
+            uiInfo = nextUi;
+            fitBtn.textContent = `${nextUi.zoomPercent}%`;
+            penOnlyBtn.setAttribute('aria-pressed', String(Boolean(nextUi.penMode)));
+            penOnlyBtn.classList.toggle('is-active', Boolean(nextUi.penMode));
+            syncPresetButtons(nextUi.currentItemRoughness === 0 ? 'standard' : 'sketch');
+            if (nextUi.openOverlay && popoverOpen) {
+              popoverOpen = false;
+              popoverBackdrop.hidden = true;
+              templatesPopover.hidden = true;
+              templatesBtn.setAttribute('aria-expanded', 'false');
+              templatesBtn.classList.remove('is-active');
+            }
+            if (nextUi.editingText || nextUi.isDragging || nextUi.openOverlay || nextUi.viewModeEnabled) {
+              studioBar.hidden = true;
+              selectionBar.hidden = true;
+              connectHandles.hidden = true;
+            }
+            scheduleTouchLayout();
+          },
+          onSelectionChange(nextSelection) {
+            selectionInfo = nextSelection;
+            primaryShape = nextSelection.primaryShape;
+            document.getElementById('btn-node-down').disabled = !primaryShape;
+            rebuildSelectionBar();
+            scheduleTouchLayout();
+          },
+        });
+      });
+    }
+
+    let initialData = null;
+    try { initialData = await readDraft(); } catch (error) { reportSaveError(error); }
+    await mountCanvas(initialData);
+    if (saveFailed) reportSaveError(new Error('IndexedDB unavailable'));
+
+    function loadTemplate(kind, style = currentStylePreset) {
+      if (!currentApi || !currentHost) return;
+      const elements = buildStarterTemplateElements(kind, { style });
+      currentHost.applyStylePreset(style, { convertExisting: false });
+      currentApi.updateScene({ elements, captureUpdate: 'IMMEDIATELY' });
+      currentHost.fitToContent(elements, { fit: 'scale-down', animate: false });
+      scheduleTouchLayout();
+    }
+
+    document.getElementById('btn-load-flowchart').addEventListener('click', () => loadTemplate('flowchart'));
+    document.getElementById('btn-load-mindmap').addEventListener('click', () => loadTemplate('mindmap'));
+    document.getElementById('btn-node-down').addEventListener('click', () => {
+      if (primaryShape) currentHost.appendConnectedNode(primaryShape.id, { direction: 'down', style: currentStylePreset });
+    });
+
+    bindTouchAction(templatesBtn, () => setPopoverOpen(!popoverOpen));
+    bindTouchAction(fitBtn, () => {
+      if (!currentHost) return;
+      const now = performance.now();
+      if (now - lastFitTapAt <= 320) {
+        lastFitTapAt = 0;
+        currentHost.resetZoom();
+      } else {
+        lastFitTapAt = now;
+        currentHost.fitToContent(null, { fit: 'scale-down', animate: true });
+      }
+    });
+    bindTouchAction(penOnlyBtn, () => {
+      const next = currentHost?.togglePenMode();
+      currentApi?.setToast?.({ message: next ? '已开启仅笔绘（手指仅用于缩放/拖动）' : '已关闭仅笔绘（手指可绘制）', duration: 1500 });
+    });
+    bindTouchAction(document.getElementById('tpl-flowchart'), () => {
+      loadTemplate('flowchart', currentStylePreset);
+      setPopoverOpen(false);
+    });
+    bindTouchAction(document.getElementById('tpl-mindmap'), () => {
+      loadTemplate('mindmap', currentStylePreset);
+      setPopoverOpen(false);
+    });
+    bindTouchAction(presetStandardBtn, () => {
+      syncPresetButtons('standard');
+      currentHost?.applyStylePreset('standard', { convertExisting: true });
+    });
+    bindTouchAction(presetSketchBtn, () => {
+      syncPresetButtons('sketch');
+      currentHost?.applyStylePreset('sketch', { convertExisting: true });
+    });
+    bindTouchAction(document.getElementById('touch-reset-zoom'), () => {
+      currentHost?.resetZoom();
+      setPopoverOpen(false);
+    });
+    bindTouchAction(document.getElementById('touch-toggle-hud'), () => {
+      hud.hidden = !hud.hidden;
+      setPopoverOpen(false);
+      scheduleTouchLayout();
+    });
+    document.getElementById('touch-insert-image').addEventListener('pointerdown', (e) => e.stopPropagation());
+    document.getElementById('touch-insert-image').addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+    touchImageInput.addEventListener('change', async (event) => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      setPopoverOpen(false);
+      if (file && currentHost) await currentHost.insertImageFile(file);
+    });
+
+    // 点空白关闭模板弹窗时由透明遮罩接管，避免事件落入画布或阻断紧随其后的正常点按
+    popoverBackdrop.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    }, { passive: false });
+    bindTouchAction(popoverBackdrop, () => setPopoverOpen(false));
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && popoverOpen) {
+        event.preventDefault();
+        setPopoverOpen(false);
+        templatesBtn.focus?.();
+      }
+    });
+
+    // 仿 Procreate / Freeform：双指轻点撤销，三指轻点重做（不干扰双指缩放平移）
+    let tapGesture = null;
+    hostEl.addEventListener('touchstart', (event) => {
+      if (currentTouchMode === 'none' || popoverOpen || uiInfo.editingText || uiInfo.openOverlay || uiInfo.viewModeEnabled) {
+        tapGesture = null;
+        return;
+      }
+      const target = event.target;
+      if (!(target instanceof Element) || !target.closest('canvas, .excalidraw__canvas')) {
+        tapGesture = null;
+        return;
+      }
+      if (!tapGesture) {
+        tapGesture = {
+          startTime: performance.now(),
+          maxFingers: event.touches.length,
+          cancelled: false,
+          points: new Map(),
+        };
+      } else {
+        tapGesture.maxFingers = Math.max(tapGesture.maxFingers, event.touches.length);
+      }
+      for (const t of event.changedTouches) {
+        tapGesture.points.set(t.identifier, { sx: t.clientX, sy: t.clientY });
+      }
+    }, { capture: true, passive: true });
+
+    hostEl.addEventListener('touchmove', (event) => {
+      if (!tapGesture || tapGesture.cancelled) return;
+      for (const t of event.changedTouches) {
+        const origin = tapGesture.points.get(t.identifier);
+        if (origin && Math.hypot(t.clientX - origin.sx, t.clientY - origin.sy) > 14) {
+          tapGesture.cancelled = true;
+          break;
+        }
+      }
+    }, { capture: true, passive: true });
+
+    hostEl.addEventListener('touchcancel', () => {
+      tapGesture = null;
+    }, { capture: true, passive: true });
+
+    hostEl.addEventListener('touchend', (event) => {
+      if (!tapGesture) return;
+      for (const t of event.changedTouches) {
+        const origin = tapGesture.points.get(t.identifier);
+        if (origin && Math.hypot(t.clientX - origin.sx, t.clientY - origin.sy) > 14) {
+          tapGesture.cancelled = true;
+        }
+      }
+      if (event.touches.length > 0) return;
+      const g = tapGesture;
+      tapGesture = null;
+      const elapsed = performance.now() - g.startTime;
+      if (g.cancelled || elapsed > 280 || (g.maxFingers !== 2 && g.maxFingers !== 3)) return;
+      // 等 Excalidraw 处理完本轮 pointerup（清空 selectionElement / pendingGesture）后再执行撤销/重做
+      requestAnimationFrame(() => {
+        if (g.maxFingers === 2) {
+          currentHost?.triggerUndo();
+          currentApi?.setToast?.({ message: '已撤销', duration: 1200 });
+        } else if (g.maxFingers === 3) {
+          currentHost?.triggerRedo();
+          currentApi?.setToast?.({ message: '已重做', duration: 1200 });
+        }
+      });
+    }, { capture: true, passive: true });
+
+    const onViewportChange = () => {
+      if (popoverOpen) setPopoverOpen(false);
+      scheduleTouchLayout();
+    };
+    window.addEventListener('resize', onViewportChange, { passive: true });
+    window.addEventListener('orientationchange', onViewportChange, { passive: true });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void flushSave(); });
+    window.addEventListener('pagehide', () => { void flushSave(); });
+
+    const heapMB = () => typeof performance.memory?.usedJSHeapSize === 'number' ? performance.memory.usedJSHeapSize / 1048576 : null;
+    heap.textContent = heapMB()?.toFixed(1) + ' MB';
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    document.getElementById('btn-mem-bench').addEventListener('click', async (event) => {
+      if (isBenchRunning) return;
+      const button = event.currentTarget;
+      const saved = sanitizeSceneForSave(currentApi.getSceneElements(), currentApi.getAppState(), currentApi.getFiles());
+      isBenchRunning = true;
+      clearTimeout(saveTimer);
+      button.disabled = true;
+      const before = heapMB();
+      let peak = before || 0;
+      try {
+        const elements = buildStarterTemplateElements('flowchart');
+        for (let round = 1; round <= 10; round += 1) {
+          button.textContent = '挂载卸载 ' + round + '/10';
+          const api = await mountCanvas();
+          api.updateScene({ elements });
+          await wait(70);
+          peak = Math.max(peak, heapMB() || 0);
+          currentHost.unmount();
+          currentHost = null;
+          currentApi = null;
+          await wait(35);
+        }
+        await wait(900);
+        const after = heapMB();
+        heap.textContent = before !== null && after !== null
+          ? before.toFixed(1) + '→' + peak.toFixed(1) + '→' + after.toFixed(1) + ' MB (Δ' + (after - before).toFixed(1) + '*)'
+          : '10/10 完成；浏览器不提供堆内存 API';
+        await mountCanvas(saved);
+      } catch (error) {
+        heap.textContent = '压测失败：' + error.message;
+        heap.className = 'danger';
+        if (!currentApi) await mountCanvas(saved);
+      } finally {
+        isBenchRunning = false;
+        button.disabled = false;
+        button.textContent = '连开关 10 次测内存';
+      }
+    });
+
+    window.__STAGE0_DEBUG__ = {
+      getMetrics: () => ({
+        nativeBuild: runtime.NATIVE_EXCALIDRAW_BUILD,
+        bundleLoadMs: importElapsed,
+        externalCount: externalUrls.size,
+        externalUrls: [...externalUrls],
+        pointerCancelCount, lastPointerType,
+        elementCount: currentApi?.getSceneElements().filter((element) => !element.isDeleted).length || 0,
+        diagnostics: diagnostic,
+      }),
+      getTouchMode: () => currentTouchMode,
+      getSceneElements: () => currentApi?.getSceneElements().filter((element) => !element.isDeleted) || [],
+      getAppState: () => currentApi?.getAppState(),
+      getHost: () => currentHost,
+      loadFlowchartTemplate: (style = 'sketch') => loadTemplate('flowchart', style),
+      loadMindmapTemplate: (style = 'sketch') => loadTemplate('mindmap', style),
+      getExtendedShapesCatalog: () => EXTENDED_SHAPES_CATALOG || [],
+      insertExtendedShape: (key, opts) => currentHost?.insertExtendedShape(key, opts),
+      exportWebpBase64: () => exportSceneWebpBase64(currentApi),
+      flushSave,
+    };
+  </script>
+</body>
+</html>

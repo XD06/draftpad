@@ -1,0 +1,9 @@
+DumbPad Offline Excalidraw Bundle - Third-Party Notices
+=======================================================
+
+This directory contains bundled ESM artifacts generated from the following
+open-source packages. Linked inline legal comments are preserved in *.LEGAL.txt.
+
+- @excalidraw/excalidraw@0.18.0-30a4c63 (MIT)
+- react@18.3.1 (MIT)
+- react-dom@18.3.1 (MIT)

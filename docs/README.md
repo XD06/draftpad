@@ -13,6 +13,7 @@ For a new AI session, start with `../AGENTS.md` (the AI charter: commands, direc
 
 ## Current Docs
 
+- `canvas-stage0-touch-validation.md` - Stage 0 画布三端工具入口、13 种扩展形状与阴影预览手绘转形状、版本边界、浏览器回归和安卓/鸿蒙真机复测清单。
 - `api.md` - current REST API reference, including Instant Draft lifecycle and WebSocket events; `GET /openapi.json` is the complete machine-readable contract.
 - `ops-runbook.md` - 部署发版、附件迁移 / 孤儿 asset 回收脚本的跑法与回滚、2026-11-03 上线记录与遗留项。改部署或跑数据维护脚本前先读它。
 - `SKILL.md` - concise Agent guidance for choosing Articles, Thoughts, or Instant Drafts and using their frequent operations.
@@ -47,7 +48,7 @@ The old `todo*.md`, `thought.md`, and private AI/provider notes were moved out o
 
 All regression tests live in `../test/` (`test/test_*.js`), not the repo root. Run them with:
 
-- `npm test` - the full suite, 89 files (excludes `test_s3_real_smoke.js`, which needs a live S3 endpoint).
+- `npm test` - the full suite (`test/test_*.js` excluding `test_s3_real_smoke.js`, currently 158 files).
 - `npm run test:<name>` - an individual test; scripts are declared in `../package.json`.
 - `node test/test_<name>.js` - run a single file directly.
 

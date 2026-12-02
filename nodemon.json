@@ -9,6 +9,8 @@
     ".playwright-cli/**",
     "public/Assets/asset-manifest.json",
     "public/Assets/manifest.json",
+    "public/vendor/**",
+    "scripts/excalidraw/**",
     "*.log"
   ],
   "ext": "js,json,css,html"

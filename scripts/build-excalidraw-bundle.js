@@ -1,0 +1,278 @@
+/**
+ * 用 esbuild 把 scripts/excalidraw/entry.jsx 打包成按需加载的原生 ESM 分块产物，
+ * 输出到 public/vendor/excalidraw/ 并完整自托管字体目录与 MIT 许可证声明，
+ * 保证安卓/鸿蒙离线与内网部署场景零外网 CDN 请求；产物随源码提交以适配 --omit=dev。
+ */
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+const esbuild = require('esbuild');
+
+const ROOT = path.resolve(__dirname, '..');
+const OUT_DIR = path.join(ROOT, 'public', 'vendor', 'excalidraw');
+const FONTS_SRC = path.join(ROOT, 'node_modules', '@excalidraw', 'excalidraw', 'dist', 'prod', 'fonts');
+const FONTS_DEST = path.join(OUT_DIR, 'fonts');
+const EXCALIDRAW_PACKAGE = require('../node_modules/@excalidraw/excalidraw/package.json');
+const EXCALIDRAW_PROD = path.join(ROOT, 'node_modules', '@excalidraw', 'excalidraw', 'dist', 'prod');
+
+const PRESERVED_FILES = new Set(['spike.html']);
+
+function cleanGeneratedArtifacts(outDir) {
+  if (!fs.existsSync(outDir)) return;
+  for (const entry of fs.readdirSync(outDir, { withFileTypes: true })) {
+    if (PRESERVED_FILES.has(entry.name)) continue;
+    const fullPath = path.join(outDir, entry.name);
+    fs.rmSync(fullPath, { recursive: true, force: true });
+  }
+}
+
+function writeNoticesFile(outDir) {
+  const pkgs = [
+    ['@excalidraw/excalidraw', path.join(ROOT, 'node_modules', '@excalidraw', 'excalidraw', 'package.json')],
+    ['react', path.join(ROOT, 'node_modules', 'react', 'package.json')],
+    ['react-dom', path.join(ROOT, 'node_modules', 'react-dom', 'package.json')],
+  ];
+  const lines = [
+    'DumbPad Offline Excalidraw Bundle - Third-Party Notices',
+    '=======================================================',
+    '',
+    'This directory contains bundled ESM artifacts generated from the following',
+    'open-source packages. Linked inline legal comments are preserved in *.LEGAL.txt.',
+    '',
+  ];
+  for (const [name, pkgPath] of pkgs) {
+    if (!fs.existsSync(pkgPath)) continue;
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    lines.push(`- ${name}@${pkg.version} (${pkg.license || 'MIT'})`);
+  }
+  lines.push('');
+  fs.writeFileSync(path.join(outDir, 'NOTICES.txt'), lines.join('\n'), 'utf8');
+}
+
+function formatKB(bytes) {
+  return `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+function measureStaticEntryClosure(outDir) {
+  const visited = new Set();
+  const queue = ['entry.js'];
+  while (queue.length > 0) {
+    const file = queue.shift();
+    if (visited.has(file)) continue;
+    visited.add(file);
+    const fullPath = path.join(outDir, file);
+    if (!fs.existsSync(fullPath)) continue;
+    const source = fs.readFileSync(fullPath, 'utf8');
+    for (const match of source.matchAll(/from\s*["']\.\/([^"']+)["']/g)) {
+      queue.push(match[1]);
+    }
+  }
+  const zhFile = fs.readdirSync(outDir).find((name) => name.startsWith('zh-CN-') && name.endsWith('.js'));
+  if (zhFile) visited.add(zhFile);
+  let raw = 0;
+  let gzip = 0;
+  for (const file of visited) {
+    const buf = fs.readFileSync(path.join(outDir, file));
+    raw += buf.length;
+    gzip += zlib.gzipSync(buf, { level: 9 }).length;
+  }
+  const cssPath = path.join(outDir, 'entry.css');
+  if (fs.existsSync(cssPath)) {
+    const cssBuf = fs.readFileSync(cssPath);
+    raw += cssBuf.length;
+    gzip += zlib.gzipSync(cssBuf, { level: 9 }).length;
+  }
+  return { raw, gzip };
+}
+
+function summarizeOutputs(outDir) {
+  let jsRaw = 0;
+  let jsGzip = 0;
+  let cssRaw = 0;
+  let cssGzip = 0;
+  let entryJsRaw = 0;
+  let entryJsGzip = 0;
+  let fontBytes = 0;
+  let fontCount = 0;
+
+  function walk(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+        continue;
+      }
+      const rel = path.relative(outDir, fullPath).replace(/\\/g, '/');
+      const buf = fs.readFileSync(fullPath);
+      if (rel.startsWith('fonts/')) {
+        fontBytes += buf.length;
+        fontCount += 1;
+      } else if (rel.endsWith('.js')) {
+        const gz = zlib.gzipSync(buf, { level: 9 }).length;
+        jsRaw += buf.length;
+        jsGzip += gz;
+        if (rel === 'entry.js') {
+          entryJsRaw = buf.length;
+          entryJsGzip = gz;
+        }
+      } else if (rel.endsWith('.css')) {
+        const gz = zlib.gzipSync(buf, { level: 9 }).length;
+        cssRaw += buf.length;
+        cssGzip += gz;
+      }
+    }
+  }
+
+  walk(outDir);
+  const initial = measureStaticEntryClosure(outDir);
+  console.log(`Excalidraw bundle built at ${path.relative(ROOT, outDir)}:`);
+  console.log(`  entry.js     : ${formatKB(entryJsRaw)} raw / ${formatKB(entryJsGzip)} gzip`);
+  console.log(`  initial load : ${formatKB(initial.raw)} raw / ${formatKB(initial.gzip)} gzip (JS closure + zh-CN + CSS)`);
+  console.log(`  all JS       : ${formatKB(jsRaw)} raw / ${formatKB(jsGzip)} gzip`);
+  console.log(`  CSS          : ${formatKB(cssRaw)} raw / ${formatKB(cssGzip)} gzip`);
+  console.log(`  fonts        : ${fontCount} files, ${(fontBytes / (1024 * 1024)).toFixed(2)} MB`);
+}
+
+const EXCALIDRAW_PROD_CHUNK_RE = /node_modules[\\/]@excalidraw[\\/]excalidraw[\\/]dist[\\/]prod[\\/].*\.js$/;
+const EXCALIDRAW_PROD_INDEX_RE = /node_modules[\\/]@excalidraw[\\/]excalidraw[\\/]dist[\\/]prod[\\/]index\.js$/;
+const EXCALIDRAW_ELEMENT_INDEX_RE = /node_modules[\\/]@excalidraw[\\/]element[\\/]dist[\\/]prod[\\/]index\.js$/;
+const ESM_SH_FALLBACK_RE = /`https:\/\/esm\.sh\/[\s\S]{1,120}?\/dist\/prod\/`/g;
+
+const R0_AUTOSHAPE_TARGET = 'u=t.currentItemRoundness==="round"?{type:Di(r.type)?PE.ADAPTIVE_RADIUS:PE.PROPORTIONAL_RADIUS}:null;switch(r.type){';
+const R0_AUTOSHAPE_REPLACEMENT = 'u=t.currentItemRoundness==="round"?{type:Di(r.type)?PE.ADAPTIVE_RADIUS:PE.PROPORTIONAL_RADIUS}:null;let __dpExt=typeof globalThis<"u"&&typeof globalThis.__DUMBPAD_AUTOSHAPE_RECOGNIZE__==="function"?globalThis.__DUMBPAD_AUTOSHAPE_RECOGNIZE__(e,t.zoom.value,r):null;if(__dpExt){return io({type:"line",x:__dpExt.x,y:__dpExt.y,width:__dpExt.width,height:__dpExt.height,points:__dpExt.points.map(([__px,__py])=>it(__px,__py)),polygon:!0,groupIds:[],frameId:E,locked:!1,angle:0,roundness:null,roughness:t.currentItemRoughness,backgroundColor:t.currentItemBackgroundColor,strokeColor:t.currentItemStrokeColor,fillStyle:t.currentItemFillStyle,opacity:t.currentItemOpacity,strokeStyle:t.currentItemStrokeStyle,strokeWidth:is("line",t.currentItemStrokeWidthKey)})}switch(r.type){';
+
+const UK_PREVIEW_TARGET = 'if(o&&!Ge(o)){let i=e.state.newElement';
+const UK_PREVIEW_REPLACEMENT = 'if(o&&(!Ge(o)||o.polygon)){let i=e.state.newElement';
+
+const FINALIZE_ARROW_TARGET = 't.state.isBindingEnabled&&Rse(n)&&(n=this.maybeUpgradeLineToArrow(n)??n)';
+const FINALIZE_ARROW_REPLACEMENT = 't.state.isBindingEnabled&&Rse(n)&&!n.polygon&&(n=this.maybeUpgradeLineToArrow(n)??n)';
+
+function assertSingleReplace(source, target, replacement, label, counter) {
+  const count = source.split(target).length - 1;
+  if (count !== 1) {
+    throw new Error(`Expected 1 match for ${label}, got ${count}`);
+  }
+  counter.value += 1;
+  return source.replace(target, replacement);
+}
+
+function createExcalidrawProdPatchPlugin(patchCounters) {
+  return {
+    name: 'self-host-and-extend-excalidraw',
+    setup(buildApi) {
+      buildApi.onLoad({ filter: EXCALIDRAW_PROD_CHUNK_RE }, (args) => {
+        let source = fs.readFileSync(args.path, 'utf8');
+        let changed = false;
+
+        if (ESM_SH_FALLBACK_RE.test(source)) {
+          ESM_SH_FALLBACK_RE.lastIndex = 0;
+          // Excalidraw's FontFace constructor appends ASSETS_FALLBACK_URL (esm.sh) as a second src url().
+          // Chromium evaluates CSP against every url() in FontFace even when the primary self-hosted
+          // /vendor/excalidraw/fonts/* URL succeeds, causing 230+ CSP errors and external Perf entries.
+          // Point the fallback at the same-origin self-hosted vendor directory instead.
+          source = source.replace(
+            ESM_SH_FALLBACK_RE,
+            '(typeof window<"u"&&window.location&&window.location.origin?window.location.origin+"/vendor/excalidraw/":"/vendor/excalidraw/")'
+          );
+          changed = true;
+        }
+
+        if (EXCALIDRAW_PROD_INDEX_RE.test(args.path)) {
+          source = assertSingleReplace(
+            source,
+            FINALIZE_ARROW_TARGET,
+            FINALIZE_ARROW_REPLACEMENT,
+            'Patch C (Hf.finalize !n.polygon)',
+            patchCounters.finalizeGuard
+          );
+          changed = true;
+        }
+
+        return changed ? { contents: source, loader: 'js' } : null;
+      });
+
+      buildApi.onLoad({ filter: EXCALIDRAW_ELEMENT_INDEX_RE }, (args) => {
+        let source = fs.readFileSync(args.path, 'utf8');
+        source = assertSingleReplace(
+          source,
+          R0_AUTOSHAPE_TARGET,
+          R0_AUTOSHAPE_REPLACEMENT,
+          'Patch A (r0 extended autoshape hook)',
+          patchCounters.r0Hook
+        );
+        source = assertSingleReplace(
+          source,
+          UK_PREVIEW_TARGET,
+          UK_PREVIEW_REPLACEMENT,
+          'Patch B (Uk polygon live preview)',
+          patchCounters.ukPreview
+        );
+        return { contents: source, loader: 'js' };
+      });
+    },
+  };
+}
+
+async function build() {
+  if (!fs.existsSync(FONTS_SRC)) {
+    throw new Error(`Missing Excalidraw fonts directory: ${FONTS_SRC}`);
+  }
+
+  const patchCounters = {
+    r0Hook: { value: 0 },
+    ukPreview: { value: 0 },
+    finalizeGuard: { value: 0 },
+  };
+
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+  const result = await esbuild.build({
+    entryPoints: {
+      entry: path.join(__dirname, 'excalidraw', 'entry.jsx'),
+      'minimap-worker.chunk': path.join(EXCALIDRAW_PROD, 'minimap-worker.chunk.js'),
+      'subset-worker.chunk': path.join(EXCALIDRAW_PROD, 'subset-worker.chunk.js'),
+    },
+    outdir: OUT_DIR,
+    bundle: true,
+    format: 'esm',
+    splitting: true,
+    target: ['es2022'],
+    conditions: ['production', 'browser'],
+    define: {
+      'process.env.NODE_ENV': '"production"',
+      'process.env.IS_PREACT': '"false"',
+      __DUMBPAD_EXCALIDRAW_VERSION__: JSON.stringify(EXCALIDRAW_PACKAGE.version),
+      __DUMBPAD_EXCALIDRAW_COMMIT__: JSON.stringify(EXCALIDRAW_PACKAGE.gitHead || EXCALIDRAW_PACKAGE.version.split('-').at(-1)),
+    },
+    minify: true,
+    write: false,
+    legalComments: 'linked',
+    external: ['./fonts/*', '../fonts/*'],
+    plugins: [createExcalidrawProdPatchPlugin(patchCounters)],
+    logLevel: 'info',
+  });
+
+  for (const [name, counter] of Object.entries(patchCounters)) {
+    if (counter.value !== 1) {
+      throw new Error(`Autoshape patch "${name}" applied ${counter.value} times (expected 1)`);
+    }
+  }
+
+  const esmLeaks = result.outputFiles
+    .filter((file) => file.path.endsWith('.js') && file.text.includes('esm.sh'))
+    .map((file) => path.basename(file.path));
+  if (esmLeaks.length > 0) {
+    throw new Error(`Unexpected esm.sh fallback left in: ${esmLeaks.join(', ')}`);
+  }
+
+  cleanGeneratedArtifacts(OUT_DIR);
+  for (const file of result.outputFiles) fs.writeFileSync(file.path, file.contents);
+
+  fs.cpSync(FONTS_SRC, FONTS_DEST, { recursive: true });
+  writeNoticesFile(OUT_DIR);
+  summarizeOutputs(OUT_DIR);
+}
+
+build().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
