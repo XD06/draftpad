@@ -29,18 +29,22 @@ export const NOTE_LABEL_STYLE = 'color:#e74c3c;font-size:0.65em;margin-left:2px;
 /** 单条高亮/划线可选色板（未选时 data-color 为空，跟随主题外观设置中的默认色）。 */
 export const HIGHLIGHT_MARK_COLORS = Object.freeze([
     Object.freeze({ id: 'amber', label: '琥珀黄', swatchLight: '#FDE68A', swatchDark: '#B48A16' }),
+    Object.freeze({ id: 'orange', label: '暖杏橙', swatchLight: '#FED7AA', swatchDark: '#9A4E1A' }),
     Object.freeze({ id: 'mint', label: '薄荷绿', swatchLight: '#A7F3D0', swatchDark: '#2A7B5C' }),
     Object.freeze({ id: 'sky', label: '冰川蓝', swatchLight: '#BAE6FD', swatchDark: '#256B8E' }),
     Object.freeze({ id: 'lavender', label: '浅雾紫', swatchLight: '#DDD6FE', swatchDark: '#5D479C' }),
     Object.freeze({ id: 'peach', label: '珊瑚粉', swatchLight: '#FECDD3', swatchDark: '#8C3B4C' }),
+    Object.freeze({ id: 'slate', label: '雾云灰', swatchLight: '#CBD5E1', swatchDark: '#475569' }),
 ]);
 
 export const DRAW_MARK_COLORS = Object.freeze([
     Object.freeze({ id: 'blue', label: '静谧蓝', swatchLight: '#2563EB', swatchDark: '#60A5FA' }),
     Object.freeze({ id: 'teal', label: '青瓷绿', swatchLight: '#0D9488', swatchDark: '#2DD4BF' }),
+    Object.freeze({ id: 'green', label: '森林绿', swatchLight: '#16A34A', swatchDark: '#4ADE80' }),
     Object.freeze({ id: 'amber', label: '琥珀棕', swatchLight: '#D97706', swatchDark: '#FBBF24' }),
     Object.freeze({ id: 'rose', label: '玫红', swatchLight: '#E11D48', swatchDark: '#FB7185' }),
     Object.freeze({ id: 'purple', label: '石楠紫', swatchLight: '#7C3AED', swatchDark: '#A78BFA' }),
+    Object.freeze({ id: 'slate', label: '石墨灰', swatchLight: '#475569', swatchDark: '#94A3B8' }),
 ]);
 
 export const DRAW_LINE_STYLES = Object.freeze([

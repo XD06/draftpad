@@ -117,8 +117,8 @@ async function main() {
         await wait(30);
         const popover = document.body.querySelector('.mark-popover');
         const swatches = [...popover.querySelectorAll('.mark-popover-swatch')];
-        check('1.1 highlight mark-popover renders theme default + 5 color swatches',
-            popover.classList.contains('has-color-palette') && swatches.length === 6,
+        check('1.1 highlight mark-popover renders theme default + 7 color swatches',
+            popover.classList.contains('has-color-palette') && swatches.length === 8,
             swatches.map((s) => s.dataset.markColor));
         check('1.2 default swatch is initially active',
             swatches[0]?.dataset.markColor === 'default' && swatches[0].classList.contains('is-active'));
@@ -153,12 +153,16 @@ async function main() {
         editor.setValue('前 <span data-draw style="text-decoration:underline blue;text-decoration-thickness:2px;">划线词</span> 后', false);
         container.querySelector('[data-draw]').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, view: dom.window }));
         await wait(30);
+        const drawSwatches = [...popover.querySelectorAll('.mark-popover-swatch')];
         const roseBtn = popover.querySelector('[data-mark-color="rose"]');
+        const greenBtn = popover.querySelector('[data-mark-color="green"]');
+        const slateBtn = popover.querySelector('[data-mark-color="slate"]');
         const lineBtns = [...popover.querySelectorAll('.mark-popover-line-btn')];
-        check('1.8 draw mark-popover renders rose swatch and 4 line style buttons',
-            Boolean(roseBtn) && popover.classList.contains('has-line-styles')
+        check('1.8 draw mark-popover renders 8 swatches (default + 7 colors) and 4 line style buttons',
+            drawSwatches.length === 8 && Boolean(roseBtn) && Boolean(greenBtn) && Boolean(slateBtn)
+                && popover.classList.contains('has-line-styles')
                 && lineBtns.map((b) => b.dataset.drawLine).join(',') === 'solid,dashed,dotted,wavy',
-            lineBtns.map((b) => b.dataset.drawLine));
+            { swatches: drawSwatches.map((s) => s.dataset.markColor), lines: lineBtns.map((b) => b.dataset.drawLine) });
         check('1.8b solid line style is initially active',
             popover.querySelector('[data-draw-line="solid"]')?.classList.contains('is-active') === true);
         roseBtn.click();
@@ -217,14 +221,19 @@ async function main() {
         // 分享页同步保留单条 data-color 与 data-line 样式规则
         const shareHtml = renderSharePage({
             notepad: { id: 'n1', title: '测试' },
-            content: '<mark data-color="mint">薄荷高亮</mark> <span data-draw data-color="rose" data-line="wavy">玫红波浪</span>',
+            content: '<mark data-color="orange">暖杏高亮</mark> <mark data-color="slate">雾云高亮</mark> <span data-draw data-color="green" data-line="wavy">森林波浪</span>',
             marked,
             sanitizeHtml,
         });
         check('1.12 share page preserves per-mark data-color and data-line attributes & CSS',
-            shareHtml.includes('<mark class="md-mark" data-color="mint">薄荷高亮</mark>')
-                && shareHtml.includes('data-color="rose"')
+            shareHtml.includes('<mark class="md-mark" data-color="orange">暖杏高亮</mark>')
+                && shareHtml.includes('<mark class="md-mark" data-color="slate">雾云高亮</mark>')
+                && shareHtml.includes('data-color="green"')
                 && shareHtml.includes('data-line="wavy"')
+                && shareHtml.includes('.md-mark[data-color="orange"]')
+                && shareHtml.includes('.md-mark[data-color="slate"]')
+                && shareHtml.includes('.markdown-body [data-draw][data-color="green"]')
+                && shareHtml.includes('.markdown-body [data-draw][data-color="slate"]')
                 && shareHtml.includes('[data-draw][data-line="wavy"]'),
             shareHtml.slice(0, 400));
     }

@@ -3131,6 +3131,18 @@ html[data-callout-style="quote"] .typora-editor-shell .vditor-reset blockquote.d
     background: rgba(250, 204, 21, 0.28);
 }
 
+.typora-editor-shell .tiptap mark.md-mark[data-color="orange"],
+.vditor-reset mark.md-mark[data-color="orange"],
+#preview-pane mark[data-color="orange"] {
+    background: rgba(251, 146, 60, 0.28);
+}
+
+[data-theme="dark"] .typora-editor-shell .tiptap mark.md-mark[data-color="orange"],
+[data-theme="dark"] .vditor-reset mark.md-mark[data-color="orange"],
+[data-theme="dark"] #preview-pane mark[data-color="orange"] {
+    background: rgba(251, 146, 60, 0.26);
+}
+
 .typora-editor-shell .tiptap mark.md-mark[data-color="mint"],
 .vditor-reset mark.md-mark[data-color="mint"],
 #preview-pane mark[data-color="mint"] {
@@ -3177,6 +3189,18 @@ html[data-callout-style="quote"] .typora-editor-shell .vditor-reset blockquote.d
 [data-theme="dark"] .vditor-reset mark.md-mark[data-color="peach"],
 [data-theme="dark"] #preview-pane mark[data-color="peach"] {
     background: rgba(251, 113, 133, 0.24);
+}
+
+.typora-editor-shell .tiptap mark.md-mark[data-color="slate"],
+.vditor-reset mark.md-mark[data-color="slate"],
+#preview-pane mark[data-color="slate"] {
+    background: rgba(148, 163, 184, 0.28);
+}
+
+[data-theme="dark"] .typora-editor-shell .tiptap mark.md-mark[data-color="slate"],
+[data-theme="dark"] .vditor-reset mark.md-mark[data-color="slate"],
+[data-theme="dark"] #preview-pane mark[data-color="slate"] {
+    background: rgba(148, 163, 184, 0.26);
 }
 
 /* 划线显示色与线型：默认实线走主题 --draw-color，单条 data-color / data-line 覆盖 */
@@ -3229,6 +3253,18 @@ html[data-callout-style="quote"] .typora-editor-shell .vditor-reset blockquote.d
     text-decoration-color: #2DD4BF !important;
 }
 
+.typora-editor-shell .tiptap span[data-draw][data-color="green"],
+.vditor-reset span[data-draw][data-color="green"],
+#preview-pane span[data-draw][data-color="green"] {
+    text-decoration-color: #16A34A !important;
+}
+
+[data-theme="dark"] .typora-editor-shell .tiptap span[data-draw][data-color="green"],
+[data-theme="dark"] .vditor-reset span[data-draw][data-color="green"],
+[data-theme="dark"] #preview-pane span[data-draw][data-color="green"] {
+    text-decoration-color: #4ADE80 !important;
+}
+
 .typora-editor-shell .tiptap span[data-draw][data-color="amber"],
 .vditor-reset span[data-draw][data-color="amber"],
 #preview-pane span[data-draw][data-color="amber"] {
@@ -3263,6 +3299,18 @@ html[data-callout-style="quote"] .typora-editor-shell .vditor-reset blockquote.d
 [data-theme="dark"] .vditor-reset span[data-draw][data-color="purple"],
 [data-theme="dark"] #preview-pane span[data-draw][data-color="purple"] {
     text-decoration-color: #A78BFA !important;
+}
+
+.typora-editor-shell .tiptap span[data-draw][data-color="slate"],
+.vditor-reset span[data-draw][data-color="slate"],
+#preview-pane span[data-draw][data-color="slate"] {
+    text-decoration-color: #475569 !important;
+}
+
+[data-theme="dark"] .typora-editor-shell .tiptap span[data-draw][data-color="slate"],
+[data-theme="dark"] .vditor-reset span[data-draw][data-color="slate"],
+[data-theme="dark"] #preview-pane span[data-draw][data-color="slate"] {
+    text-decoration-color: #94A3B8 !important;
 }
 
 .typora-editor-shell .tiptap .article-search-hit {
@@ -7783,28 +7831,29 @@ img.annotation-badge:hover {
 .mark-popover.has-color-palette.has-line-styles {
     flex-direction: column;
     align-items: stretch;
-    padding: 2px 4px 0;
+    padding: 2px 6px 2px;
 }
 
 .mark-popover.has-line-styles .mark-popover-palette {
-    justify-content: center;
-    padding: 7px 8px 6px;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 8px 4px 7px;
 }
 
 .mark-popover-bottom-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 2px;
+    gap: 4px;
     border-top: 1px solid color-mix(in srgb, var(--border-color) 52%, transparent);
-    padding: 2px 2px 3px;
+    padding: 4px 4px 4px;
 }
 
 .mark-popover-line-styles {
     display: flex;
     align-items: center;
     gap: 2px;
-    padding: 2px 4px;
+    padding: 0;
 }
 
 .mark-popover-line-btn {
@@ -7868,9 +7917,22 @@ img.annotation-badge:hover {
     border: 1.5px solid color-mix(in srgb, var(--text-color) 18%, transparent);
     border-radius: 50%;
     background: var(--swatch-light, var(--highlight-bg, #FDE68A));
+    background-clip: padding-box;
     cursor: pointer;
     flex: 0 0 auto;
     transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.14s ease, border-color 0.14s ease;
+}
+
+@media (max-width: 380px) {
+    .mark-popover-palette {
+        gap: 5px;
+        padding: 6px 6px;
+    }
+
+    .mark-popover.has-line-styles .mark-popover-palette {
+        gap: 5px;
+        padding: 8px 4px 7px;
+    }
 }
 
 [data-theme="dark"] .mark-popover-swatch {
@@ -7879,11 +7941,15 @@ img.annotation-badge:hover {
 }
 
 .mark-popover-palette.is-highlight .mark-popover-swatch.is-theme-default {
-    background: conic-gradient(from 135deg, var(--highlight-bg, rgba(255, 214, 10, 0.55)) 0 50%, color-mix(in srgb, var(--modal-bg) 82%, var(--border-color)) 50% 100%);
+    background-image: linear-gradient(225deg, color-mix(in srgb, var(--modal-bg) 82%, var(--border-color)) 50%, var(--highlight-bg, rgba(255, 214, 10, 0.55)) 50%);
+    background-origin: padding-box;
+    background-clip: padding-box;
 }
 
 .mark-popover-palette.is-draw .mark-popover-swatch.is-theme-default {
-    background: conic-gradient(from 135deg, var(--draw-color, #2563EB) 0 50%, color-mix(in srgb, var(--modal-bg) 82%, var(--border-color)) 50% 100%);
+    background-image: linear-gradient(225deg, color-mix(in srgb, var(--modal-bg) 82%, var(--border-color)) 50%, var(--draw-color, #2563EB) 50%);
+    background-origin: padding-box;
+    background-clip: padding-box;
 }
 
 .mark-popover-swatch:hover {
@@ -7912,6 +7978,15 @@ img.annotation-badge:hover {
 
 .mark-popover.has-color-palette .mark-popover-actions button {
     padding: 6px 10px;
+}
+
+.mark-popover.has-color-palette.has-line-styles .mark-popover-actions {
+    padding: 0;
+}
+
+.mark-popover.has-color-palette.has-line-styles .mark-popover-actions button {
+    padding: 5px 8px;
+    height: 26px;
 }
 
 /* 动作条 =「胶囊里的胶囊」：外框负责圆角与裁切，按钮自己有同族圆角 + 内缩。

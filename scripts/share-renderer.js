@@ -268,7 +268,7 @@ function rehydrateTokens({ html, marks, nonce, marked, sanitizeHtml }) {
 
         if (m.type === 'mark') {
             const rawColor = (m.groups[0] || m.groups[1] || '').toLowerCase();
-            const safeColor = /^(?:amber|mint|sky|lavender|peach)$/.test(rawColor) ? rawColor : '';
+            const safeColor = /^(?:amber|orange|mint|sky|lavender|peach|slate)$/.test(rawColor) ? rawColor : '';
             const colorAttr = safeColor ? ` data-color="${safeColor}"` : '';
             return `<mark class="md-mark"${colorAttr}>${renderSafeInner(m.groups[2])}</mark>`;
         }
@@ -2427,6 +2427,8 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = 
         }
         .md-mark[data-color="amber"] { background: rgba(255, 214, 10, 0.35); }
         html[data-theme="dark"] .md-mark[data-color="amber"] { background: rgba(250, 204, 21, 0.28); }
+        .md-mark[data-color="orange"] { background: rgba(251, 146, 60, 0.28); }
+        html[data-theme="dark"] .md-mark[data-color="orange"] { background: rgba(251, 146, 60, 0.26); }
         .md-mark[data-color="mint"] { background: rgba(52, 211, 153, 0.26); }
         html[data-theme="dark"] .md-mark[data-color="mint"] { background: rgba(52, 211, 153, 0.24); }
         .md-mark[data-color="sky"] { background: rgba(56, 189, 248, 0.26); }
@@ -2435,6 +2437,8 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = 
         html[data-theme="dark"] .md-mark[data-color="lavender"] { background: rgba(167, 139, 250, 0.26); }
         .md-mark[data-color="peach"] { background: rgba(251, 113, 133, 0.24); }
         html[data-theme="dark"] .md-mark[data-color="peach"] { background: rgba(251, 113, 133, 0.24); }
+        .md-mark[data-color="slate"] { background: rgba(148, 163, 184, 0.28); }
+        html[data-theme="dark"] .md-mark[data-color="slate"] { background: rgba(148, 163, 184, 0.26); }
         .markdown-body [data-draw] {
             text-decoration: underline solid var(--draw-color) !important;
             text-decoration-thickness: 2px !important;
@@ -2448,12 +2452,16 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = 
         html[data-theme="dark"] .markdown-body [data-draw][data-color="blue"] { text-decoration-color: #60A5FA !important; }
         .markdown-body [data-draw][data-color="teal"] { text-decoration-color: #0D9488 !important; }
         html[data-theme="dark"] .markdown-body [data-draw][data-color="teal"] { text-decoration-color: #2DD4BF !important; }
+        .markdown-body [data-draw][data-color="green"] { text-decoration-color: #16A34A !important; }
+        html[data-theme="dark"] .markdown-body [data-draw][data-color="green"] { text-decoration-color: #4ADE80 !important; }
         .markdown-body [data-draw][data-color="amber"] { text-decoration-color: #D97706 !important; }
         html[data-theme="dark"] .markdown-body [data-draw][data-color="amber"] { text-decoration-color: #FBBF24 !important; }
         .markdown-body [data-draw][data-color="rose"] { text-decoration-color: #E11D48 !important; }
         html[data-theme="dark"] .markdown-body [data-draw][data-color="rose"] { text-decoration-color: #FB7185 !important; }
         .markdown-body [data-draw][data-color="purple"] { text-decoration-color: #7C3AED !important; }
         html[data-theme="dark"] .markdown-body [data-draw][data-color="purple"] { text-decoration-color: #A78BFA !important; }
+        .markdown-body [data-draw][data-color="slate"] { text-decoration-color: #475569 !important; }
+        html[data-theme="dark"] .markdown-body [data-draw][data-color="slate"] { text-decoration-color: #94A3B8 !important; }
         .markdown-body u {
             text-underline-offset: 3px;
             text-decoration-skip-ink: none;
