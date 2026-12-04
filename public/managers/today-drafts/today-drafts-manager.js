@@ -1,5 +1,5 @@
 import { createInstantDraft, dayWindowKeys, localDayKey, InstantDraftsStore } from './today-drafts-store.js';
-import { escapeInstantDraftHtml, renderArchivedDraftItems, renderInstantDrafts } from './today-drafts-renderer.js';
+import { escapeInstantDraftHtml, formatInstantDraftTime, renderArchivedDraftItems, renderInstantDrafts } from './today-drafts-renderer.js';
 import { isInstantDraftPagerEdge } from './today-drafts-swipe.js';
 import { INSTANT_DRAFT_LINE_UNIT, findInstantDraftPageByRow, flattenInstantDraftPages, paginateInstantDraftRows } from './today-drafts-paging.js';
 import InstantDraftsApiClient from './today-drafts-api-client.js';
@@ -12,9 +12,15 @@ const DAY_TAB_TEXT = { '2d': '前天', yest: '昨天', today: '今天' };
 // 行程达纸宽 25% 判落页（older 折痕左缘→右缘、newer 反向）
 const FLIP_COMMIT_RATIO = 0.25;
 const FLIP_RELEASE_MS = 340;
+// 快速轻扫手势（未过 25% 但末段速度足够快且距离达标）同样落页。
+const FLIP_FLICK_MIN_DISTANCE = 28;
+const FLIP_FLICK_VELOCITY = 0.45;
+const FLIP_FLICK_WINDOW_MS = 90;
+const FLIP_FLICK_STALE_MS = 70;
 // 长按唤出操作菜单：按住不动 DRAFT_LONG_PRESS_MS 后开菜单；任一方向移动超过
 // DRAFT_LONG_PRESS_TOLERANCE 像素即取消，把这次按压让回翻页 / 纵向滚动。
 const DRAFT_LONG_PRESS_MS = 480;
+const DRAFT_PRESS_PENDING_MS = 110;
 const DRAFT_LONG_PRESS_TOLERANCE = 10;
 // 卷起窄条的最大宽度（占纸宽比例）：起手与落页时收拢为 0，中段最宽
 const FLIP_CURL_RATIO = 0.22;
@@ -23,6 +29,8 @@ const FLIP_FEATHER_RATIO = 0.07;
 // 长页的纸背只保留纸面，不再复制整棵草稿 DOM，避免移动端翻页时同时栅格化
 // 三份长内容。
 const FLIP_LITE_CARD_HTML_LIMIT = 9000;
+const ITEM_LINE_CACHE_MAX = 400;
+const ARCHIVE_CACHE_KEY = 'dumbpad_today_drafts_archive_cache_v1';
 
 function prefersReducedMotion() {
     return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
@@ -31,6 +39,78 @@ function prefersReducedMotion() {
 function formatDayDate(dayKey) {
     const [, month, day] = String(dayKey).split('-');
     return `${Number(month)}/${Number(day)}`;
+}
+
+function draftVisualEqual(left, right) {
+    if (left === right) return true;
+    if (!left || !right) return false;
+    return String(left.id || '') === String(right.id || '')
+        && String(left.text || '') === String(right.text || '')
+        && (left.completed === true) === (right.completed === true)
+        && String(left.day || '') === String(right.day || '')
+        && formatInstantDraftTime(left.createdAt ?? left.updatedAt) === formatInstantDraftTime(right.createdAt ?? right.updatedAt);
+}
+
+function draftRecordEqual(left, right) {
+    return draftVisualEqual(left, right)
+        && Number(left.version) === Number(right.version)
+        && Number(left.createdAt) === Number(right.createdAt)
+        && Number(left.updatedAt) === Number(right.updatedAt);
+}
+
+function draftListsEqual(left, right, eqFn = draftRecordEqual) {
+    if (left === right) return true;
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index += 1) {
+        if (!eqFn(left[index], right[index])) return false;
+    }
+    return true;
+}
+
+function readArchiveSessionCache() {
+    try {
+        const raw = globalThis.sessionStorage?.getItem(ARCHIVE_CACHE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || !Array.isArray(parsed.items) || parsed.items.length === 0) return null;
+        return parsed.items;
+    } catch {
+        return null;
+    }
+}
+
+function writeArchiveSessionCache(items) {
+    if (!Array.isArray(items)) return;
+    try {
+        globalThis.sessionStorage?.setItem(ARCHIVE_CACHE_KEY, JSON.stringify({
+            savedAt: Date.now(),
+            items
+        }));
+    } catch {
+        // Session storage may be unavailable in private mode.
+    }
+}
+
+function archiveSnapshotKey(items) {
+    if (!Array.isArray(items)) return '';
+    return items
+        .map(item => `${item?.id || ''}:${item?.updatedAt || ''}:${item?.completed === true ? 1 : 0}:${item?.text || ''}`)
+        .join('\n');
+}
+
+function computeFlipReleaseVelocity(samples, now) {
+    if (!Array.isArray(samples) || samples.length < 2) return 0;
+    const latest = samples[samples.length - 1];
+    if (now - latest.t > FLIP_FLICK_STALE_MS) return 0;
+    const windowStart = now - FLIP_FLICK_WINDOW_MS;
+    let anchor = samples[0];
+    for (let index = samples.length - 2; index >= 0; index -= 1) {
+        anchor = samples[index];
+        if (samples[index].t <= windowStart) break;
+    }
+    const dt = latest.t - anchor.t;
+    if (dt < 8) return 0;
+    return (latest.x - anchor.x) / dt;
 }
 
 export class InstantDraftsManager {
@@ -87,6 +167,18 @@ export class InstantDraftsManager {
         this._cachedLineCounts = null;
         this._cachedLineWidth = 0;
         this._cachedPageModelKey = null;
+        this._lastPaintedModelKey = null;
+        this._itemLineCache = new Map();
+        this._enteringDraftId = null;
+        this._lastCountText = null;
+        this._suppressCountAnimation = false;
+        this._tabSwitchAnim = null;
+        this._eyebrowAnim = null;
+        this._archiveExitAnim = null;
+        this._archivePanelExitAnim = null;
+        this._archiveClosing = false;
+        this._archiveNeedsRerender = true;
+        this.activeFlipCurrent = null;
         this.resizeRenderQueued = false;
         this.pagerInteraction = null;
         this.flipAnim = null;
@@ -131,7 +223,11 @@ export class InstantDraftsManager {
         const abortFlipSession = () => {
             this.cancelDraftLongPress();
             this.menu.close();
-            if (!this.pagerInteraction && !this.flipAnim && !this.flipFrameRaf) return;
+            if (!this.pagerInteraction && !this.flipAnim && !this.flipFrameRaf && !this.activeFlipCurrent) return;
+            if (this.flipAnim && this.activeFlipCurrent?.ready && this.activeFlipCurrent?.targetPage) {
+                this.viewDay = this.activeFlipCurrent.targetPage.day;
+                this.viewPageIndex = this.activeFlipCurrent.targetPage.index;
+            }
             this.pagerInteraction = null;
             this.pendingRender = false;
             this.hideFlipLayers();
@@ -167,6 +263,15 @@ export class InstantDraftsManager {
                 this.render();
             });
         });
+        if (typeof document !== 'undefined' && document.fonts?.ready?.then) {
+            document.fonts.ready.then(() => {
+                this._itemLineCache.clear();
+                this.invalidateLineMeasurements();
+                if (this.isActive && !this.pagerInteraction && !this.flipAnim && !this.flipFrameRaf && !this.hasActiveDraftInput()) {
+                    this.render();
+                }
+            }).catch(() => {});
+        }
         this.render();
     }
 
@@ -352,10 +457,9 @@ pagerBox() {
 
         this.view?.addEventListener('pointerdown', event => {
             if (!event.isPrimary) return;
-            // 上一页的落页/回弹补间还没收尾时，新手势直接接管并清场复原
+            // 上一页的落页/回弹补间还没收尾时，新手势直接接管并提交已决定的落页再清场复原
             if (this.flipAnim) {
-                this.hideFlipLayers();
-                this.render({ force: true });
+                this.settleActiveFlip();
             }
             if (this.pagerInteraction) return;
             // 页眉的「N/M」是点按入口，不参与拖拽：手势一旦认领就会 setPointerCapture，
@@ -373,6 +477,7 @@ pagerBox() {
                 clientX: event.clientX,
                 rect: rowUnderPointer.getBoundingClientRect()
             })) return;
+            const now = Date.now();
             this.pagerInteraction = {
                 pointerId: event.pointerId,
                 startX: event.clientX,
@@ -383,6 +488,8 @@ pagerBox() {
                 isDragging: false,
                 ready: false,
                 invalid: false,
+                releaseVelocity: 0,
+                samples: [{ x: event.clientX, t: now }],
                 box: this.pagerBox()
             };
             // 认领即捕获：捕获让整条指针流（含 up/cancel）稳定落到 view 上，
@@ -407,6 +514,9 @@ pagerBox() {
             }
             const current = this.pagerInteraction;
             if (!current || event.pointerId !== current.pointerId) return;
+            const now = Date.now();
+            current.samples.push({ x: event.clientX, t: now });
+            if (current.samples.length > 4) current.samples.shift();
             current.deltaX = event.clientX - current.startX;
             const deltaY = event.clientY - current.startY;
             if (!current.isDragging && !current.invalid && Math.abs(current.deltaX) > 14 && Math.abs(current.deltaX) > Math.abs(deltaY) * 1.3) {
@@ -420,8 +530,9 @@ pagerBox() {
             }
             if (!current.isDragging) {
                 if (current.invalid) {
-                    // 边界橡皮筋：越界方向按比例轻推整卡，松手弹回
-                    const overDrag = Math.sign(current.deltaX) * Math.min(14, Math.abs(current.deltaX) * 0.08);
+                    // 边界橡皮筋：渐近阻尼推开，越界越远阻力越大，松手弹回
+                    const absX = Math.abs(current.deltaX);
+                    const overDrag = Math.sign(current.deltaX) * ((22 * absX) / (absX + 180));
                     if (this.pager) this.pager.style.transform = `translate3d(${overDrag.toFixed(1)}px, 0, 0)`;
                 }
                 return;
@@ -462,6 +573,14 @@ pagerBox() {
             setTimeout(() => {
                 suppressNextClick = false;
             }, 0);
+            const now = Date.now();
+            const velocity = computeFlipReleaseVelocity(current.samples, now);
+            const dirSign = current.dir === 'older' ? 1 : -1;
+            const directedVelocity = velocity * dirSign;
+            current.releaseVelocity = Math.max(0, directedVelocity);
+            if (!current.ready && Math.abs(current.deltaX) >= FLIP_FLICK_MIN_DISTANCE && directedVelocity >= FLIP_FLICK_VELOCITY) {
+                setReady(current, true);
+            }
             this.animateFlipRelease(current);
         };
 
@@ -517,8 +636,13 @@ pagerBox() {
             pointerId: event.pointerId,
             startX: event.clientX,
             startY: event.clientY,
+            pendingTimer: null,
             timer: null
         };
+        press.pendingTimer = setTimeout(() => {
+            if (this.draftPress !== press) return;
+            row.classList.add('is-press-pending');
+        }, DRAFT_PRESS_PENDING_MS);
         press.timer = setTimeout(() => {
             if (this.draftPress !== press) return;
             this.draftPress = null;
@@ -530,12 +654,16 @@ pagerBox() {
     cancelDraftLongPress() {
         if (!this.draftPress) return;
         clearTimeout(this.draftPress.timer);
+        clearTimeout(this.draftPress.pendingTimer);
+        this.draftPress.row?.classList.remove('is-press-pending');
         this.draftPress = null;
     }
 
     // 长按成立：收掉这次按压的尾巴（抑制随后的 click，别顺势进编辑），把还没成形的
     // 翻页手势让给菜单，然后浮出图标条。动作集合按当前日是「今天」还是历史只读分叉。
     openDraftMenu(press) {
+        clearTimeout(press.pendingTimer);
+        press.row?.classList.remove('is-press-pending');
         const item = this.items.find(candidate => candidate.id === press.id);
         if (!item) return;
         if (this.pagerInteraction && !this.pagerInteraction.isDragging) {
@@ -644,6 +772,21 @@ pagerBox() {
             })
             : true;
         if (!confirmed) return false;
+        const row = this.list?.querySelector(`[data-today-draft-id="${CSS.escape(id)}"]`);
+        if (row && typeof row.animate === 'function' && !prefersReducedMotion()) {
+            try {
+                const exitAnim = row.animate(
+                    [
+                        { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+                        { opacity: 0, transform: 'translate3d(-8px, 0, 0)' }
+                    ],
+                    { duration: 130, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' }
+                );
+                await exitAnim.finished;
+            } catch {
+                // Cancelled exit animation still proceeds to delete.
+            }
+        }
         this.remove(id);
         this.toaster?.show('已删除草稿', 'success', false, 1600);
         return true;
@@ -698,9 +841,10 @@ pagerBox() {
     }
 
     // 点页眉「N/M」翻向更新的一页：借手势同一套 beginFlip / animateFlipRelease，
-    // 只是进度由补间从 0 推到 1，落页与记账路径完全共用。手势或补间进行中不插手。
+    // 只是进度由补间从 0 推到 1，落页与记账路径完全共用。手势进行中不插手，补间进行中先落定上一页。
     flipToAdjacentPage() {
-        if (this.pagerInteraction || this.flipAnim || this.flipFrameRaf) return false;
+        if (this.pagerInteraction) return false;
+        if (this.flipAnim || this.activeFlipCurrent) this.settleActiveFlip();
         const page = this.currentPage();
         if (!page || page.pageCount <= 1) return false;
         const target = this.pageAt(1);
@@ -734,9 +878,8 @@ pagerBox() {
     }
 
     // 每条草稿实际吃掉几条纸纹只能在真实布局里量（换行取决于宽度与标点）。
-    // 三天的行一次性铺进同宽的隐藏 sizer，读一轮 offsetHeight 就拆掉——整趟只一次
-    // 强制布局，比按文本猜宽度可靠，也不会出现「量到的和渲染的不是同一套规则」。
-    // 内容与容器宽度未变时直接复用缓存，绝不在翻页或重选页时重复触发整树重排。
+    // 按宽度 + 只读态 + 文本做行高缓存，只把未命中的行铺进隐藏 sizer 量一次，
+    // 增删改单条时无需全量重排；内容与容器宽度未变时直接复用页模型缓存。
     measureLineCounts(groups) {
         if (!this.base || !this.list) return groups.map(items => items.map(() => 1));
         const width = this.list.clientWidth;
@@ -745,22 +888,43 @@ pagerBox() {
             return this._cachedLineCounts;
         }
         const today = localDayKey();
-        const sizer = document.createElement('ol');
-        sizer.className = 'today-drafts-list today-drafts-sizer';
-        sizer.setAttribute('aria-hidden', 'true');
-        sizer.style.width = `${width}px`;
-        sizer.innerHTML = groups
-            .map((items, index) => renderInstantDrafts(items, this.pageDays[index] === today ? {} : { readonly: true }))
-            .join('');
-        this.base.appendChild(sizer);
-        const heights = [...sizer.children].map(node => node.offsetHeight);
-        sizer.remove();
-        let cursor = 0;
-        const result = groups.map(items => {
-            const counts = heights.slice(cursor, cursor + items.length)
-                .map(height => Math.max(1, Math.round(height / INSTANT_DRAFT_LINE_UNIT) || 1));
-            cursor += items.length;
-            return counts;
+        const uncached = [];
+        const seenKeys = new Set();
+        groups.forEach((items, groupIndex) => {
+            const readonly = this.pageDays[groupIndex] !== today;
+            items.forEach(item => {
+                const key = `${width}|${readonly ? 1 : 0}|${item.text || ''}`;
+                if (!this._itemLineCache.has(key) && !seenKeys.has(key)) {
+                    seenKeys.add(key);
+                    uncached.push({ item, readonly, key });
+                }
+            });
+        });
+        if (uncached.length > 0) {
+            if (this._itemLineCache.size + uncached.length > ITEM_LINE_CACHE_MAX) {
+                this._itemLineCache.clear();
+            }
+            const sizer = document.createElement('ol');
+            sizer.className = 'today-drafts-list today-drafts-sizer';
+            sizer.setAttribute('aria-hidden', 'true');
+            sizer.style.width = `${width}px`;
+            sizer.innerHTML = uncached
+                .map(({ item, readonly }) => renderInstantDrafts([item], readonly ? { readonly: true } : {}))
+                .join('');
+            this.base.appendChild(sizer);
+            const heights = [...sizer.children].map(node => node.offsetHeight);
+            sizer.remove();
+            uncached.forEach(({ key }, index) => {
+                const lines = Math.max(1, Math.round(heights[index] / INSTANT_DRAFT_LINE_UNIT) || 1);
+                this._itemLineCache.set(key, lines);
+            });
+        }
+        const result = groups.map((items, groupIndex) => {
+            const readonly = this.pageDays[groupIndex] !== today;
+            return items.map(item => {
+                const key = `${width}|${readonly ? 1 : 0}|${item.text || ''}`;
+                return this._itemLineCache.get(key) || 1;
+            });
         });
         this._cachedLineCounts = result;
         this._cachedLineWidth = width;
@@ -831,7 +995,23 @@ pagerBox() {
         const items = this.itemsForDay(day);
         const completed = items.filter(item => item.completed).length;
         const count = document.getElementById('today-drafts-count');
-        if (count) count.textContent = items.length ? `${completed}/${items.length} 已完成` : '用完即走';
+        const nextText = items.length ? `${completed}/${items.length} 已完成` : '用完即走';
+        if (count) {
+            const prevText = this._lastCountText;
+            const changed = prevText !== null && prevText !== nextText;
+            if (count.textContent !== nextText) count.textContent = nextText;
+            this._lastCountText = nextText;
+            if (changed && !this._suppressCountAnimation && !this.pagerInteraction && !this.flipAnim
+                && typeof count.animate === 'function' && !prefersReducedMotion()) {
+                count.animate(
+                    [
+                        { opacity: 0.55, transform: 'translate3d(0, -2px, 0)' },
+                        { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+                    ],
+                    { duration: 160, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+                );
+            }
+        }
         const EventCtor = typeof window !== 'undefined' && typeof window.CustomEvent === 'function'
             ? window.CustomEvent
             : null;
@@ -858,14 +1038,41 @@ pagerBox() {
         }
     }
 
-    syncDayTabs(day) {
+    syncDayTabs(day, { instant = false } = {}) {
         if (!this.dayPillsRoot) return;
         const activeTab = DAY_TAB_KEYS[dayWindowKeys().indexOf(day)] || 'today';
+        let activeBtn = null;
         this.dayPillsRoot.querySelectorAll('[data-today-day-tab]').forEach(btn => {
             const active = btn.dataset.todayDayTab === activeTab;
             btn.classList.toggle('is-active', active);
             btn.setAttribute('aria-pressed', String(active));
+            if (active) activeBtn = btn;
         });
+        if (!activeBtn) return;
+        const width = activeBtn.offsetWidth || 0;
+        const left = activeBtn.offsetLeft || 0;
+        if (width <= 0) {
+            this.dayPillsRoot.classList.remove('has-thumb');
+            return;
+        }
+        let thumb = this.dayPillsRoot.querySelector('.today-day-pill-thumb');
+        const isFirstThumb = !thumb || !this.dayPillsRoot.classList.contains('has-thumb');
+        if (!thumb) {
+            thumb = document.createElement('span');
+            thumb.className = 'today-day-pill-thumb';
+            thumb.setAttribute('aria-hidden', 'true');
+            this.dayPillsRoot.prepend(thumb);
+        }
+        if (instant || isFirstThumb) {
+            this.dayPillsRoot.classList.add('is-thumb-instant');
+        }
+        thumb.style.setProperty('--pill-x', `${left}px`);
+        thumb.style.setProperty('--pill-w', `${width}px`);
+        this.dayPillsRoot.classList.add('has-thumb');
+        if (instant || isFirstThumb) {
+            void thumb.offsetWidth;
+            requestAnimationFrame(() => this.dayPillsRoot?.classList.remove('is-thumb-instant'));
+        }
     }
 
     switchToDayTab(tabId) {
@@ -873,13 +1080,40 @@ pagerBox() {
         if (idx < 0) return false;
         const targetDay = dayWindowKeys()[idx];
         if (!targetDay) return false;
-        if (this.pagerInteraction || this.flipAnim || this.flipFrameRaf) return false;
+        if (this.pagerInteraction) return false;
+        if (this.flipAnim || this.activeFlipCurrent) this.settleActiveFlip();
         if (this.viewDay === targetDay && this.viewPageIndex === 0) return false;
+        const prevDay = this.viewDay;
+        const prevPageIndex = this.viewPageIndex;
         this.cancelDraftLongPress();
         this.menu.close();
         this.viewDay = targetDay;
         this.viewPageIndex = 0;
         this.render({ force: true });
+        if (!prefersReducedMotion() && (prevDay !== targetDay || prevPageIndex !== 0)) {
+            const dir = (targetDay < prevDay || (targetDay === prevDay && prevPageIndex > 0)) ? 'older' : 'newer';
+            const offset = dir === 'older' ? '-10px' : '10px';
+            if (typeof this.list?.animate === 'function') {
+                try { this._tabSwitchAnim?.cancel(); } catch {}
+                this._tabSwitchAnim = this.list.animate(
+                    [
+                        { opacity: 0.28, transform: `translate3d(${offset}, 0, 0)` },
+                        { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+                    ],
+                    { duration: 180, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+                );
+            }
+            if (typeof this.eyebrow?.animate === 'function') {
+                try { this._eyebrowAnim?.cancel(); } catch {}
+                this._eyebrowAnim = this.eyebrow.animate(
+                    [
+                        { opacity: 0.4, transform: `translate3d(${dir === 'older' ? '-4px' : '4px'}, 0, 0)` },
+                        { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+                    ],
+                    { duration: 160, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+                );
+            }
+        }
         return true;
     }
 
@@ -963,6 +1197,7 @@ pagerBox() {
     hideFlipLayers() {
         this.stopFlipAnim();
         this.stopFlipFrame();
+        this.activeFlipCurrent = null;
         this.pager?.classList.remove('is-flipping');
         for (const layer of this.flipElements()) {
             if (!layer) continue;
@@ -1013,7 +1248,9 @@ pagerBox() {
             // 避免左扫刚过半格就提前露底或双边同亮、回弹时跳闪。
             this.applyPageToBase(targetPage);
             this.setEyebrow(targetPage);
+            this._suppressCountAnimation = true;
             this.setHeaderStats(targetDay);
+            this._suppressCountAnimation = false;
         }
         this.flipCurl?.classList.toggle('is-toward-right', current.dir === 'older');
         this.flipCurl?.classList.toggle('is-toward-left', current.dir === 'newer');
@@ -1055,7 +1292,7 @@ pagerBox() {
         if (this.flipShadow) {
             this.flipShadow.hidden = this.flipFrameBudget ? true : false;
             if (!this.flipFrameBudget) {
-                this.flipShadow.style.left = `${(crease - feather).toFixed(2)}px`;
+                this.flipShadow.style.transform = `translate3d(${(crease - feather).toFixed(2)}px, 0, 0)`;
                 this.flipShadow.style.width = `${(feather * 2).toFixed(2)}px`;
                 this.flipShadow.style.opacity = strength.toFixed(3);
             }
@@ -1063,18 +1300,30 @@ pagerBox() {
         if (this.flipCrease) {
             // 折痕亮线很细（3px），paint 成本可忽略，降级时也保留——落页方向感靠它。
             this.flipCrease.hidden = false;
-            this.flipCrease.style.left = `${(crease - 1.5).toFixed(2)}px`;
+            this.flipCrease.style.transform = `translate3d(${(crease - 1.5).toFixed(2)}px, 0, 0)`;
             this.flipCrease.style.width = '3px';
             this.flipCrease.style.opacity = strength.toFixed(3);
         }
         if (this.flipCurl) {
             this.flipCurl.hidden = this.flipFrameBudget ? true : false;
             if (!this.flipFrameBudget) {
-                this.flipCurl.style.left = `${(dir === 'older' ? crease : crease - curl).toFixed(2)}px`;
+                this.flipCurl.style.transform = `translate3d(${(dir === 'older' ? crease : crease - curl).toFixed(2)}px, 0, 0)`;
                 this.flipCurl.style.width = `${Math.max(0, curl).toFixed(2)}px`;
                 this.flipCurl.style.opacity = curl > 0.5 ? '1' : '0';
             }
         }
+    }
+
+    settleActiveFlip() {
+        if (!this.flipAnim && !this.activeFlipCurrent) return false;
+        const settled = this.activeFlipCurrent;
+        if (settled?.ready && settled?.targetPage) {
+            this.viewDay = settled.targetPage.day;
+            this.viewPageIndex = settled.targetPage.index;
+        }
+        this.hideFlipLayers();
+        this.render({ force: true });
+        return true;
     }
 
     animateFlipRelease(current) {
@@ -1086,18 +1335,24 @@ pagerBox() {
             current.progress = from + (target - from) * t;
             this.applyFlipFrame(current);
         };
-        const duration = prefersReducedMotion() ? 0 : Math.max(120, Math.round(FLIP_RELEASE_MS * distance));
+        const velocityFactor = current.ready && current.releaseVelocity
+            ? Math.max(0.55, 1 - Math.min(0.45, current.releaseVelocity * 0.25))
+            : 1;
+        const duration = prefersReducedMotion()
+            ? 0
+            : Math.max(130, Math.min(280, Math.round(FLIP_RELEASE_MS * distance * velocityFactor)));
         if (duration <= 0) {
             apply(1);
             this.finishFlip(current);
             return;
         }
         this.stopFlipAnim();
+        this.activeFlipCurrent = current;
         const startedAt = performance.now();
-        const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
+        const easeOut = t => 1 - Math.pow(1 - t, 3.6);
         const step = now => {
             const t = Math.min(1, (now - startedAt) / duration);
-            apply(easeOutCubic(t));
+            apply(easeOut(t));
             if (t < 1) {
                 this.flipAnim = requestAnimationFrame(step);
                 return;
@@ -1211,7 +1466,7 @@ pagerBox() {
         this.pagerInteraction = null;
         this.cancelDraftLongPress();
         this.menu.close();
-        this.closeArchiveModal();
+        this.closeArchiveModal({ immediate: true });
         if (this.pager) {
             this.pager.style.transform = '';
             this.pager.style.transition = '';
@@ -1228,9 +1483,17 @@ pagerBox() {
 
     async refreshWindowDrafts() {
         const state = this.store.load();
-        this.items = state.items;
-        this.invalidateLineMeasurements();
-        this.render();
+        const days = dayWindowKeys();
+        const width = this.list?.clientWidth || 0;
+        const height = this.writingArea?.clientHeight || 0;
+        const formHeight = this.form?.offsetHeight || 0;
+        const expectedModelKey = `${days.join(',')}#${width}#${height}#${formHeight}`;
+        const itemsChanged = !draftListsEqual(this.items, state.items, draftRecordEqual);
+        if (itemsChanged || this._lastPaintedModelKey !== expectedModelKey) {
+            this.items = state.items;
+            if (itemsChanged) this.invalidateLineMeasurements();
+            this.render();
+        }
         try {
             const remote = await this.apiClient.list();
             this.mergeRemoteItems(remote?.items);
@@ -1301,6 +1564,7 @@ pagerBox() {
             this.items.push(draft);
         }
         if (!keepView) this.viewDay = draft.day;
+        if (!focus) this._enteringDraftId = draft.id;
         this.persist();
         this.render({ force: true });
         this.queueUpsert(draft, 0);
@@ -1312,6 +1576,7 @@ pagerBox() {
         // 新条目可能被排到下一页（当天写满时），跟着跳过去，否则用户会觉得
         // 「按了回车什么都没发生」。copyDraftToToday 传 keepView，留在历史页不打断浏览。
         if (!keepView) this.goToDraft(draft.id);
+        this._enteringDraftId = null;
         if (focus) {
             requestAnimationFrame(() => this.beginEditingDraft(this.list?.querySelector(`[data-today-draft-id="${draft.id}"]`)));
         } else if (!this.archiveModal || this.archiveModal.hidden) {
@@ -1404,9 +1669,22 @@ pagerBox() {
     update(id, patch, { render = true } = {}) {
         const item = this.items.find(candidate => candidate.id === id);
         if (!item) return;
+        const isCompletionOnly = patch.text === undefined && patch.completed !== undefined;
         item.text = patch.text === undefined ? item.text : String(patch.text);
         item.completed = patch.completed === undefined ? item.completed : Boolean(patch.completed);
         item.updatedAt = Date.now();
+        if (isCompletionOnly && render && !this.pagerInteraction && !this.flipAnim && !this.flipFrameRaf) {
+            const row = this.list?.querySelector(`[data-today-draft-id="${CSS.escape(id)}"]`);
+            if (row) {
+                this.persist({ keepMeasurements: true });
+                this.queueUpsert(item, 0);
+                row.classList.toggle('is-completed', item.completed);
+                const checkbox = row.querySelector('[data-today-draft-complete]');
+                if (checkbox && checkbox.checked !== item.completed) checkbox.checked = item.completed;
+                this.setHeaderStats(this.viewDay);
+                return;
+            }
+        }
         this.persist();
         this.queueUpsert(item, render ? 0 : 450);
         if (render) this.render();
@@ -1423,8 +1701,8 @@ pagerBox() {
         }
     }
 
-    persist() {
-        this.invalidateLineMeasurements();
+    persist({ keepMeasurements = false } = {}) {
+        if (!keepMeasurements) this.invalidateLineMeasurements();
         this.store.save({ day: localDayKey(), items: this.items });
     }
 
@@ -1461,13 +1739,12 @@ pagerBox() {
             .filter(item => !this.isRetiredDraftDay(item?.day))
             .map(item => [item.id, item]));
         const merged = [];
+        let enqueuedAny = false;
 
         for (const remote of remoteById.values()) {
             const local = localById.get(remote.id);
             if (this.outbox.hasPending(remote.id) && local) {
-                local.version = remote.version;
-                local.day = remote.day;
-                merged.push(local);
+                merged.push({ ...local, version: remote.version, day: remote.day });
             } else {
                 merged.push(remote);
             }
@@ -1480,10 +1757,19 @@ pagerBox() {
             if (this.isRetiredDraftDay(local?.day)) continue;
             merged.push(local);
             this.outbox.enqueueUpsert(local);
+            enqueuedAny = true;
         }
 
-        this.items = merged.sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
+        merged.sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
+        const sameRecord = draftListsEqual(this.items, merged, draftRecordEqual);
+        const sameVisual = sameRecord || draftListsEqual(this.items, merged, draftVisualEqual);
+        this.items = merged;
         this.pruneRetiredOutbox();
+        if (sameRecord && !enqueuedAny) return;
+        if (sameVisual) {
+            this.persist({ keepMeasurements: true });
+            return;
+        }
         this.persist();
         this.render();
     }
@@ -1507,6 +1793,8 @@ pagerBox() {
         this.syncInFlight = true;
         this.syncQueued = false;
         let progressed = false;
+        let anyItemUpdated = false;
+        let anyVisualChange = false;
         try {
             const result = await this.outbox.retry(this.apiClient);
             progressed = result.saved.length > 0;
@@ -1515,15 +1803,22 @@ pagerBox() {
                 const remote = saved.result?.draft;
                 const index = this.items.findIndex(item => item.id === saved.item.draftId);
                 if (!remote || index < 0) continue;
-                if (Number(this.items[index].updatedAt) <= Number(saved.item.draft.updatedAt)) {
-                    this.items[index] = remote;
-                } else {
-                    this.items[index].version = remote.version;
-                    this.items[index].day = remote.day;
+                const prev = this.items[index];
+                const next = Number(prev.updatedAt) <= Number(saved.item.draft.updatedAt)
+                    ? remote
+                    : { ...prev, version: remote.version, day: remote.day };
+                if (!draftRecordEqual(prev, next)) {
+                    anyItemUpdated = true;
+                    if (!draftVisualEqual(prev, next)) anyVisualChange = true;
+                    this.items[index] = next;
                 }
             }
-            this.persist();
-            this.render();
+            if (anyVisualChange) {
+                this.persist();
+                this.render();
+            } else if (anyItemUpdated) {
+                this.persist({ keepMeasurements: true });
+            }
         } catch (error) {
             console.info('Instant drafts sync will retry later:', error?.message || error);
         } finally {
@@ -1552,12 +1847,26 @@ pagerBox() {
         const draft = payload && typeof payload === 'object' ? payload : null;
         if (!draft?.id || this.outbox.hasPending(draft.id)) return;
         if (action === 'delete') {
+            const previousLength = this.items.length;
             this.items = this.items.filter(item => item.id !== draft.id);
+            if (this.items.length === previousLength) return;
         } else if (dayWindowKeys().includes(draft.day || localDayKey())) {
             const index = this.items.findIndex(item => item.id === draft.id);
-            if (index >= 0) this.items[index] = draft;
-            else this.items.push(draft);
-            this.items.sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
+            if (index >= 0) {
+                if (draftRecordEqual(this.items[index], draft)) return;
+                const sameVisual = draftVisualEqual(this.items[index], draft);
+                this.items[index] = draft;
+                this.items.sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
+                if (sameVisual) {
+                    this.persist({ keepMeasurements: true });
+                    return;
+                }
+            } else {
+                this.items.push(draft);
+                this.items.sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
+            }
+        } else {
+            return;
         }
         this.persist();
         this.render();
@@ -1677,6 +1986,22 @@ pagerBox() {
             this.setEyebrow(page);
             this.restoreActiveDraftInput(activeInput);
             this.pendingRender = false;
+            this._lastPaintedModelKey = this._cachedPageModelKey;
+            if (this._enteringDraftId && this.list) {
+                const enteredRow = this.list.querySelector(`[data-today-draft-id="${CSS.escape(this._enteringDraftId)}"]`);
+                if (enteredRow) {
+                    this._enteringDraftId = null;
+                    if (typeof enteredRow.animate === 'function' && !prefersReducedMotion()) {
+                        enteredRow.animate(
+                            [
+                                { opacity: 0, transform: 'translate3d(0, -5px, 0)' },
+                                { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+                            ],
+                            { duration: 180, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+                        );
+                    }
+                }
+            }
             const todayItems = this.items.filter(item => (item.day || today) === today);
             this.writingArea?.classList.toggle('is-empty', todayItems.length === 0);
             this.setHeaderStats(this.viewDay);
@@ -1703,10 +2028,30 @@ pagerBox() {
 
     // ---- 过往只读记录抽屉（服务端 3 天外只读记录） -------------------------
 
+    _cancelArchiveExitAnim() {
+        this._archiveClosing = false;
+        try {
+            this._archiveExitAnim?.cancel();
+        } catch {}
+        try {
+            this._archivePanelExitAnim?.cancel();
+        } catch {}
+        this._archiveExitAnim = null;
+        this._archivePanelExitAnim = null;
+    }
+
     async openArchiveModal() {
         if (!this.archiveModal) return;
+        this._cancelArchiveExitAnim();
         this.cancelDraftLongPress();
         this.menu.close();
+        if (!this.archiveLoaded) {
+            const cached = readArchiveSessionCache();
+            if (cached) {
+                this.archiveItems = cached;
+                this.archiveLoaded = true;
+            }
+        }
         this.archiveModal.hidden = false;
         if (this.archiveSearch) this.archiveSearch.value = '';
         this.renderArchiveList();
@@ -1714,9 +2059,48 @@ pagerBox() {
         await this.loadArchive({ force: true });
     }
 
-    closeArchiveModal() {
+    closeArchiveModal({ immediate = false } = {}) {
         if (!this.archiveModal || this.archiveModal.hidden) return false;
-        this.archiveModal.hidden = true;
+        if (this._archiveClosing) {
+            if (immediate) {
+                this._cancelArchiveExitAnim();
+                this.archiveModal.hidden = true;
+            }
+            return false;
+        }
+        const panel = this.archiveModal.querySelector('.today-drafts-archive-panel');
+        if (immediate || typeof this.archiveModal.animate !== 'function' || prefersReducedMotion()) {
+            this._cancelArchiveExitAnim();
+            this.archiveModal.hidden = true;
+            return true;
+        }
+        this._archiveClosing = true;
+        const isBottomSheet = (window.innerWidth || 0) <= 640;
+        const easing = 'cubic-bezier(0.22, 1, 0.36, 1)';
+        const duration = 95;
+        const backdropAnim = this.archiveModal.animate(
+            [{ opacity: 1 }, { opacity: 0 }],
+            { duration, easing, fill: 'forwards' }
+        );
+        const panelAnim = panel?.animate(
+            isBottomSheet
+                ? [
+                    { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+                    { opacity: 0, transform: 'translate3d(0, 18px, 0)' }
+                ]
+                : [
+                    { opacity: 1, transform: 'scale(1) translate3d(0, 0, 0)' },
+                    { opacity: 0, transform: 'scale(0.97) translate3d(0, 8px, 0)' }
+                ],
+            { duration, easing, fill: 'forwards' }
+        ) || null;
+        this._archiveExitAnim = backdropAnim;
+        this._archivePanelExitAnim = panelAnim;
+        backdropAnim.onfinish = () => {
+            if (!this._archiveClosing) return;
+            this.archiveModal.hidden = true;
+            this._cancelArchiveExitAnim();
+        };
         return true;
     }
 
@@ -1724,20 +2108,28 @@ pagerBox() {
         if (!this.archiveModal || this.archiveLoading) return;
         if (this.archiveLoaded && !force) return;
         this.archiveLoading = true;
+        const hadError = Boolean(this.archiveError);
         this.archiveError = '';
+        const prevSnapshot = archiveSnapshotKey(this.archiveItems);
+        let needsRerender = true;
         if (!this.archiveLoaded) this.renderArchiveList();
         try {
             if (typeof this.apiClient?.listArchive !== 'function') {
                 throw new Error('Archive API is unavailable');
             }
             const result = await this.apiClient.listArchive({ limit: 200 });
-            this.archiveItems = Array.isArray(result?.items) ? result.items : [];
+            const nextItems = Array.isArray(result?.items) ? result.items : [];
+            this.archiveItems = nextItems;
             this.archiveLoaded = true;
+            writeArchiveSessionCache(nextItems);
+            const nextSnapshot = archiveSnapshotKey(nextItems);
+            needsRerender = !prevSnapshot || prevSnapshot !== nextSnapshot || hadError;
         } catch (error) {
             this.archiveError = error?.message || '读取过往记录失败';
+            needsRerender = !this.archiveLoaded;
         } finally {
             this.archiveLoading = false;
-            this.renderArchiveList();
+            if (needsRerender) this.renderArchiveList();
         }
     }
 
@@ -1747,9 +2139,16 @@ pagerBox() {
         const total = this.archiveItems.length;
         if (this.archiveLoading && !this.archiveLoaded) {
             if (this.archiveCount) this.archiveCount.textContent = '载入中…';
-            this.archiveList.innerHTML = '<div class="today-drafts-archive-empty">正在从服务端载入过往记录…</div>';
+            this.archiveList.setAttribute('aria-busy', 'true');
+            this.archiveList.innerHTML = Array.from({ length: 3 }, () =>
+                '<div class="today-drafts-archive-skeleton" aria-hidden="true">'
+                + '<span class="today-drafts-archive-skeleton-line is-short"></span>'
+                + '<span class="today-drafts-archive-skeleton-line is-long"></span>'
+                + '</div>'
+            ).join('');
             return;
         }
+        this.archiveList.removeAttribute('aria-busy');
         if (this.archiveError && total === 0) {
             if (this.archiveCount) this.archiveCount.textContent = '载入失败';
             this.archiveList.innerHTML = `<div class="today-drafts-archive-empty">
@@ -1785,10 +2184,19 @@ pagerBox() {
             void this.loadArchive({ force: true });
             return;
         }
+        const flashArchiveButton = button => {
+            if (!button) return;
+            button.classList.add('is-done');
+            setTimeout(() => button.classList.remove('is-done'), 900);
+        };
         const copyBtn = event.target.closest('[data-today-archive-copy]');
         if (copyBtn) {
             const item = this.archiveItems.find(candidate => candidate.id === copyBtn.dataset.todayArchiveCopy);
-            if (item) void this.copyDraftText(item.text);
+            if (item) {
+                void this.copyDraftText(item.text).then(ok => {
+                    if (ok) flashArchiveButton(copyBtn);
+                });
+            }
             return;
         }
         const readdBtn = event.target.closest('[data-today-archive-readd]');
@@ -1797,6 +2205,7 @@ pagerBox() {
             if (!item) return;
             const added = this.add(item.text, { keepView: true, completed: item.completed === true });
             if (added) {
+                flashArchiveButton(readdBtn);
                 this.toaster?.show(item.completed ? '已重新加入即时草稿（已完成）' : '已重新加入即时草稿', 'success', false, 2200);
             }
         }

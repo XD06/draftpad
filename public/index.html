@@ -157,6 +157,18 @@
                 setTimeout(function () {
                     document.documentElement.dataset.todayDraftsStylesReady = 'true';
                 }, 1200);
+                var todayModules = [
+                    'managers/today-drafts/today-drafts-manager.js',
+                    'managers/today-drafts/today-drafts-renderer.js',
+                    'managers/today-drafts/today-drafts-store.js',
+                    'managers/today-drafts/today-drafts-paging.js'
+                ];
+                for (var i = 0; i < todayModules.length; i++) {
+                    var preload = document.createElement('link');
+                    preload.rel = 'modulepreload';
+                    preload.href = todayModules[i];
+                    document.head.appendChild(preload);
+                }
             }
             if (todayLink.sheet) {
                 todayLink.media = 'all';

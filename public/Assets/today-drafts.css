@@ -1,4 +1,12 @@
 /* Instant drafts deliberately use a continuous writing surface rather than cards. */
+.today-drafts-view,
+.today-drafts-archive-dialog,
+.selection-menu.typora-selection-menu.today-draft-action-menu {
+    --draft-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --draft-ease-snappy: cubic-bezier(0.16, 1, 0.3, 1);
+    --draft-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
 .today-drafts-view {
     --draft-paper-bg: color-mix(in srgb, var(--header-bg) 84%, var(--bg-color));
     --draft-paper-border: color-mix(in srgb, var(--border-color) 88%, transparent);
@@ -154,6 +162,7 @@ button.today-drafts-eyebrow {
     border-radius: 8px;
     cursor: default;
     -webkit-tap-highlight-color: transparent;
+    transition: background-color 140ms var(--draft-ease-out), transform 140ms var(--draft-ease-snappy);
 }
 
 span.today-drafts-eyebrow {
@@ -167,12 +176,19 @@ button.today-drafts-eyebrow:not([disabled]) {
     cursor: pointer;
 }
 
-button.today-drafts-eyebrow:not([disabled]):hover {
+@media (hover: hover) and (pointer: fine) {
+    button.today-drafts-eyebrow:not([disabled]):hover {
+        background: color-mix(in srgb, var(--primary-color) 12%, transparent);
+    }
+}
+
+button.today-drafts-eyebrow:not([disabled]):focus-visible {
     background: color-mix(in srgb, var(--primary-color) 12%, transparent);
 }
 
 button.today-drafts-eyebrow:not([disabled]):active {
     background: color-mix(in srgb, var(--primary-color) 22%, transparent);
+    transform: scale(0.95);
 }
 
 .today-drafts-header h2 {
@@ -194,6 +210,7 @@ button.today-drafts-eyebrow:not([disabled]):active {
 
 /* 所有切换胶囊显式固定 inline-flex + height，避免翻页克隆层用 <span> 时折叠为 inline 行高、文字上浮。 */
 .today-day-pills {
+    position: relative;
     display: inline-flex;
     flex: 0 0 auto;
     align-items: center;
@@ -204,7 +221,28 @@ button.today-drafts-eyebrow:not([disabled]):active {
     box-sizing: border-box;
 }
 
+.today-day-pill-thumb {
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    left: 0;
+    width: var(--pill-w, 0px);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--primary-color) 15%, var(--header-bg));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary-color) 28%, transparent);
+    pointer-events: none;
+    z-index: 0;
+    transform: translate3d(var(--pill-x, 0px), 0, 0);
+    transition: transform 220ms var(--draft-ease-snappy), width 220ms var(--draft-ease-snappy), opacity 160ms var(--draft-ease-out);
+}
+
+.today-day-pills.is-thumb-instant .today-day-pill-thumb {
+    transition: none;
+}
+
 .today-day-pill {
+    position: relative;
+    z-index: 1;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -222,11 +260,17 @@ button.today-drafts-eyebrow:not([disabled]):active {
     line-height: 1;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
-    transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+    transition: background-color 140ms var(--draft-ease-out), color 160ms var(--draft-ease-out), box-shadow 140ms var(--draft-ease-out), transform 140ms var(--draft-ease-snappy);
 }
 
-.today-day-pill:hover {
-    color: var(--text-color);
+@media (hover: hover) and (pointer: fine) {
+    .today-day-pill:hover {
+        color: var(--text-color);
+    }
+}
+
+.today-day-pill:active {
+    transform: scale(0.95);
 }
 
 .today-day-pill.is-active {
@@ -234,6 +278,11 @@ button.today-drafts-eyebrow:not([disabled]):active {
     color: var(--primary-color);
     font-weight: 650;
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary-color) 28%, transparent);
+}
+
+.today-day-pills.has-thumb .today-day-pill.is-active {
+    background: transparent;
+    box-shadow: none;
 }
 
 .today-drafts-archive-btn {
@@ -251,14 +300,25 @@ button.today-drafts-eyebrow:not([disabled]):active {
     color: var(--muted-text);
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
-    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+    transition: border-color 140ms var(--draft-ease-out), background-color 140ms var(--draft-ease-out), color 140ms var(--draft-ease-out), transform 140ms var(--draft-ease-snappy);
 }
 
-.today-drafts-archive-btn:hover,
+@media (hover: hover) and (pointer: fine) {
+    .today-drafts-archive-btn:hover {
+        border-color: color-mix(in srgb, var(--primary-color) 42%, var(--border-color));
+        background: color-mix(in srgb, var(--primary-color) 11%, transparent);
+        color: var(--primary-color);
+    }
+}
+
 .today-drafts-archive-btn:focus-visible {
     border-color: color-mix(in srgb, var(--primary-color) 42%, var(--border-color));
     background: color-mix(in srgb, var(--primary-color) 11%, transparent);
     color: var(--primary-color);
+}
+
+.today-drafts-archive-btn:active {
+    transform: scale(0.94);
 }
 
 .today-draft-row:focus-within,
@@ -309,6 +369,11 @@ button.today-drafts-eyebrow:not([disabled]):active {
     font-size: 20px;
     font-weight: 400;
     line-height: 1;
+    transition: transform 160ms var(--draft-ease-out), opacity 160ms var(--draft-ease-out);
+}
+
+.today-drafts-input-row:focus-within .today-drafts-input-marker {
+    transform: scale(1.06);
 }
 
 .today-drafts-input-row input,
@@ -366,25 +431,30 @@ button.today-drafts-eyebrow:not([disabled]):active {
     color: color-mix(in srgb, var(--muted-text) 78%, transparent);
     cursor: pointer;
     opacity: 0.42;
+    transform: scale(0.92);
     -webkit-tap-highlight-color: transparent;
-    transition: opacity 140ms ease, background-color 140ms ease, color 140ms ease, transform 120ms ease;
+    transition: opacity 150ms var(--draft-ease-out), background-color 150ms var(--draft-ease-out), color 150ms var(--draft-ease-out), transform 150ms var(--draft-ease-snappy);
 }
 
 .today-drafts-input-row.has-value .today-drafts-submit,
 .today-drafts-submit:focus-visible {
     opacity: 1;
+    transform: scale(1);
     background: color-mix(in srgb, var(--primary-color) 15%, transparent);
     color: var(--primary-color);
 }
 
-.today-drafts-submit:hover {
-    opacity: 1;
-    background: color-mix(in srgb, var(--primary-color) 20%, transparent);
-    color: var(--primary-color);
+@media (hover: hover) and (pointer: fine) {
+    .today-drafts-submit:hover {
+        opacity: 1;
+        transform: scale(1);
+        background: color-mix(in srgb, var(--primary-color) 20%, transparent);
+        color: var(--primary-color);
+    }
 }
 
 .today-drafts-submit:active {
-    transform: scale(0.94);
+    transform: scale(0.92);
 }
 
 .today-drafts-writing-area {
@@ -577,6 +647,10 @@ html[data-draft-line="blank"] .today-drafts-flip-layer.is-lite {
     will-change: transform;
 }
 
+.today-drafts-pager.is-flipping .today-drafts-flip-fx {
+    will-change: transform, opacity;
+}
+
 .today-drafts-pager.is-flipping {
     user-select: none;
     -webkit-user-select: none;
@@ -705,7 +779,7 @@ html[data-draft-line="blank"] .today-drafts-flip-layer.is-lite {
     box-sizing: border-box;
     overflow: hidden;
     touch-action: pan-y;
-    transition: opacity 160ms ease, background-color 400ms ease;
+    transition: opacity 160ms var(--draft-ease-out), background-color 220ms var(--draft-ease-out), transform 160ms var(--draft-ease-out);
 }
 
 @supports (overflow-y: clip) {
@@ -717,6 +791,11 @@ html[data-draft-line="blank"] .today-drafts-flip-layer.is-lite {
 
 .today-draft-row.is-copied {
     background-color: color-mix(in srgb, var(--primary-color) 10%, transparent);
+}
+
+.today-draft-row.is-press-pending {
+    background-color: color-mix(in srgb, var(--primary-color) 5.5%, transparent);
+    transform: scale(0.994);
 }
 
 /* 长按唤出操作菜单时高亮当前行，松手前就能看清操作对象（菜单自带独立浮层）。 */
@@ -782,12 +861,33 @@ html[data-draft-line="blank"] .today-drafts-flip-layer.is-lite {
 }
 
 .today-draft-check span {
+    position: relative;
     display: block;
     width: 16px;
     height: 16px;
     box-sizing: border-box;
     border: 1.5px solid color-mix(in srgb, var(--muted-text) 66%, transparent);
     border-radius: 2px;
+    transition: border-color 160ms var(--draft-ease-out), background-color 160ms var(--draft-ease-out), transform 140ms var(--draft-ease-snappy), opacity 160ms var(--draft-ease-out);
+}
+
+.today-draft-check:not(.is-readonly):active span {
+    transform: scale(0.9);
+}
+
+.today-draft-check span::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 8px;
+    height: 4px;
+    border: solid white;
+    border-width: 0 0 2px 2px;
+    opacity: 0;
+    transform: translate(-50%, -65%) rotate(-45deg) scale(0.6);
+    transition: opacity 140ms var(--draft-ease-out), transform 180ms var(--draft-ease-spring);
+    pointer-events: none;
 }
 
 .today-draft-check input:checked + span {
@@ -797,14 +897,7 @@ html[data-draft-line="blank"] .today-drafts-flip-layer.is-lite {
 }
 
 .today-draft-check input:checked + span::after {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 8px;
-    height: 4px;
-    border: solid white;
-    border-width: 0 0 2px 2px;
+    opacity: 1;
     transform: translate(-50%, -65%) rotate(-45deg);
 }
 
@@ -828,6 +921,7 @@ html[data-draft-line="blank"] .today-drafts-flip-layer.is-lite {
     min-height: 53px;
     padding: 9px 6px 0;
     box-sizing: border-box;
+    transition: color 180ms var(--draft-ease-out), opacity 180ms var(--draft-ease-out);
 }
 
 .today-draft-text-display {
@@ -946,6 +1040,7 @@ textarea.today-draft-text {
     line-height: 26px;
     text-align: right;
     white-space: nowrap;
+    transition: opacity 150ms var(--draft-ease-out), color 180ms var(--draft-ease-out);
 }
 
 /* textarea 生不出 ::before，首行没法跟着让位；编辑态是瞬时的，直接收掉时间戳，
@@ -978,7 +1073,7 @@ textarea.today-draft-text {
     touch-action: manipulation;
     opacity: 0;
     pointer-events: none;
-    transition: opacity 140ms ease, background-color 140ms ease, color 140ms ease;
+    transition: opacity 150ms var(--draft-ease-out), background-color 140ms var(--draft-ease-out), color 140ms var(--draft-ease-out), transform 140ms var(--draft-ease-snappy);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -988,11 +1083,15 @@ textarea.today-draft-text {
         opacity: 1;
         pointer-events: auto;
     }
+
+    .today-draft-more:hover {
+        background: color-mix(in srgb, var(--muted-text) 14%, transparent);
+        color: var(--text-color);
+    }
 }
 
-.today-draft-more:hover {
-    background: color-mix(in srgb, var(--muted-text) 14%, transparent);
-    color: var(--text-color);
+.today-draft-more:active {
+    transform: scale(0.92);
 }
 
 .today-draft-row.is-menu-target .today-draft-more {
@@ -1011,6 +1110,7 @@ textarea.today-draft-text {
    margin-right: -24px 抵消自身宽度（2px+22px），满行末尾绝不会把隐形按钮挤到下一行
    形成空行；触摸端（含移动端 PWA）完全不渲染它（长按归操作菜单，菜单里自带复制）。 */
 .today-draft-copy {
+    position: relative;
     display: inline-flex;
     width: 22px;
     height: 22px;
@@ -1031,7 +1131,7 @@ textarea.today-draft-text {
     touch-action: manipulation;
     opacity: 0;
     pointer-events: none;
-    transition: opacity 140ms ease, background-color 140ms ease, color 140ms ease;
+    transition: opacity 150ms var(--draft-ease-out), background-color 140ms var(--draft-ease-out), color 140ms var(--draft-ease-out), transform 140ms var(--draft-ease-snappy);
 }
 
 @media (hover: none), (pointer: coarse) {
@@ -1040,30 +1140,47 @@ textarea.today-draft-text {
     }
 }
 
-.today-draft-row:hover .today-draft-copy,
+@media (hover: hover) and (pointer: fine) {
+    .today-draft-row:hover .today-draft-copy {
+        opacity: 1;
+        pointer-events: auto;
+    }
+
+    .today-draft-copy:hover {
+        background: color-mix(in srgb, var(--muted-text) 14%, transparent);
+        color: var(--text-color);
+    }
+}
+
 .today-draft-copy:focus-visible {
     opacity: 1;
     pointer-events: auto;
 }
 
-.today-draft-copy:hover {
-    background: color-mix(in srgb, var(--muted-text) 14%, transparent);
-    color: var(--text-color);
-}
-
 .today-draft-copy:active {
     background: color-mix(in srgb, var(--primary-color) 16%, transparent);
     color: var(--primary-color);
+    transform: scale(0.92);
 }
 
 .today-draft-row.is-copied .today-draft-copy {
     color: var(--primary-color);
 }
 
-/* 复制成功反馈：勾形短暂替代表形（manager 加/摘 is-copy-success）。
+/* 复制成功反馈：勾形以缩放渐显平滑替代表形（manager 加/摘 is-copy-success）。
    成功窗口内保持亮显——哪怕鼠标已经移走，勾也要来得及被看见。 */
+.today-draft-copy .today-draft-copy-glyph {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    opacity: 1;
+    transform: scale(1);
+    transition: opacity 150ms var(--draft-ease-out), transform 180ms var(--draft-ease-spring);
+}
+
 .today-draft-copy .today-draft-copy-check {
-    display: none;
+    opacity: 0;
+    transform: scale(0.6);
 }
 
 .today-draft-copy.is-copy-success {
@@ -1073,11 +1190,13 @@ textarea.today-draft-text {
 }
 
 .today-draft-copy.is-copy-success .today-draft-copy-glyph {
-    display: none;
+    opacity: 0;
+    transform: scale(0.6);
 }
 
 .today-draft-copy.is-copy-success .today-draft-copy-check {
-    display: block;
+    opacity: 1;
+    transform: scale(1);
 }
 
 #toggle-today-drafts.active {
@@ -1354,12 +1473,32 @@ body.clipboard-import-open {
     }
 }
 
-/* 减弱动态：拖拽本身是直接操纵仍逐帧跟手，但松手后的落页/回弹补间
-   与行级过渡全部立即到位（manager 侧同步跳帧，CSS 侧关掉过渡）。 */
+/* 减弱动态：拖拽本身是直接操纵仍逐帧跟手，但松手后的落页/回弹补间、
+   位移与缩放过渡立即到位，只保留轻量淡入淡出确保状态可辨。 */
 @media (prefers-reduced-motion: reduce) {
     .today-draft-row,
-    .today-drafts-pager {
-        transition: none;
+    .today-drafts-pager,
+    .today-day-pill,
+    .today-day-pill-thumb,
+    .today-draft-check span,
+    .today-draft-check span::after,
+    .today-draft-copy,
+    .today-draft-copy .today-draft-copy-glyph,
+    .today-draft-more,
+    .today-drafts-archive-btn,
+    .today-drafts-submit,
+    .today-drafts-input-marker,
+    .today-draft-archive-action,
+    .today-drafts-archive-close,
+    .today-drafts-archive-retry,
+    button.today-drafts-eyebrow {
+        transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
+    }
+
+    .today-drafts-archive-dialog:not([hidden]),
+    .today-drafts-archive-dialog:not([hidden]) .today-drafts-archive-panel,
+    .today-drafts-archive-skeleton-line {
+        animation: none;
     }
 }
 
@@ -1392,6 +1531,11 @@ body.clipboard-import-open {
     z-index: 2500;
     width: max-content;
     max-width: calc(100vw - 20px);
+    transform-origin: calc(var(--sm-tail-x, 50%) + 6px) 100%;
+}
+
+.selection-menu.typora-selection-menu.today-draft-action-menu.sm-below {
+    transform-origin: calc(var(--sm-tail-x, 50%) + 6px) 0%;
 }
 
 .selection-menu.typora-selection-menu.today-draft-action-menu[hidden] {
@@ -1421,6 +1565,49 @@ body.clipboard-import-open {
 }
 
 /* ================= 过往只读记录抽屉弹窗 ================= */
+@keyframes today-archive-backdrop-in {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes today-archive-panel-in {
+    from {
+        opacity: 0;
+        transform: scale(0.96) translate3d(0, 8px, 0);
+    }
+    to {
+        opacity: 1;
+        transform: scale(1) translate3d(0, 0, 0);
+    }
+}
+
+@keyframes today-archive-sheet-in {
+    from {
+        opacity: 0;
+        transform: translate3d(0, 22px, 0);
+    }
+    to {
+        opacity: 1;
+        transform: translate3d(0, 0, 0);
+    }
+}
+
+@keyframes today-archive-skeleton-shimmer {
+    0% {
+        opacity: 0.55;
+    }
+    50% {
+        opacity: 1;
+    }
+    100% {
+        opacity: 0.55;
+    }
+}
+
 .today-drafts-archive-dialog {
     position: fixed;
     z-index: 3100;
@@ -1431,6 +1618,10 @@ body.clipboard-import-open {
     background: rgba(15, 23, 42, 0.38);
     backdrop-filter: blur(5px);
     -webkit-backdrop-filter: blur(5px);
+}
+
+.today-drafts-archive-dialog:not([hidden]) {
+    animation: today-archive-backdrop-in 180ms var(--draft-ease-out) both;
 }
 
 .today-drafts-archive-dialog[hidden] {
@@ -1449,6 +1640,10 @@ body.clipboard-import-open {
     box-shadow: 0 24px 60px rgba(15, 23, 42, 0.24);
     box-sizing: border-box;
     overflow: hidden;
+}
+
+.today-drafts-archive-dialog:not([hidden]) .today-drafts-archive-panel {
+    animation: today-archive-panel-in 220ms var(--draft-ease-snappy) both;
 }
 
 .today-drafts-archive-header {
@@ -1496,12 +1691,23 @@ body.clipboard-import-open {
     background: transparent;
     color: var(--muted-text);
     cursor: pointer;
+    transition: background-color 140ms var(--draft-ease-out), color 140ms var(--draft-ease-out), transform 140ms var(--draft-ease-snappy);
 }
 
-.today-drafts-archive-close:hover,
+@media (hover: hover) and (pointer: fine) {
+    .today-drafts-archive-close:hover {
+        background: color-mix(in srgb, var(--primary-color) 10%, transparent);
+        color: var(--primary-color);
+    }
+}
+
 .today-drafts-archive-close:focus-visible {
     background: color-mix(in srgb, var(--primary-color) 10%, transparent);
     color: var(--primary-color);
+}
+
+.today-drafts-archive-close:active {
+    transform: scale(0.92);
 }
 
 .today-drafts-archive-toolbar {
@@ -1616,12 +1822,23 @@ body.clipboard-import-open {
     font-size: 12px;
     cursor: pointer;
     white-space: nowrap;
+    transition: border-color 140ms var(--draft-ease-out), background-color 140ms var(--draft-ease-out), color 140ms var(--draft-ease-out), transform 140ms var(--draft-ease-snappy);
 }
 
-.today-draft-archive-action:hover,
+@media (hover: hover) and (pointer: fine) {
+    .today-draft-archive-action:hover {
+        border-color: color-mix(in srgb, var(--primary-color) 40%, var(--border-color));
+        color: var(--primary-color);
+    }
+}
+
 .today-draft-archive-action:focus-visible {
     border-color: color-mix(in srgb, var(--primary-color) 40%, var(--border-color));
     color: var(--primary-color);
+}
+
+.today-draft-archive-action:active {
+    transform: scale(0.95);
 }
 
 .today-draft-archive-action.is-primary {
@@ -1629,6 +1846,39 @@ body.clipboard-import-open {
     background: color-mix(in srgb, var(--primary-color) 10%, transparent);
     color: var(--primary-color);
     font-weight: 600;
+}
+
+.today-draft-archive-action.is-done {
+    border-color: color-mix(in srgb, var(--primary-color) 52%, transparent);
+    background: color-mix(in srgb, var(--primary-color) 18%, transparent);
+    color: var(--primary-color);
+}
+
+.today-drafts-archive-skeleton {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 13px;
+    border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--bg-color) 52%, transparent);
+}
+
+.today-drafts-archive-skeleton-line {
+    display: block;
+    height: 11px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--muted-text) 16%, transparent);
+    animation: today-archive-skeleton-shimmer 1.2s ease-in-out infinite;
+}
+
+.today-drafts-archive-skeleton-line.is-short {
+    width: 34%;
+    height: 9px;
+}
+
+.today-drafts-archive-skeleton-line.is-long {
+    width: 82%;
 }
 
 .today-drafts-archive-empty {
@@ -1650,6 +1900,11 @@ body.clipboard-import-open {
     font: inherit;
     font-size: 12.5px;
     cursor: pointer;
+    transition: background-color 140ms var(--draft-ease-out), border-color 140ms var(--draft-ease-out), transform 140ms var(--draft-ease-snappy);
+}
+
+.today-drafts-archive-retry:active {
+    transform: scale(0.95);
 }
 
 @media (max-width: 640px) {
@@ -1661,6 +1916,11 @@ body.clipboard-import-open {
     .today-drafts-archive-panel {
         max-height: calc(100dvh - 24px);
         padding: 18px 16px;
+        border-radius: 16px 16px 12px 12px;
+    }
+
+    .today-drafts-archive-dialog:not([hidden]) .today-drafts-archive-panel {
+        animation: today-archive-sheet-in 240ms var(--draft-ease-snappy) both;
     }
 
     .today-draft-archive-item {
