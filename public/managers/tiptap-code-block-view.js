@@ -40,13 +40,110 @@ function looksLikeMermaidError(svg) {
     return /class="error-message"|>Syntax error|No "graph types" were found/i.test(String(svg || ''));
 }
 
-function buildLineNumbers(codeText) {
+/**
+ * 测量 white-space: pre-wrap 下每条逻辑代码行实际占用的视觉行数。
+ * 无布局环境（jsdom / 未挂载）或移动端横向滚动（white-space: pre）时返回 null，
+ * 退回 1:1 逻辑行号；未发生任何折行时走整体高度 O(1) 快路径，不遍历文本节点。
+ */
+export function measureCodeBlockRowCounts(code, lineCount) {
+    if (!code || !code.isConnected || typeof code.getClientRects !== 'function') return null;
+    if (!code.getClientRects().length) return null;
+    const computed = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+        ? window.getComputedStyle(code)
+        : null;
+    if (!computed) return null;
+    if (computed.whiteSpace === 'pre') return null;
+    let lineHeight = parseFloat(computed.lineHeight);
+    if (!Number.isFinite(lineHeight) || lineHeight <= 0) {
+        const fontSize = parseFloat(computed.fontSize);
+        lineHeight = Number.isFinite(fontSize) && fontSize > 0 ? fontSize * 1.55 : 0;
+    }
+    if (!(lineHeight > 0)) return null;
+
+    const codeHeight = code.getBoundingClientRect?.().height || 0;
+    if (codeHeight > 0 && codeHeight <= lineCount * lineHeight + lineHeight * 0.45) {
+        return null;
+    }
+
+    const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    let textNode;
+    while ((textNode = walker.nextNode())) textNodes.push(textNode);
+    if (!textNodes.length) return null;
+
+    const range = document.createRange();
+    const rowCounts = [];
+    let startNode = textNodes[0];
+    let startOffset = 0;
+
+    const measure = (endNode, endOffset) => {
+        if (startNode === endNode && startOffset === endOffset) {
+            rowCounts.push(1);
+            return;
+        }
+        range.setStart(startNode, startOffset);
+        range.setEnd(endNode, endOffset);
+        const rectHeight = range.getBoundingClientRect?.().height || 0;
+        rowCounts.push(Math.max(1, Math.round(rectHeight / lineHeight)));
+    };
+
+    for (let i = 0; i < textNodes.length; i += 1) {
+        const current = textNodes[i];
+        const text = current.nodeValue || '';
+        let newlineIndex = text.indexOf('\n');
+        while (newlineIndex !== -1) {
+            measure(current, newlineIndex);
+            startNode = current;
+            startOffset = newlineIndex + 1;
+            newlineIndex = text.indexOf('\n', startOffset);
+        }
+    }
+    if (rowCounts.length < lineCount) {
+        const lastNode = textNodes[textNodes.length - 1];
+        measure(lastNode, (lastNode.nodeValue || '').length);
+    }
+    while (rowCounts.length < lineCount) rowCounts.push(1);
+    return rowCounts;
+}
+
+export function buildLineNumbers(codeText, codeEl = null) {
     const lineCount = String(codeText || '').split('\n').length;
+    const rowCounts = codeEl ? measureCodeBlockRowCounts(codeEl, lineCount) : null;
     const rows = [];
     for (let index = 0; index < lineCount; index += 1) {
         rows.push(String(index + 1));
+        if (rowCounts && rowCounts[index] > 1) {
+            for (let extra = 1; extra < rowCounts[index]; extra += 1) {
+                rows.push('');
+            }
+        }
     }
     return rows.join('\n');
+}
+
+async function copyCodeToClipboard(text) {
+    try {
+        if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(text);
+            return true;
+        }
+    } catch (_error) {
+        // 非 HTTPS / 局域网环境回退到 execCommand
+    }
+    try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
+        document.body.appendChild(ta);
+        ta.focus({ preventScroll: true });
+        ta.select();
+        const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
+        ta.remove();
+        return Boolean(ok);
+    } catch (_error) {
+        return false;
+    }
 }
 
 const CODE_BLOCK_WRAPPER_TAG_RE = /^(?:ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|DD|DETAILS|DIALOG|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|HGROUP|HR|LI|MAIN|NAV|OL|P|PRE|SECTION|TABLE|TR|UL)$/i;
@@ -679,12 +776,8 @@ export function buildCodeBlockNodeView() {
             if (isTouchInteraction(view, event)) {
                 releaseEditorFocus(view);
             }
-            try {
-                await navigator.clipboard.writeText(currentCodeNode?.textContent || '');
-            } catch (_error) {
-                // 复制失败静默处理，不阻断编辑。
-                return;
-            }
+            const copied = await copyCodeToClipboard(currentCodeNode?.textContent || '');
+            if (!copied) return;
             copyButton.innerHTML = CODE_COPIED_ICON_SVG;
             copyButton.classList.add('is-copied');
             copyButton.title = '已复制';
@@ -763,6 +856,7 @@ export function buildCodeBlockNodeView() {
             if (!isCodeCollapsible) return;
             isCodeCollapsed = !isCodeCollapsed;
             syncCollapsibleUI();
+            scheduleLineNumberSync();
         };
         foldHeaderBtn.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
         foldHeaderBtn.addEventListener('click', toggleCodeCollapsed);
@@ -828,7 +922,61 @@ export function buildCodeBlockNodeView() {
             });
         });
 
-        const onEditableRefresh = () => syncBadgeEditable();
+        let lineNumberSyncRaf = 0;
+        let lastObservedPreWidth = 0;
+        let isDestroyed = false;
+
+        const syncLineNumberDigits = (codeText) => {
+            const lineCount = String(codeText || '').split('\n').length;
+            const digits = lineCount >= 10000 ? '5' : (lineCount >= 1000 ? '4' : '');
+            if (digits) {
+                if (pre.dataset.lineDigits !== digits) pre.dataset.lineDigits = digits;
+            } else if (pre.dataset.lineDigits) {
+                delete pre.dataset.lineDigits;
+            }
+        };
+
+        const syncVisualLineNumbers = () => {
+            if (isDestroyed || !pre.isConnected) return;
+            const text = currentCodeNode?.textContent || '';
+            syncLineNumberDigits(text);
+            const lineNumbers = buildLineNumbers(text, code);
+            if (pre.dataset.lineNumbers !== lineNumbers) {
+                pre.dataset.lineNumbers = lineNumbers;
+            }
+        };
+
+        const scheduleLineNumberSync = () => {
+            if (isDestroyed) return;
+            if (typeof globalThis.requestAnimationFrame !== 'function') {
+                syncVisualLineNumbers();
+                return;
+            }
+            if (lineNumberSyncRaf) globalThis.cancelAnimationFrame?.(lineNumberSyncRaf);
+            lineNumberSyncRaf = globalThis.requestAnimationFrame(() => {
+                lineNumberSyncRaf = 0;
+                syncVisualLineNumbers();
+            });
+        };
+
+        const preResizeObserver = typeof ResizeObserver === 'function'
+            ? new ResizeObserver((entries) => {
+                const width = Math.round(entries?.[0]?.contentRect?.width || pre.clientWidth || 0);
+                if (width > 0 && width !== lastObservedPreWidth) {
+                    lastObservedPreWidth = width;
+                    scheduleLineNumberSync();
+                }
+            })
+            : null;
+        preResizeObserver?.observe(pre);
+        document.fonts?.ready?.then?.(() => {
+            if (!isDestroyed) scheduleLineNumberSync();
+        });
+
+        const onEditableRefresh = () => {
+            syncBadgeEditable();
+            scheduleLineNumberSync();
+        };
         document.addEventListener('dumbpad-mermaid-refresh', onEditableRefresh);
 
         const renderChrome = (updatedNode) => {
@@ -843,10 +991,13 @@ export function buildCodeBlockNodeView() {
                 renderBadge(badge, language);
             }
             pre.classList.add('dumbpad-code-lines');
-            const lineNumbers = buildLineNumbers(updatedNode.textContent || '');
+            const text = updatedNode.textContent || '';
+            syncLineNumberDigits(text);
+            const lineNumbers = buildLineNumbers(text, code);
             if (pre.dataset.lineNumbers !== lineNumbers) {
                 pre.dataset.lineNumbers = lineNumbers;
             }
+            scheduleLineNumberSync();
         };
 
         renderChrome(node);
@@ -1126,6 +1277,12 @@ export function buildCodeBlockNodeView() {
                 scheduleMermaidDraw(0);
             },
             destroy() {
+                isDestroyed = true;
+                if (lineNumberSyncRaf) {
+                    globalThis.cancelAnimationFrame?.(lineNumberSyncRaf);
+                    lineNumberSyncRaf = 0;
+                }
+                preResizeObserver?.disconnect();
                 mermaidToken += 1;
                 clearTimeout(mermaidTimer);
                 detachMermaidWatchers();

@@ -2351,6 +2351,22 @@ body:not(.thoughts-mode) .typora-editor-shell .vditor-reset :not(pre) > code:not
         font-size: 12px;
     }
 
+    .typora-editor-shell .vditor-reset .vditor-wysiwyg__block[data-type="code-block"] > pre.dumbpad-code-lines[data-line-digits="4"] {
+        padding-left: 50px !important;
+    }
+
+    .typora-editor-shell .vditor-reset .vditor-wysiwyg__block[data-type="code-block"] > pre.dumbpad-code-lines[data-line-digits="4"]::before {
+        width: 40px;
+    }
+
+    .typora-editor-shell .vditor-reset .vditor-wysiwyg__block[data-type="code-block"] > pre.dumbpad-code-lines[data-line-digits="5"] {
+        padding-left: 58px !important;
+    }
+
+    .typora-editor-shell .vditor-reset .vditor-wysiwyg__block[data-type="code-block"] > pre.dumbpad-code-lines[data-line-digits="5"]::before {
+        width: 48px;
+    }
+
     /* 移动端代码块：长行不折行，横向滑动查看（左右滑条）。行号栏是
        pre 上的绝对定位 ::before，不随 code 横向滚动。编辑与阅读模式
        共用该 DOM，规则对两者同时生效。 */
