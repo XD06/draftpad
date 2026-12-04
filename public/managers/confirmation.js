@@ -66,6 +66,8 @@ export default class ConfirmationManager {
     // Set button style based on type
     confirmBtn.className = type === 'danger' ? 'danger-btn' : 'primary-btn';
 
+    // Force initial layout so first-mount transitions animate cleanly into view.
+    void this.modal.offsetWidth;
     this.modal.classList.add('visible');
 
     return new Promise((resolve) => {

@@ -8,9 +8,10 @@ export class ThoughtApiError extends Error {
 }
 
 export default class ThoughtApiClient {
-    constructor({ baseUrl = '/api/thoughts', fetchImpl = window.fetch.bind(window) } = {}) {
+    constructor({ baseUrl = '/api/thoughts', fetchImpl } = {}) {
         this.baseUrl = baseUrl.replace(/\/+$/, '');
-        this.fetchImpl = fetchImpl;
+        this.isDefaultFetch = typeof fetchImpl !== 'function';
+        this.fetchImpl = this.isDefaultFetch ? window.fetch.bind(window) : fetchImpl;
     }
 
     thoughtUrl(id, suffix = '') {
@@ -18,13 +19,40 @@ export default class ThoughtApiClient {
     }
 
     async request(url, options = {}) {
-        const response = await this.fetchImpl(url, {
-            ...options,
-            headers: {
-                ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-                ...(options.headers || {})
+        let response = null;
+        if (this.isDefaultFetch && (!options.method || options.method === 'GET')
+            && url === '/api/thoughts?status=all&sort=timeline&limit=30&light=1&format=page') {
+            const early = globalThis.__dumbpadBootFetches?.thoughts;
+            if (early) {
+                delete globalThis.__dumbpadBootFetches.thoughts;
+                if (options.signal?.aborted) {
+                    const abortErr = new Error('The operation was aborted.');
+                    abortErr.name = 'AbortError';
+                    throw abortErr;
+                }
+                const pre = await early;
+                if (options.signal?.aborted) {
+                    const abortErr = new Error('The operation was aborted.');
+                    abortErr.name = 'AbortError';
+                    throw abortErr;
+                }
+                if (pre && pre.status === 401) {
+                    const redirect = encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
+                    window.location.href = '/login?redirect=' + redirect;
+                    throw new ThoughtApiError('HTTP 401', { status: 401, body: null });
+                }
+                if (pre) response = pre;
             }
-        });
+        }
+        if (!response) {
+            response = await this.fetchImpl(url, {
+                ...options,
+                headers: {
+                    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+                    ...(options.headers || {})
+                }
+            });
+        }
 
         let body = null;
         const contentType = response.headers.get('content-type') || '';
@@ -52,7 +80,8 @@ export default class ThoughtApiClient {
         light = false,
         cursor = '',
         updatedSince = '',
-        format = ''
+        format = '',
+        signal = undefined
     } = {}) {
         const params = new URLSearchParams();
         if (date) params.set('date', date);
@@ -66,7 +95,7 @@ export default class ThoughtApiClient {
         if (updatedSince !== '') params.set('updatedSince', String(updatedSince));
         if (format) params.set('format', format);
         const qs = params.toString();
-        return this.request(`${this.baseUrl}${qs ? `?${qs}` : ''}`);
+        return this.request(`${this.baseUrl}${qs ? `?${qs}` : ''}`, signal ? { signal } : {});
     }
 
     listPage(options = {}) {

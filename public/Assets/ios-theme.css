@@ -843,21 +843,27 @@ main {
    Keep this at the end so it can reconcile earlier desktop-first rules. */
 @media (max-width: 980px) {
     :root {
-        --mobile-scrim: rgba(18, 18, 20, 0.32);
+        --mobile-scrim: rgba(15, 18, 26, 0.36);
         --mobile-sheet-shadow: 0 24px 70px rgba(0, 0, 0, 0.22);
         --mobile-control-min: 44px;
     }
 
     [data-theme="dark"] {
-        --mobile-scrim: rgba(0, 0, 0, 0.52);
+        --mobile-scrim: rgba(0, 0, 0, 0.56);
         --mobile-sheet-shadow: 0 28px 76px rgba(0, 0, 0, 0.48);
     }
 
     .sidebar-overlay {
         background: var(--mobile-scrim) !important;
-        backdrop-filter: blur(12px) saturate(140%) !important;
-        -webkit-backdrop-filter: blur(12px) saturate(140%) !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
         z-index: 1800;
+    }
+
+    .command-palette-overlay {
+        background: var(--mobile-scrim) !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
     }
 
     .three-column-layout.mobile-sidebar-host {
@@ -877,10 +883,11 @@ main {
         display: none !important;
     }
 
-    .sidebar-left {
+    .sidebar.sidebar-left,
+    .sidebar.sidebar-right {
+        display: flex !important;
         top: 50% !important;
         bottom: auto !important;
-        left: 12px !important;
         width: min(326px, calc(100vw - 24px)) !important;
         height: min(88dvh, calc(100dvh - 32px)) !important;
         max-height: none !important;
@@ -889,19 +896,55 @@ main {
         background:
             linear-gradient(180deg, color-mix(in srgb, var(--header-bg) 96%, transparent), var(--header-bg)) !important;
         box-shadow: var(--mobile-sheet-shadow) !important;
-        transform: translateY(-50%) translateX(calc(-100% - 28px)) !important;
-        transition:
-            transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-            visibility 0.28s ease !important;
         z-index: 2001 !important;
-        pointer-events: auto;
+        visibility: hidden !important;
+        pointer-events: none !important;
         overflow: hidden;
+        will-change: transform;
+        transition:
+            transform var(--motion-dur-close) var(--motion-ease-close),
+            visibility 0s linear var(--motion-dur-close) !important;
     }
 
-    .sidebar-left.visible {
+    .sidebar.sidebar-left {
+        left: 12px !important;
+        right: auto !important;
+        transform: translate3d(calc(-100% - 28px), -50%, 0) !important;
+    }
+
+    .sidebar.sidebar-right {
+        right: 12px !important;
+        left: auto !important;
+        transform: translate3d(calc(100% + 28px), -50%, 0) !important;
+    }
+
+    .sidebar.sidebar-left.visible,
+    .sidebar.sidebar-right.visible {
         display: flex !important;
         visibility: visible !important;
-        transform: translateY(-50%) translateX(0) !important;
+        pointer-events: auto !important;
+        transform: translate3d(0, -50%, 0) !important;
+        transition:
+            transform var(--motion-dur-open) var(--motion-ease-open),
+            visibility 0s linear 0s !important;
+    }
+
+    .sidebar.sidebar-left[data-drawer-dragging="true"],
+    .sidebar.sidebar-right[data-drawer-dragging="true"] {
+        transition: none !important;
+        visibility: visible !important;
+        pointer-events: auto !important;
+    }
+
+    header .icon-button {
+        transition:
+            transform var(--motion-dur-micro) var(--motion-ease-press),
+            background-color var(--motion-dur-micro) ease,
+            color var(--motion-dur-micro) ease;
+    }
+
+    header .icon-button:active {
+        transform: scale(0.92);
     }
 
     .sidebar-left .sidebar-header {
@@ -1172,25 +1215,28 @@ main {
     body.quick-add-open .floating-actions,
     body.mobile-sidebar-open #fab-add-thought,
     body.mobile-sidebar-open .floating-actions,
+    body.mobile-sidebar-open .typora-source-toggle,
     html.keyboard-open #fab-add-thought,
     html.keyboard-open .floating-actions,
-    html.keyboard-open .typora-source-toggle {
+    html.keyboard-open .typora-source-toggle,
+    body:has(.command-palette-overlay.active) .floating-actions,
+    body:has(.command-palette-overlay.active) .typora-source-toggle {
         opacity: 0 !important;
         pointer-events: none !important;
-        transform: translateY(12px) scale(0.94) !important;
+        transform: translate3d(0, 12px, 0) scale(0.94) !important;
         transition:
-            opacity 0.18s ease,
-            transform 0.18s ease !important;
+            opacity var(--motion-dur-close) var(--motion-ease-close),
+            transform var(--motion-dur-close) var(--motion-ease-close) !important;
     }
 
     body:has(.modal.visible) .floating-actions,
     body:has(.modal.visible) .typora-source-toggle {
         opacity: 0 !important;
         pointer-events: none !important;
-        transform: translateY(12px) scale(0.94) !important;
+        transform: translate3d(0, 12px, 0) scale(0.94) !important;
         transition:
-            opacity 0.18s ease,
-            transform 0.18s ease !important;
+            opacity var(--motion-dur-close) var(--motion-ease-close),
+            transform var(--motion-dur-close) var(--motion-ease-close) !important;
     }
 
     body:not(.thoughts-mode) .floating-actions {

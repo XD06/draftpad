@@ -27,7 +27,13 @@ export default class NoteSyncController {
 
     loadStartupCache() {
         if (this.cache !== undefined) return this.cache;
-        const cache = this.storageManager.load(this.key);
+        let cache = null;
+        if (this.key === DEFAULT_STARTUP_CACHE_KEY && globalThis.__dumbpadBootCache?.startupCache) {
+            cache = globalThis.__dumbpadBootCache.startupCache;
+            delete globalThis.__dumbpadBootCache.startupCache;
+        } else {
+            cache = this.storageManager.load(this.key);
+        }
         if (!cache || cache.version !== STARTUP_CACHE_VERSION || !Array.isArray(cache.notepads)) {
             this.cache = null;
             return this.cache;

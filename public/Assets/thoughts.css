@@ -2748,12 +2748,24 @@ color: var(--primary-color);
     justify-content: center;
     padding: 18px;
     padding-bottom: max(18px, env(safe-area-inset-bottom));
+    pointer-events: none;
+}
+
+.quick-add-bar.is-open {
+    pointer-events: auto;
 }
 
 .quick-add-backdrop {
     position: absolute;
     inset: 0;
-    background: rgba(0, 0, 0, 0.24);
+    background: rgba(0, 0, 0, 0.28);
+    opacity: 0;
+    transition: opacity var(--motion-dur-close, 210ms) var(--motion-ease-close, cubic-bezier(0.32, 0.72, 0, 1));
+}
+
+.quick-add-bar.is-open .quick-add-backdrop {
+    opacity: 1;
+    transition: opacity var(--motion-dur-open, 260ms) var(--motion-ease-open, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .quick-add-inner {
@@ -2768,6 +2780,19 @@ color: var(--primary-color);
     flex-direction: column;
     gap: 10px;
     box-shadow: 0 18px 48px rgba(0, 0, 0, 0.18);
+    opacity: 0;
+    transform: translate3d(0, 24px, 0) scale(0.98);
+    transition:
+        transform var(--motion-dur-close, 210ms) var(--motion-ease-close, cubic-bezier(0.32, 0.72, 0, 1)),
+        opacity var(--motion-dur-close, 210ms) var(--motion-ease-close, cubic-bezier(0.32, 0.72, 0, 1));
+}
+
+.quick-add-bar.is-open .quick-add-inner {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition:
+        transform var(--motion-dur-open, 260ms) var(--motion-ease-open, cubic-bezier(0.22, 1, 0.36, 1)),
+        opacity var(--motion-dur-open, 260ms) var(--motion-ease-open, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .quick-add-inner::before {

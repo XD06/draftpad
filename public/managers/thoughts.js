@@ -411,8 +411,6 @@ export class ThoughtsManager {
                 if (this.isActive) {
                     this.view.classList.add('expanded');
                     this.searchInput.focus();
-                } else if (this.app.openSearch) {
-                    this.app.openSearch();
                 }
             });
             // Click outside header-actions or toggle button → collapse
@@ -437,7 +435,18 @@ export class ThoughtsManager {
             });
         }
 
-        this.searchInput.addEventListener('input', () => {
+        this._isSearchComposing = false;
+        this.searchInput.addEventListener('compositionstart', () => {
+            this._isSearchComposing = true;
+        });
+        this.searchInput.addEventListener('compositionend', () => {
+            this._isSearchComposing = false;
+            clearTimeout(this._searchDebounce);
+            this.fetchThoughtsSeq += 1;
+            this._searchDebounce = setTimeout(() => this.fetchThoughts(), 120);
+        });
+        this.searchInput.addEventListener('input', (event) => {
+            if (this._isSearchComposing || event?.isComposing) return;
             clearTimeout(this._searchDebounce);
             this.fetchThoughtsSeq += 1;
             this._searchDebounce = setTimeout(() => this.fetchThoughts(), 150);
@@ -760,7 +769,10 @@ export class ThoughtsManager {
 
         window.addEventListener('ws_connected', () => {
             this.retryOutbox({ silent: true });
-            if (this.isActive) this.fetchThoughts();
+            if (!this.isActive) return;
+            if (this._isLoadingThoughtPage) return;
+            if (this._lastSuccessfulFetchAt && (Date.now() - this._lastSuccessfulFetchAt) < 2500) return;
+            this.fetchThoughts();
         });
     }
 
@@ -1108,6 +1120,11 @@ export class ThoughtsManager {
     async fetchThoughts() {
         const filters = this.getThoughtListFilters();
         const requestSeq = ++this.fetchThoughtsSeq;
+        if (this._fetchThoughtsController) {
+            try { this._fetchThoughtsController.abort(); } catch (_err) {}
+        }
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        this._fetchThoughtsController = controller;
         this._isLoadingThoughtPage = true;
         this._nextThoughtCursor = null;
         this._hasMoreThoughts = false;
@@ -1127,22 +1144,28 @@ export class ThoughtsManager {
                 status: filters.status,
                 sort: 'timeline',
                 limit: this._renderBatchSize,
-                light: true
+                light: true,
+                signal: controller?.signal
             });
             if (requestSeq !== this.fetchThoughtsSeq || filters.key !== this.getThoughtListFilters().key) return;
             const items = Array.isArray(page?.items) ? page.items : [];
             this.thoughts = this.mergeRevealedThoughts(this.mergeOutboxThoughts(this.mergeThoughtDetails(items)));
             this._nextThoughtCursor = typeof page?.nextCursor === 'string' ? page.nextCursor : null;
             this._hasMoreThoughts = page?.hasMore === true && Boolean(this._nextThoughtCursor);
+            this._lastSuccessfulFetchAt = Date.now();
             if (!filters.date && !filters.query && !filters.tag && filters.status === 'all') {
                 this.saveThoughtsCache(this.thoughts);
             }
             this.syncTagsFromThoughts(this.thoughts);
             this.render();
         } catch (err) {
+            if (err?.name === 'AbortError' || controller?.signal?.aborted) return;
             console.error('Failed to fetch thoughts:', err);
             this.app.toaster?.show('Thought 加载失败，请稍后重试', 'error', false, 2400);
         } finally {
+            if (this._fetchThoughtsController === controller) {
+                this._fetchThoughtsController = null;
+            }
             if (requestSeq === this.fetchThoughtsSeq) {
                 this._isLoadingThoughtPage = false;
                 this.updateThoughtLoadMoreControl();
@@ -1183,6 +1206,7 @@ export class ThoughtsManager {
             ]));
             this._nextThoughtCursor = typeof page?.nextCursor === 'string' ? page.nextCursor : null;
             this._hasMoreThoughts = page?.hasMore === true && Boolean(this._nextThoughtCursor);
+            this._lastSuccessfulFetchAt = Date.now();
             if (!filters.date && !filters.query && !filters.tag && filters.status === 'all') {
                 this.saveThoughtsCache(this.thoughts);
             }
@@ -1241,9 +1265,15 @@ export class ThoughtsManager {
     openQuickAdd({ readClipboard = false, initialText = '' } = {}) {
         if (!this.quickAddBar) return;
         this.quickAddSession = (this.quickAddSession || 0) + 1;
+        if (this._quickAddCloseTimer) {
+            clearTimeout(this._quickAddCloseTimer);
+            this._quickAddCloseTimer = null;
+        }
         const inlineDesktop = this.isDesktopInlineComposerActive();
         if (!inlineDesktop) {
             this.quickAddBar.style.display = 'flex';
+            void this.quickAddBar.offsetWidth;
+            this.quickAddBar.classList.add('is-open');
             document.body.classList.add('quick-add-open');
         }
         this.quickAddInput.value = '';
@@ -1328,9 +1358,27 @@ export class ThoughtsManager {
             this.hideQuickAddTagSuggestions();
             return;
         }
-        this.quickAddBar.style.display = 'none';
+        this.quickAddBar.classList.remove('is-open');
         this.quickAddInput.blur();
         this.hideQuickAddTagSuggestions();
+        if (this._quickAddCloseTimer) {
+            clearTimeout(this._quickAddCloseTimer);
+            this._quickAddCloseTimer = null;
+        }
+        const closeSession = this.quickAddSession;
+        const reduced = typeof window !== 'undefined'
+            && typeof window.matchMedia === 'function'
+            && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduced) {
+            this.quickAddBar.style.display = 'none';
+            return;
+        }
+        this._quickAddCloseTimer = setTimeout(() => {
+            this._quickAddCloseTimer = null;
+            if (this.quickAddSession === closeSession && !this.quickAddBar.classList.contains('is-open')) {
+                this.quickAddBar.style.display = 'none';
+            }
+        }, 220);
     }
 
     async submitQuickAdd() {
@@ -1924,7 +1972,51 @@ export class ThoughtsManager {
         const query = this.searchInput.value.trim().toLowerCase();
         const status = this.statusFilter.dataset.value || 'all';
         const activeTag = this.activeTag.toLowerCase();
-        return sortThoughts(filterThoughts(this.thoughts, { query, status, activeTag }));
+        const list = Array.isArray(this.thoughts) ? this.thoughts : [];
+        const cache = this._filteredThoughtsCache;
+        if (cache
+            && cache.query === query
+            && cache.status === status
+            && cache.activeTag === activeTag
+            && cache.snapshot.length === list.length) {
+            let same = true;
+            for (let i = 0; i < list.length; i += 1) {
+                const item = list[i];
+                const prev = cache.snapshot[i];
+                if (item !== prev[0]
+                    || item?.id !== prev[1]
+                    || item?.text !== prev[2]
+                    || item?.completed !== prev[3]
+                    || item?.pinned !== prev[4]
+                    || item?.updatedAt !== prev[5]
+                    || (item?.tags?.length || 0) !== prev[6]
+                    || (item?.subItems?.length || 0) !== prev[7]
+                    || (activeTag && (item?.tags?.join('\x00') || '') !== prev[8])) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) return cache.result;
+        }
+        const result = sortThoughts(filterThoughts(list, { query, status, activeTag }));
+        this._filteredThoughtsCache = {
+            query,
+            status,
+            activeTag,
+            snapshot: list.map(item => [
+                item,
+                item?.id,
+                item?.text,
+                item?.completed,
+                item?.pinned,
+                item?.updatedAt,
+                item?.tags?.length || 0,
+                item?.subItems?.length || 0,
+                activeTag ? (item?.tags?.join('\x00') || '') : ''
+            ]),
+            result
+        };
+        return result;
     }
 
     renderEmptyState() {

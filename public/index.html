@@ -95,6 +95,22 @@
                 }
             }
             document.documentElement.dataset.initialWorkspace = workspace || 'editor';
+            // 尽早在 <head> 阶段并发拉起当前工作区的首屏接口（与 CSS/ESM 下载解析并行），
+            // 消除 app.js 模块树解析完成后才发出首个 API 请求的串行瀑布。
+            if (typeof fetch === 'function' && navigator.onLine !== false) {
+                var wsTarget = workspace || 'editor';
+                var earlyFetches = {};
+                try {
+                    if (wsTarget === 'today') {
+                        earlyFetches.todayDrafts = fetch('/api/instant-drafts', { cache: 'no-store', credentials: 'same-origin' }).catch(function () { return null; });
+                    } else if (wsTarget === 'thoughts') {
+                        earlyFetches.thoughts = fetch('/api/thoughts?status=all&sort=timeline&limit=30&light=1&format=page', { cache: 'no-store', credentials: 'same-origin' }).catch(function () { return null; });
+                    } else {
+                        earlyFetches.notepads = fetch('/api/notepads', { cache: 'no-store', credentials: 'same-origin' }).catch(function () { return null; });
+                    }
+                    window.__dumbpadBootFetches = earlyFetches;
+                } catch (_earlyErr) {}
+            }
             var vw = window.innerWidth || 0;
             if (vw >= 768) {
                 var tier = vw <= 980 ? 'tablet-drawer' : 'desktop';
@@ -123,16 +139,19 @@
          的透明区按黑底处理，any 图 contain 后有 15px/13px 透明条。 -->
     <link rel="apple-touch-icon" href="Assets/dumbpad-maskable-512.png?v=3">
     <link rel="stylesheet" href="Assets/styles.css">
-    <link rel="stylesheet" href="Assets/preview-styles.css">
+    <link rel="stylesheet" href="Assets/preview-styles.css" media="print" onload="this.media='all'">
+    <noscript><link rel="stylesheet" href="Assets/preview-styles.css"></noscript>
     <!-- 方案 A 附件浮层：作用域内的 demo 样式，不改动 styles.css 的任何规则 -->
     <link rel="stylesheet" href="Assets/attachment-viewer-modal.css" media="print" onload="this.media='all'">
     <noscript><link rel="stylesheet" href="Assets/attachment-viewer-modal.css"></noscript>
     <!-- 代码块浅色 token 配色（暗色覆盖在 styles.css [data-theme=dark] 规则内）。
-         旧 vditor 自带该样式，切换 Tiptap 后由页面直接加载。 -->
-    <link rel="stylesheet" href="/css/@highlightjs/github.min.css">
+         旧 vditor 自带该样式，切换 Tiptap 后异步加载避免阻塞首屏 FCP。 -->
+    <link rel="stylesheet" href="/css/@highlightjs/github.min.css" media="print" onload="this.media='all'">
+    <noscript><link rel="stylesheet" href="/css/@highlightjs/github.min.css"></noscript>
     <!-- Keep editor boot lean, but Thought must have its stylesheet before its
-         first paint or native controls flash briefly during a refresh. -->
-    <link id="thoughts-stylesheet" rel="stylesheet" href="Assets/thoughts.css" media="print" onload="this.media='all';document.documentElement.dataset.thoughtsStylesReady='true'">
+         first paint or native controls flash briefly during a refresh.
+         非当前工作区时保留 media="print" 不参与首屏样式计算，切入工作区时即时切回 all。 -->
+    <link id="thoughts-stylesheet" rel="stylesheet" href="Assets/thoughts.css" media="print" onload="document.documentElement.dataset.thoughtsStylesReady='true';if(document.documentElement.dataset.initialWorkspace==='thoughts'||document.body&&document.body.classList.contains('thoughts-mode'))this.media='all'">
     <script>
         (function () {
             var thoughtsLink = document.getElementById('thoughts-stylesheet');
@@ -141,13 +160,13 @@
                 thoughtsLink.media = 'all';
             }
             if (thoughtsLink.sheet) {
-                thoughtsLink.media = 'all';
+                if (document.documentElement.dataset.initialWorkspace === 'thoughts') thoughtsLink.media = 'all';
                 document.documentElement.dataset.thoughtsStylesReady = 'true';
             }
         })();
     </script>
     <noscript><link rel="stylesheet" href="Assets/thoughts.css"></noscript>
-    <link id="today-drafts-stylesheet" rel="stylesheet" href="Assets/today-drafts.css" media="print" onload="this.media='all';document.documentElement.dataset.todayDraftsStylesReady='true'">
+    <link id="today-drafts-stylesheet" rel="stylesheet" href="Assets/today-drafts.css" media="print" onload="document.documentElement.dataset.todayDraftsStylesReady='true';if(document.documentElement.dataset.initialWorkspace==='today'||document.body&&document.body.classList.contains('today-drafts-mode'))this.media='all'">
     <script>
         (function () {
             var todayLink = document.getElementById('today-drafts-stylesheet');
@@ -157,28 +176,16 @@
                 setTimeout(function () {
                     document.documentElement.dataset.todayDraftsStylesReady = 'true';
                 }, 1200);
-                var todayModules = [
-                    'managers/today-drafts/today-drafts-manager.js',
-                    'managers/today-drafts/today-drafts-renderer.js',
-                    'managers/today-drafts/today-drafts-store.js',
-                    'managers/today-drafts/today-drafts-paging.js'
-                ];
-                for (var i = 0; i < todayModules.length; i++) {
-                    var preload = document.createElement('link');
-                    preload.rel = 'modulepreload';
-                    preload.href = todayModules[i];
-                    document.head.appendChild(preload);
-                }
             }
             if (todayLink.sheet) {
-                todayLink.media = 'all';
+                if (document.documentElement.dataset.initialWorkspace === 'today') todayLink.media = 'all';
                 document.documentElement.dataset.todayDraftsStylesReady = 'true';
             }
         })();
     </script>
     <noscript><link rel="stylesheet" href="Assets/today-drafts.css"></noscript>
     <link rel="stylesheet" href="Assets/ios-theme.css">
-    <link rel="stylesheet" href="Assets/desktop-workbench.css">
+    <link rel="stylesheet" href="Assets/desktop-workbench.css" media="(min-width: 768px)">
     <!-- Warm the editor engine in parallel with the CSS and app.js so the rich
          editor is ready sooner; the app shows an isomorphic boot preview first
          and hands off seamlessly once this finishes loading. -->
@@ -190,6 +197,16 @@
     <link rel="modulepreload" href="managers/tiptap-file-command.js">
     <link rel="modulepreload" href="managers/tiptap-image-interactions.js">
     <link rel="preload" href="/vendor/tiptap/tiptap.bundle.js" as="script">
+    <script data-today-modulepreload>
+        if (document.documentElement.dataset.initialWorkspace === 'today') {
+            ['managers/today-drafts/today-drafts-manager.js', 'managers/today-drafts/today-drafts-store.js', 'managers/today-drafts/today-drafts-renderer.js'].forEach(function (href) {
+                var preload = document.createElement('link');
+                preload.rel = 'modulepreload';
+                preload.href = href;
+                document.head.appendChild(preload);
+            });
+        }
+    </script>
     <link id="vditor-editor-css" rel="stylesheet" href="/vendor/vditor/index.css" media="print" onload="this.media='all';this.dataset.loaded='true'">
     <script>
         if (document.documentElement.dataset.initialWorkspace === 'editor') {
@@ -537,6 +554,8 @@
                     if (!raw) return;
                     var cache = JSON.parse(raw);
                     if (!cache || cache.version !== 2 || !Array.isArray(cache.notepads) || !cache.notepads.length) return;
+                    window.__dumbpadBootCache = window.__dumbpadBootCache || {};
+                    window.__dumbpadBootCache.startupCache = cache;
                     var list = cache.notepads;
                     var queryId = new URLSearchParams(window.location.search).get('id');
                     var find = function (key) {
@@ -576,6 +595,8 @@
                         var caretsRaw = localStorage.getItem('dumbpad_caret_positions_v1');
                         if (caretsRaw) {
                             var carets = JSON.parse(caretsRaw);
+                            window.__dumbpadBootCache = window.__dumbpadBootCache || {};
+                            window.__dumbpadBootCache.carets = carets;
                             var snap = carets && carets[selected.id];
                             if (snap && Number(snap.scrollTop) > 0) savedScrollTop = Number(snap.scrollTop) || 0;
                         }

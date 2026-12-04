@@ -136,6 +136,16 @@ export class WorkspaceRouter {
         const isThoughts = workspace === 'thoughts';
         const isToday = workspace === 'today';
 
+        // 切入对应工作区前同步激活其样式表，避免非首屏工作区在冷启动时参与样式重算、
+        // 同时保证切换瞬间零无样式闪烁。
+        if (isThoughts) {
+            const thoughtsLink = document.getElementById('thoughts-stylesheet');
+            if (thoughtsLink && thoughtsLink.media !== 'all') thoughtsLink.media = 'all';
+        } else if (isToday) {
+            const todayLink = document.getElementById('today-drafts-stylesheet');
+            if (todayLink && todayLink.media !== 'all') todayLink.media = 'all';
+        }
+
         document.body.classList.toggle('thoughts-mode', isThoughts);
         document.body.classList.toggle('today-drafts-mode', isToday);
         const unified = Boolean(this.isUnifiedWorkbench?.());

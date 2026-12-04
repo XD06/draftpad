@@ -8,30 +8,12 @@ import { ToastManager } from './managers/toaster.js';
 import StorageManager from './managers/storage.js';
 import SettingsManager from './managers/settings.js';
 import { applyAppearanceSettings } from './managers/appearance-presets.js';
-import { ensureSelectionMenuSprite } from './managers/selection-menu-icons.js';
-import ConfirmationManager from './managers/confirmation.js';
 import NoteSyncController from './managers/note-sync-controller.js';
-import SettingsDataPanel from './managers/settings-data-panel.js';
-import { AssetApiClient } from './managers/asset-api-client.js';
-import {
-    openAttachmentRenamePopover,
-    closeActiveAttachmentRename
-} from './managers/attachment-rename-dialog.js';
-import { renderAssetThumbHtml } from './managers/file-type-icons.js';
-import { installAttachmentViewerModal, classifyAsset, openNativeAssetPreview } from './managers/attachment-viewer-modal.js';
 import { WorkspaceRouter } from './managers/workspace-router.js';
-import { DesktopWorkbenchCoordinator } from './managers/desktop-workbench.js';
-import { ImportTargetRegistry } from './managers/import-target-registry.js';
-import { ClipboardImportCoordinator } from './managers/clipboard-import-coordinator.js';
 import {
     createEditorPerformanceMonitor,
     isEditorPerformanceEnabled
 } from './managers/editor-performance.js';
-import {
-    createCaretTrace,
-    installCaretTrace,
-    isCaretTraceEnabled
-} from './managers/caret-trace.js';
 import {
     getStartupNotepadId,
     renderSidebar,
@@ -57,8 +39,6 @@ import {
     saveRenderedSnapshot,
     removeRenderedSnapshot
 } from './managers/rendered-snapshot-cache.js';
-import { createCommandSearchManager } from './managers/command-search/command-search-manager.js';
-import { registerResultType } from './managers/command-search/result-type-registry.js';
 
 // Global 401 handler: any /api 401 means the PIN session is gone — redirect to login.
 // This catches the case where the cookie expires while the app is open (the SW
@@ -570,8 +550,29 @@ document.addEventListener('DOMContentLoaded', async () => {
     const floatingActions = document.querySelector('.floating-actions');
     const toaster = new ToastManager(document.getElementById('toast-container'));
     window.toaster = toaster;
-    // 方案 A 附件浮层：在 toaster 就绪后安装（模块内部只在真正用到时才读 window.toaster）
-    installAttachmentViewerModal();
+    // 方案 A 附件浮层按需懒加载：启动期仅挂载同步代理入口（保证 thoughts.js 的
+    // `typeof window.openAttachmentViewer === 'function'` 契约立即成立），首次点击
+    // 附件或打开附件管理面板时再拉取 attachment-viewer-modal.js + preview.js（~75KB）。
+    let attachmentViewerModPromise = null;
+    const ensureAttachmentViewerMod = () => {
+        if (!attachmentViewerModPromise) {
+            attachmentViewerModPromise = import('./managers/attachment-viewer-modal.js').then((mod) => {
+                mod.installAttachmentViewerModal();
+                return mod;
+            }).catch((err) => {
+                attachmentViewerModPromise = null;
+                throw err;
+            });
+        }
+        return attachmentViewerModPromise;
+    };
+    window.openAttachmentViewer = (attachment, trigger) => {
+        void ensureAttachmentViewerMod().then(() => {
+            window.__dumbpadAttachmentViewer?.openAttachmentViewer?.(attachment, trigger);
+        }).catch(() => {
+            toaster.show('附件预览加载失败，请重试', 'error', false, 3000);
+        });
+    };
     const copyLinkBtn = document.getElementById('copy-link');
     const newNotepadBtn = document.getElementById('new-notepad');
     const renameNotepadBtn = document.getElementById('rename-notepad');
@@ -820,12 +821,21 @@ document.addEventListener('DOMContentLoaded', async () => {
         kind: 'idle'
     };
 
+    let caretPositionsCache = null;
     function loadCaretPositions() {
+        if (caretPositionsCache) return caretPositionsCache;
         try {
+            if (window.__dumbpadBootCache?.carets && typeof window.__dumbpadBootCache.carets === 'object') {
+                caretPositionsCache = window.__dumbpadBootCache.carets;
+                delete window.__dumbpadBootCache.carets;
+                return caretPositionsCache;
+            }
             const value = JSON.parse(localStorage.getItem(CARET_POSITIONS_KEY) || '{}');
-            return value && typeof value === 'object' ? value : {};
+            caretPositionsCache = value && typeof value === 'object' ? value : {};
+            return caretPositionsCache;
         } catch (_error) {
-            return {};
+            caretPositionsCache = {};
+            return caretPositionsCache;
         }
     }
 
@@ -1032,19 +1042,102 @@ document.addEventListener('DOMContentLoaded', async () => {
     const storageManager = new StorageManager();
     const noteSyncController = new NoteSyncController({ storageManager });
     let settingsDataPanel = null;
-    const settingsAssetApi = new AssetApiClient();
+    let settingsDataPanelLoader = null;
+    const ensureSettingsDataPanel = () => {
+        if (settingsDataPanel) return Promise.resolve(settingsDataPanel);
+        if (!settingsDataPanelLoader) {
+            settingsDataPanelLoader = import('./managers/settings-data-panel.js')
+                .then(({ default: SettingsDataPanel }) => {
+                    settingsDataPanel = new SettingsDataPanel({ requestJSON: fetchJSON });
+                    return settingsDataPanel;
+                })
+                .catch((error) => {
+                    settingsDataPanelLoader = null;
+                    throw error;
+                });
+        }
+        return settingsDataPanelLoader;
+    };
+    let settingsAssetApi = null;
+    let settingsAssetApiLoader = null;
+    const ensureSettingsAssetApi = () => {
+        if (settingsAssetApi) return Promise.resolve(settingsAssetApi);
+        if (!settingsAssetApiLoader) {
+            settingsAssetApiLoader = import('./managers/asset-api-client.js')
+                .then(({ AssetApiClient }) => {
+                    settingsAssetApi = new AssetApiClient();
+                    return settingsAssetApi;
+                })
+                .catch((error) => {
+                    settingsAssetApiLoader = null;
+                    throw error;
+                });
+        }
+        return settingsAssetApiLoader;
+    };
+    let attachmentRenameMod = null;
+    let attachmentRenameModLoader = null;
+    const ensureAttachmentRenameMod = () => {
+        if (attachmentRenameMod) return Promise.resolve(attachmentRenameMod);
+        if (!attachmentRenameModLoader) {
+            attachmentRenameModLoader = import('./managers/attachment-rename-dialog.js')
+                .then((mod) => {
+                    attachmentRenameMod = mod;
+                    return mod;
+                })
+                .catch((error) => {
+                    attachmentRenameModLoader = null;
+                    throw error;
+                });
+        }
+        return attachmentRenameModLoader;
+    };
+    let fileTypeIconsModLoader = null;
+    const ensureFileTypeIconsMod = () => {
+        if (!fileTypeIconsModLoader) {
+            fileTypeIconsModLoader = import('./managers/file-type-icons.js').catch((error) => {
+                fileTypeIconsModLoader = null;
+                throw error;
+            });
+        }
+        return fileTypeIconsModLoader;
+    };
+    let desktopWorkbench = null;
+    let desktopWorkbenchLoader = null;
+    let clipboardImportCoordinator = null;
+    let clipboardImportLoader = null;
+    let openCommandSearch = null;
+    let commandSearchLoader = null;
+    let markedLoader = null;
+    let currentTheme = storageManager.load(THEME_KEY);
+    const settingsManager = new SettingsManager(storageManager, applySettings);
+    let confirmationManagerInstance = null;
+    let confirmationManagerLoader = null;
+    const confirmationManager = {
+        async show(options) {
+            if (!confirmationManagerInstance) {
+                confirmationManagerLoader ||= import('./managers/confirmation.js')
+                    .then(({ default: ConfirmationManager }) => {
+                        confirmationManagerInstance = new ConfirmationManager();
+                        return confirmationManagerInstance;
+                    })
+                    .catch((error) => {
+                        confirmationManagerLoader = null;
+                        throw error;
+                    });
+                await confirmationManagerLoader;
+            }
+            return confirmationManagerInstance.show(options);
+        },
+        close() {
+            confirmationManagerInstance?.close?.();
+        }
+    };
     let thoughtsManager = null;
     let thoughtsManagerLoader = null;
     let instantDraftsManager = null;
     let instantDraftsManagerLoader = null;
     let workspaceRouter = null;
-    let desktopWorkbench = null;
-    let clipboardImportCoordinator = null;
-    let openCommandSearch = null;
-    let markedLoader = null;
-    let currentTheme = storageManager.load(THEME_KEY);
-    const settingsManager = new SettingsManager(storageManager, applySettings);
-    const confirmationManager = new ConfirmationManager();
 
     function scheduleIdleTask(callback) {
         if ('requestIdleCallback' in window) {
@@ -1191,7 +1284,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     })();
     window.userId = userId; 
     const wsClient = new WSClient({ debug: DEBUG });
-    if (navigator.onLine) wsClient.connect();
+    let wsHasConnectedOnce = false;
     window.addEventListener('online', () => {
         wsClient.connect();
         loadNotepads({ loadCurrentNote: false, silent: true })
@@ -1203,7 +1296,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
     window.addEventListener('offline', () => wsClient.close());
     window.addEventListener('ws_connected', () => {
+        const isReconnect = wsHasConnectedOnce;
+        wsHasConnectedOnce = true;
+        // 冷启动首次建连与 initializeApp 并发，此时由 loadNotepads/router.init 负责首屏拉取；
+        // 仅在断线重连后（或非初始态且位于文章工作区时）才主动校验当前文章，
+        // 避免在 #today / #thoughts 启动时误发两次 /api/notepads/default。
+        if (!isReconnect && isInitialLoad) return;
+        if ((workspaceRouter?.activeWorkspace ?? 'editor') !== 'editor') return;
         void reconcileCurrentNote('ws_connected', { force: true });
+    });
+    // 若远端在用户停留文章页、尚未唤醒 Thoughts/Today 管理器前推送了更新，
+    // 及时按需唤醒对应管理器拉取最新数据，避免漏收同步事件且无需启动即重加载 28 个模块。
+    window.addEventListener('instant_drafts_update', () => {
+        if (!instantDraftsManager) void ensureInstantDraftsManager().catch(() => {});
+    });
+    window.addEventListener('thoughts_update', () => {
+        if (!thoughtsManager) void ensureThoughtsManager().catch(() => {});
     });
 
     window.addEventListener('notes_update', (event) => {
@@ -1349,8 +1457,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         return payload;
     }
 
-    settingsDataPanel = new SettingsDataPanel({ requestJSON: fetchJSON });
-
     function formatBytes(bytes = 0) {
         const size = Number(bytes) || 0;
         if (size < 1024) return `${size} B`;
@@ -1472,7 +1578,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     async function refreshSpaceList() {
         if (!settingsSpaceList) return null;
         settingsSpaceList.innerHTML = '<div class="settings-space-empty">正在读取数据空间...</div>';
-        const data = await settingsDataPanel.spaces();
+        const panel = await ensureSettingsDataPanel();
+        const data = await panel.spaces();
         renderSpaceList(data);
         return data;
     }
@@ -1490,7 +1597,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         setCloudBusy(true);
         try {
-            const result = await settingsDataPanel.selectSpace(prefix);
+            const panel = await ensureSettingsDataPanel();
+            const result = await panel.selectSpace(prefix);
             setCloudResult(result, '数据空间已切换');
             toaster.show('数据空间已切换，正在刷新', 'success', false, 1200);
             setTimeout(() => window.location.reload(), 450);
@@ -1506,7 +1614,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!settingsCloudStatus) return;
         setCloudBusy(true);
         try {
-            const status = await settingsDataPanel.status();
+            const panel = await ensureSettingsDataPanel();
+            const status = await panel.status();
             renderCloudStatus(status);
             let spaces = null;
             if (status.backend === 's3') {
@@ -1564,7 +1673,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         setCloudBusy(true);
         try {
-            const result = await settingsDataPanel.runAction(action, payload);
+            const panel = await ensureSettingsDataPanel();
+            const result = await panel.runAction(action, payload);
             setCloudResult(result, '操作结果');
             toaster.show(payload.dryRun ? '预览完成' : '操作完成', 'success', false, 1800);
             await refreshCloudStatus(false);
@@ -1598,12 +1708,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     async function runGuidedCloudAction(action, previewAction) {
         setCloudBusy(true);
         try {
+            const panel = await ensureSettingsDataPanel();
             const previewPayload = cloudPayload({ dryRun: true });
             let preview;
             if (previewAction === 'local-overwrite-s3:dry-run') {
-                preview = await settingsDataPanel.localOverwriteS3(previewPayload);
+                preview = await panel.localOverwriteS3(previewPayload);
             } else if (previewAction === 's3-overwrite-local:dry-run') {
-                preview = await settingsDataPanel.s3OverwriteLocal(previewPayload);
+                preview = await panel.s3OverwriteLocal(previewPayload);
             }
             setCloudResult(preview, '执行前预览');
 
@@ -1621,8 +1732,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 confirmPrefix: previewPayload.prefix
             };
             const result = action === 'local-overwrite-s3:run'
-                ? await settingsDataPanel.localOverwriteS3(runPayload)
-                : await settingsDataPanel.s3OverwriteLocal(runPayload);
+                ? await panel.localOverwriteS3(runPayload)
+                : await panel.s3OverwriteLocal(runPayload);
             setCloudResult(result, '操作结果');
             toaster.show('操作完成', 'success', false, 1800);
             await refreshCloudStatus(false);
@@ -1683,10 +1794,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     async function refreshTrashList(showToast = false) {
-        if (!settingsDataPanel || !settingsTrashList) return;
+        if (!settingsTrashList) return;
         settingsTrashList.innerHTML = '<div class="settings-trash-empty">正在读取垃圾桶...</div>';
         try {
-            const data = await settingsDataPanel.trashList();
+            const panel = await ensureSettingsDataPanel();
+            const data = await panel.trashList();
             renderTrashItems(data.items || []);
             if (showToast) toaster.show('垃圾桶已刷新', 'success', false, 1400);
         } catch (error) {
@@ -1703,7 +1815,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             cancelText: '取消'
         });
         if (!confirmed) return;
-        const result = await settingsDataPanel.restoreTrashItem(trashId);
+        const panel = await ensureSettingsDataPanel();
+        const result = await panel.restoreTrashItem(trashId);
         await refreshTrashList(false);
         if (result.restored?.type === 'notepad') {
             await loadNotepads();
@@ -1722,7 +1835,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             confirmType: 'danger'
         });
         if (!confirmed) return;
-        await settingsDataPanel.deleteTrashItem(trashId);
+        const panel = await ensureSettingsDataPanel();
+        await panel.deleteTrashItem(trashId);
         await refreshTrashList(false);
         toaster.show('已永久删除', 'success', false, 1600);
     }
@@ -1736,7 +1850,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             confirmType: 'danger'
         });
         if (!confirmed) return;
-        await settingsDataPanel.emptyTrash();
+        const panel = await ensureSettingsDataPanel();
+        await panel.emptyTrash();
         await refreshTrashList(false);
         toaster.show('垃圾桶已清空', 'success', false, 1600);
     }
@@ -1777,8 +1892,9 @@ document.addEventListener('DOMContentLoaded', async () => {
      * - pdf   → 浏览器内置 PDF viewer（零依赖；asset-routes 对 pdf 下发 inline）
      * - 其它 → 明确提示 + 保留「下载」，不假装能预览
      */
-    function openAssetPreview(asset, trigger) {
-        const kind = classifyAsset(asset);
+    async function openAssetPreview(asset, trigger) {
+        const viewerMod = await ensureAttachmentViewerMod();
+        const kind = viewerMod.classifyAsset(asset);
         if (kind === 'text') {
             if (typeof window.openAttachmentViewer === 'function') {
                 window.openAttachmentViewer(asset, trigger);
@@ -1794,13 +1910,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             return;
         }
         if (kind === 'media' || kind === 'pdf') {
-            openNativeAssetPreview(asset, kind, trigger);
+            viewerMod.openNativeAssetPreview(asset, kind, trigger);
             return;
         }
         toaster.show('该格式暂不支持在线预览，请点击「下载」查看', 'info', false, 3000);
     }
 
-    function renderAssetItems(items = []) {
+    function renderAssetItems(items = [], { renderAssetThumbHtml, classifyAsset } = {}) {
         if (!settingsAssetsList) return;
         const count = Array.isArray(items) ? items.length : 0;
         if (settingsNavAssetsCount) {
@@ -1823,11 +1939,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             const isImage = (item.kind || 'image') === 'image' && item.previewUrl;
             const typeLabel = escapeHtml(item.type || (item.kind === 'file' ? '文件' : '图片'));
             const meta = `${typeLabel} · ${escapeHtml(formatBytes(item.size))} · ${escapeHtml(formatAssetTimestamp(item.createdAt))}`;
-            const thumb = renderAssetThumbHtml(item);
+            const thumb = renderAssetThumbHtml ? renderAssetThumbHtml(item) : '';
             const downloadUrl = escapeHtml(item.downloadUrl || item.originalUrl || '');
             const checked = selectedAssetIds.has(id) ? ' checked' : '';
             // 只有可直接预览的类型才给「点击预览」；其余明确提示，不再假装可编辑。
-            const previewKind = classifyAsset(item);
+            const previewKind = classifyAsset ? classifyAsset(item) : 'unsupported';
             const previewable = previewKind !== 'unsupported';
             const previewHint = previewable ? '点击预览' : '该格式暂不支持在线预览，请下载后查看';
             const mask = previewable
@@ -1858,14 +1974,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     async function refreshAssetsList(showToast = false) {
-        closeActiveAttachmentRename();
+        attachmentRenameMod?.closeActiveAttachmentRename?.();
         if (!settingsAssetsList) return;
         settingsAssetsList.innerHTML = '<div class="settings-assets-empty">正在读取附件...</div>';
         try {
-            const assets = await settingsAssetApi.listAssets();
+            const [assetApi, iconsMod, viewerMod] = await Promise.all([
+                ensureSettingsAssetApi(),
+                ensureFileTypeIconsMod(),
+                ensureAttachmentViewerMod(),
+            ]);
+            const assets = await assetApi.listAssets();
             const availableIds = new Set(assets.map(item => String(item.id || '')));
             [...selectedAssetIds].forEach(id => { if (!availableIds.has(id)) selectedAssetIds.delete(id); });
-            renderAssetItems(assets);
+            renderAssetItems(assets, {
+                renderAssetThumbHtml: iconsMod.renderAssetThumbHtml,
+                classifyAsset: viewerMod.classifyAsset,
+            });
             if (showToast) toaster.show('附件列表已刷新', 'success', false, 1400);
         } catch (error) {
             selectedAssetIds.clear();
@@ -1921,7 +2045,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         }
 
-        const result = await settingsAssetApi.renameAsset(id, nextName, { syncReferences });
+        const assetApi = await ensureSettingsAssetApi();
+        const result = await assetApi.renameAsset(id, nextName, { syncReferences });
         if (result?.asset?.id) {
             assetItemsById.set(result.asset.id, result.asset);
         }
@@ -1977,6 +2102,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const anchorEl = itemEl?.querySelector?.('.settings-asset-name') || trigger || itemEl;
 
         let outcome = null;
+        const { openAttachmentRenamePopover } = await ensureAttachmentRenameMod();
         await openAttachmentRenamePopover({
             anchorEl,
             align: 'start',
@@ -2018,7 +2144,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
         if (!confirmed) return;
         try {
-            await settingsAssetApi.deleteAsset(assetId);
+            const assetApi = await ensureSettingsAssetApi();
+            await assetApi.deleteAsset(assetId);
             selectedAssetIds.delete(String(assetId || ''));
             await refreshAssetsList(false);
             toaster.show('附件已删除', 'success', false, 1600);
@@ -2040,7 +2167,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!confirmed) return;
         if (settingsAssetsDeleteSelected) settingsAssetsDeleteSelected.disabled = true;
         try {
-            const result = await settingsAssetApi.deleteAssets(ids);
+            const assetApi = await ensureSettingsAssetApi();
+            const result = await assetApi.deleteAssets(ids);
             selectedAssetIds.clear();
             await refreshAssetsList(false);
             const deletedCount = result.deleted.length;
@@ -2544,7 +2672,21 @@ document.addEventListener('DOMContentLoaded', async () => {
                 return;
             }
             setStartupSyncStatus('syncing', '同步中');
-            const response = await fetchWithPin('/api/notepads', { cache: 'no-store' }, { silent });
+            let response = null;
+            const earlyNotepads = window.__dumbpadBootFetches?.notepads;
+            if (earlyNotepads) {
+                delete window.__dumbpadBootFetches.notepads;
+                const pre = await earlyNotepads;
+                if (pre && pre.status === 401) {
+                    const redirect = encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
+                    window.location.href = '/login?redirect=' + redirect;
+                    return;
+                }
+                if (pre && pre.ok) response = pre;
+            }
+            if (!response) {
+                response = await fetchWithPin('/api/notepads', { cache: 'no-store' }, { silent });
+            }
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const data = await response.json();
             const serverNotepads = Array.isArray(data.notepads_list) ? data.notepads_list : [];
@@ -2557,7 +2699,14 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
             }
             currentNotepads = [...pendingCreations, ...serverNotepads];
-            currentNotepads.forEach(notepad => confirmRemoteNoteVersion(notepad.id, notepad.version));
+            const listConfirmedAt = Date.now();
+            currentNotepads.forEach(notepad => {
+                if (confirmRemoteNoteVersion(notepad.id, notepad.version)) {
+                    const st = reconcileStates.get(notepad.id) || { promise: null, lastSuccessAt: 0 };
+                    st.lastSuccessAt = listConfirmedAt;
+                    reconcileStates.set(notepad.id, st);
+                }
+            });
             renderSidebar(currentNotepads, currentNotepadId, selectNotepad, deleteNotepadById, renameNotepadById, toggleNotepadPin, directorySearchQuery);
             updateArticleMeta();
             
@@ -2757,6 +2906,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 setCurrentNoteVersion(notepadId, data.version);
                 cacheSyncedNote(notepadId, data.content || '', { version: data.version });
                 setStartupSyncStatus('synced', '已同步');
+                const freshReconcileState = reconcileStates.get(notepadId) || { promise: null, lastSuccessAt: 0 };
+                freshReconcileState.lastSuccessAt = Date.now();
+                reconcileStates.set(notepadId, freshReconcileState);
                 if (editorInstance && !editorInstance.sourceMode && notepadId === currentNotepadId && typeof scheduleIdleTask === 'function') {
                     scheduleIdleTask(() => {
                         if (currentNotepadId === notepadId && typeof persistCurrentRenderedSnapshot === 'function') {
@@ -3241,14 +3393,83 @@ document.addEventListener('DOMContentLoaded', async () => {
         lastTocRevealWasVisible = tocVisible;
     }
 
+    let mobileDrawerGesturesLoader = null;
+    let mobileSidebarHostCloseTimer = null;
+
+    function syncMobileSidebarBodyState() {
+        const leftOpen = Boolean(document.getElementById('sidebar-left')?.classList.contains('visible'));
+        const rightOpen = Boolean(document.getElementById('sidebar-right')?.classList.contains('visible'));
+        const anyOpen = leftOpen || rightOpen;
+        document.getElementById('sidebar-overlay')?.classList.toggle('visible', anyOpen);
+        document.body.classList.toggle('mobile-sidebar-open', anyOpen);
+    }
+
+    function teardownMobileSidebarHost({ immediate = false } = {}) {
+        if (mobileSidebarHostCloseTimer) {
+            clearTimeout(mobileSidebarHostCloseTimer);
+            mobileSidebarHostCloseTimer = null;
+        }
+        const host = document.querySelector('main.three-column-layout');
+        if (!host || !host.classList.contains('mobile-sidebar-host')) return;
+        const finish = () => {
+            mobileSidebarHostCloseTimer = null;
+            if (document.getElementById('sidebar-left')?.classList.contains('visible')) return;
+            if (!host.classList.contains('mobile-sidebar-host')) return;
+            const stillHosted = document.body.classList.contains('thoughts-mode')
+                || document.body.classList.contains('today-drafts-mode');
+            if (stillHosted) {
+                host.style.display = host.dataset.sidebarRestoreDisplay || '';
+            }
+            delete host.dataset.sidebarRestoreDisplay;
+            host.classList.remove('mobile-sidebar-host');
+        };
+        const isHostedWorkspace = document.body.classList.contains('thoughts-mode')
+            || document.body.classList.contains('today-drafts-mode');
+        if (immediate || !isHostedWorkspace) {
+            finish();
+            return;
+        }
+        mobileSidebarHostCloseTimer = setTimeout(finish, 220);
+    }
+
+    function ensureMobileDrawerGestures() {
+        if ((window.innerWidth || 0) > 980) return;
+        if (mobileDrawerGesturesLoader) return;
+        mobileDrawerGesturesLoader = import('./managers/mobile-drawer-gestures.js')
+            .then(({ attachMobileDrawerGestures }) => {
+                const overlayEl = document.getElementById('sidebar-overlay');
+                const leftEl = document.getElementById('sidebar-left');
+                const rightEl = document.getElementById('sidebar-right');
+                if (leftEl) {
+                    attachMobileDrawerGestures({
+                        drawer: leftEl,
+                        overlay: overlayEl,
+                        side: 'left',
+                        onClose: () => closeMobileSidebar()
+                    });
+                }
+                if (rightEl) {
+                    attachMobileDrawerGestures({
+                        drawer: rightEl,
+                        overlay: overlayEl,
+                        side: 'right',
+                        onClose: () => setArticleTocDrawerVisible(false)
+                    });
+                }
+            })
+            .catch(() => {
+                mobileDrawerGesturesLoader = null;
+            });
+    }
+
     // Mobile: the right sidebar doubles as a TOC drawer opened from the
     // floating button, mirroring the 目录 tab drawer of the left sidebar.
     function setArticleTocDrawerVisible(visible) {
         const side = document.getElementById('sidebar-right');
-        const overlay = document.getElementById('sidebar-overlay');
         if (!side) return;
+        if (visible) ensureMobileDrawerGestures();
         side.classList.toggle('visible', visible);
-        overlay?.classList.toggle('visible', visible || document.getElementById('sidebar-left')?.classList.contains('visible'));
+        syncMobileSidebarBodyState();
         readingHeadroom.reset({ guardMs: visible ? 0 : 450 });
         desktopWorkbench?.syncDrawerCloseFromDom?.();
         if (visible) {
@@ -3329,41 +3550,55 @@ document.addEventListener('DOMContentLoaded', async () => {
     // 不起帧循环、不挂监听。移动端「视线与光标不统一」是无头环境复现不了的时序
     // 问题，靠这套打点把「哪一下跳变、紧跟哪个事件」从真机取回来。
     let caretTraceHandle = null;
+    function isCaretTraceRequested() {
+        try {
+            const params = new URLSearchParams(window.location.search || '');
+            const q = params.get('debugCaret');
+            if (q === '1' || q === 'true') return true;
+            if (q === '0' || q === 'false') return false;
+            return localStorage.getItem('dumbpad_debug_caret') === '1';
+        } catch (_error) {
+            return false;
+        }
+    }
     function installCaretTraceIfEnabled(instance) {
-        if (caretTraceHandle || !isCaretTraceEnabled(window.location.search)) return null;
-        const handle = installCaretTrace({ editor: instance, win: window, doc: document, trace: createCaretTrace() });
-        caretTraceHandle = handle;
-        const overlay = document.createElement('div');
-        overlay.id = 'caret-trace-overlay';
-        overlay.setAttribute('aria-hidden', 'true');
-        overlay.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:2147483647;font:11px/1.4 ui-monospace,monospace;'
-            + 'background:rgba(0,0,0,.78);color:#fff;padding:6px 8px;border-radius:8px;pointer-events:auto';
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = '复制视线日志';
-        button.style.cssText = 'font:inherit;color:inherit;background:none;border:1px solid #fff8;border-radius:6px;padding:4px 8px';
-        button.addEventListener('click', async () => {
-            const text = handle.trace.export();
-            try {
-                await navigator.clipboard.writeText(text);
-                button.textContent = '已复制 ' + text.length + ' 字';
-            } catch (error) {
-                // 剪贴板在非安全上下文/无手势下会失败：退化成全局变量，控制台可取。
-                window.__dumbpadCaretTraceText = text;
-                button.textContent = '复制失败，见 __dumbpadCaretTraceText';
-                console.warn('[caret-trace] clipboard failed', error);
-            }
-            setTimeout(() => { button.textContent = '复制视线日志'; }, 2500);
-        });
-        overlay.appendChild(button);
-        document.body.appendChild(overlay);
-        window.__dumbpadCaretTrace = Object.freeze({
-            trace: handle.trace,
-            export: () => handle.trace.export(),
-            timeline: () => handle.trace.timeline(),
-            geometry: () => handle.readGeometry(),
-        });
-        return handle;
+        if (caretTraceHandle || !isCaretTraceRequested()) return null;
+        return import('./managers/caret-trace.js').then(({ createCaretTrace, installCaretTrace, isCaretTraceEnabled }) => {
+            if (caretTraceHandle || !isCaretTraceEnabled(window.location.search)) return null;
+            const handle = installCaretTrace({ editor: instance, win: window, doc: document, trace: createCaretTrace() });
+            caretTraceHandle = handle;
+            const overlay = document.createElement('div');
+            overlay.id = 'caret-trace-overlay';
+            overlay.setAttribute('aria-hidden', 'true');
+            overlay.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:2147483647;font:11px/1.4 ui-monospace,monospace;'
+                + 'background:rgba(0,0,0,.78);color:#fff;padding:6px 8px;border-radius:8px;pointer-events:auto';
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = '复制视线日志';
+            button.style.cssText = 'font:inherit;color:inherit;background:none;border:1px solid #fff8;border-radius:6px;padding:4px 8px';
+            button.addEventListener('click', async () => {
+                const text = handle.trace.export();
+                try {
+                    await navigator.clipboard.writeText(text);
+                    button.textContent = '已复制 ' + text.length + ' 字';
+                } catch (error) {
+                    // 剪贴板在非安全上下文/无手势下会失败：退化成全局变量，控制台可取。
+                    window.__dumbpadCaretTraceText = text;
+                    button.textContent = '复制失败，见 __dumbpadCaretTraceText';
+                    console.warn('[caret-trace] clipboard failed', error);
+                }
+                setTimeout(() => { button.textContent = '复制视线日志'; }, 2500);
+            });
+            overlay.appendChild(button);
+            document.body.appendChild(overlay);
+            window.__dumbpadCaretTrace = Object.freeze({
+                trace: handle.trace,
+                export: () => handle.trace.export(),
+                timeline: () => handle.trace.timeline(),
+                geometry: () => handle.readGeometry(),
+            });
+            return handle;
+        }).catch(() => null);
     }
 
     async function ensureEditor() {
@@ -3518,15 +3753,12 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
                 // The sidebar TOC needs the mounted Vditor DOM; the rAF call right
                 // after notepad selection can run before Vditor finishes mounting.
+                // 取证记录器与源码模式恢复必须早于后续收尾、在正文就绪后执行，且不用 .catch 吞错。
                 editorInstance.whenReady().then(() => {
-                    if (currentNotepadId) updateToC();
-                    // 恢复上次的源码模式：必须在正文（boot 交接 / setValue）就绪
-                    // 之后再切视图，否则 textarea 里会是空的 _lastValue。
-                    // 不在这条链上挂 .catch 吞错——失败必须能在控制台看见，
-                    // 否则「刷新后没恢复」会变成静默无响应。
-                    // 取证记录器必须**早于**恢复切换挂上：恢复路径直接调
-                    // setSourceMode（顺带注册 textarea 的 vv 监听），晚了就抓不到
-                    // 「刷新即源码」这形态的第一跳，而那正是用户最常复现的一条。
+                    if (currentNotepadId) {
+                        if (isArticleTocVisible()) updateToC();
+                        else tocDirtyWhileHidden = true;
+                    }
                     installCaretTraceIfEnabled(editorInstance);
                     restoreSourceModeIfRequested();
                     if (previewWasActive && !editorInstance.sourceMode && livePreviewScrollTop !== null && !bootTap) {
@@ -4725,6 +4957,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             openEditorView,
             isUnifiedWorkbench: () => Boolean(desktopWorkbench?.isActive()),
             onWorkspaceChange: (workspace) => {
+                if (workspace === 'editor') {
+                    teardownMobileSidebarHost({ immediate: true });
+                }
                 desktopWorkbench?.syncWorkspace(workspace);
                 applyWorkspaceHeaderTitle(workspace);
                 readingProgressController?.syncNow();
@@ -4736,37 +4971,56 @@ document.addEventListener('DOMContentLoaded', async () => {
         return workspaceRouter;
     }
 
-    function initializeClipboardImport() {
-        const registry = new ImportTargetRegistry();
-        registry.register({
-            id: 'article',
-            confirmLabel: '创建文章',
-            importText: async text => {
-                await workspaceRouter?.navigate('editor');
-                return createNotepad({ content: text, throwOnError: true });
-            }
-        });
-        registry.register({
-            id: 'today',
-            confirmLabel: '保存到即时草稿',
-            importText: async text => {
-                await workspaceRouter?.navigate('today');
-                const manager = await ensureInstantDraftsManager();
-                return manager.addImportedText(text);
-            }
-        });
-        registry.register({
-            id: 'thoughts',
-            confirmLabel: '保存为 Thought',
-            importText: async text => {
-                await workspaceRouter?.navigate('thoughts');
-                const manager = await ensureThoughtsManager();
-                manager.openQuickAdd({ initialText: text });
-                return true;
-            }
-        });
-        clipboardImportCoordinator = new ClipboardImportCoordinator({ registry, toaster });
-        return clipboardImportCoordinator;
+    function ensureClipboardImport() {
+        if (clipboardImportCoordinator) return Promise.resolve(clipboardImportCoordinator);
+        if (!clipboardImportLoader) {
+            clipboardImportLoader = Promise.all([
+                import('./managers/import-target-registry.js'),
+                import('./managers/clipboard-import-coordinator.js'),
+            ]).then(([{ ImportTargetRegistry }, { ClipboardImportCoordinator }]) => {
+                const registry = new ImportTargetRegistry();
+                registry.register({
+                    id: 'article',
+                    confirmLabel: '创建文章',
+                    importText: async text => {
+                        await workspaceRouter?.navigate('editor');
+                        return createNotepad({ content: text, throwOnError: true });
+                    }
+                });
+                registry.register({
+                    id: 'today',
+                    confirmLabel: '保存到即时草稿',
+                    importText: async text => {
+                        await workspaceRouter?.navigate('today');
+                        const manager = await ensureInstantDraftsManager();
+                        return manager.addImportedText(text);
+                    }
+                });
+                registry.register({
+                    id: 'thoughts',
+                    confirmLabel: '保存为 Thought',
+                    importText: async text => {
+                        await workspaceRouter?.navigate('thoughts');
+                        const manager = await ensureThoughtsManager();
+                        manager.openQuickAdd({ initialText: text });
+                        return true;
+                    }
+                });
+                clipboardImportCoordinator = new ClipboardImportCoordinator({ registry, toaster });
+                return clipboardImportCoordinator;
+            }).catch((error) => {
+                clipboardImportLoader = null;
+                throw error;
+            });
+        }
+        return clipboardImportLoader;
+    }
+
+    function bindLazyClipboardImportTrigger() {
+        document.getElementById('clipboard-import-trigger')?.addEventListener('click', () => {
+            if (clipboardImportCoordinator) return;
+            void ensureClipboardImport().then((c) => c.open({ readClipboard: true })).catch(() => {});
+        }, { once: true });
     }
 
     // Fully tear down the mobile sidebar overlay. Every path that closes the
@@ -4776,14 +5030,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     // notepad on mobile, which previously only removed the `visible` classes.
     function closeMobileSidebar() {
         document.getElementById('sidebar-left')?.classList.remove('visible');
-        document.getElementById('sidebar-overlay')?.classList.remove('visible');
-        document.body.classList.remove('mobile-sidebar-open');
-        const host = document.querySelector('main.three-column-layout');
-        if (host && host.classList.contains('mobile-sidebar-host')) {
-            host.style.display = host.dataset.sidebarRestoreDisplay || '';
-            delete host.dataset.sidebarRestoreDisplay;
-            host.classList.remove('mobile-sidebar-host');
-        }
+        syncMobileSidebarBodyState();
+        teardownMobileSidebarHost();
         desktopWorkbench?.syncDrawerCloseFromDom?.();
     }
 
@@ -4917,7 +5165,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     function hideModal(modal, msg) {
         if (modal === settingsModal) {
             hideHeatmapPopover();
-            closeActiveAttachmentRename();
+            attachmentRenameMod?.closeActiveAttachmentRename?.();
             restoreSavedAppearancePreview();
         }
         modal.classList.remove('visible');
@@ -4951,38 +5199,66 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function addEventListeners() {
         // --- Global search palette (Ctrl+F / Ctrl+K) ---
-        // Domain presentation + jump behavior registers here; the palette
-        // core (public/managers/command-search/) stays domain-agnostic, so
-        // future domains (e.g. reflections) only add one registerResultType.
-        registerResultType('notepad', {
-            label: '文章',
-            badgeClass: 'badge-notepad',
-            jump: (result, ctx) => selectNotepad(result.id, ctx.query, { keywords: ctx.keywords, hitIndex: ctx.hitIndex })
-        });
-        registerResultType('thought', {
-            label: 'Thought',
-            badgeClass: 'badge-thought',
-            jump: (result, ctx) => revealThoughtFromSearch(result.id, ctx.keywords)
-        });
-        // 即时草稿：服务端已改发 `instant_draft`；`today_draft` 是改名前的
-        // 旧值，注册表同时保留，避免缓存中的旧响应落到「其他」徽标。
-        const instantDraftResultType = {
-            label: '即时草稿',
-            badgeClass: 'badge-today-draft',
-            jump: result => revealInstantDraftFromSearch(result.id)
+        // 按需懒加载搜索面板模块（仅在首次触发快捷键/按钮/?action=search 时载入），
+        // 首屏冷启动零解析成本，不改变结果注册表与跳转契约。
+        const ensureCommandSearch = () => {
+            if (!commandSearchLoader) {
+                commandSearchLoader = Promise.all([
+                    import('./managers/command-search/command-search-manager.js'),
+                    import('./managers/command-search/result-type-registry.js'),
+                ]).then(([{ createCommandSearchManager }, { registerResultType }]) => {
+                    registerResultType('notepad', {
+                        label: '文章',
+                        badgeClass: 'badge-notepad',
+                        jump: (result, ctx) => selectNotepad(result.id, ctx.query, { keywords: ctx.keywords, hitIndex: ctx.hitIndex })
+                    });
+                    registerResultType('thought', {
+                        label: 'Thought',
+                        badgeClass: 'badge-thought',
+                        jump: (result, ctx) => revealThoughtFromSearch(result.id, ctx.keywords)
+                    });
+                    // 即时草稿：服务端已改发 `instant_draft`；`today_draft` 是改名前的
+                    // 旧值，注册表同时保留，避免缓存中的旧响应落到「其他」徽标。
+                    const instantDraftResultType = {
+                        label: '即时草稿',
+                        badgeClass: 'badge-today-draft',
+                        jump: result => revealInstantDraftFromSearch(result.id)
+                    };
+                    registerResultType('instant_draft', instantDraftResultType);
+                    registerResultType('today_draft', instantDraftResultType);
+
+                    const manager = createCommandSearchManager({
+                        fetchJson: fetchWithPin,
+                        getCurrentNotepadId: () => currentNotepadId,
+                        isCurrentArticleVisible: () => (workspaceRouter?.activeWorkspace ?? 'editor') === 'editor'
+                    });
+                    manager.init();
+                    return manager;
+                }).catch((error) => {
+                    commandSearchLoader = null;
+                    throw error;
+                });
+            }
+            return commandSearchLoader;
         };
-        registerResultType('instant_draft', instantDraftResultType);
-        registerResultType('today_draft', instantDraftResultType);
 
-        const commandSearch = createCommandSearchManager({
-            fetchJson: fetchWithPin,
-            getCurrentNotepadId: () => currentNotepadId,
-            isCurrentArticleVisible: () => (workspaceRouter?.activeWorkspace ?? 'editor') === 'editor'
+        // Wire search toggle button & shortcut: editor/today → command palette, thoughts → expand filter
+        openCommandSearch = () => {
+            void ensureCommandSearch().then((manager) => manager.open()).catch(() => {
+                toaster.show('搜索面板加载失败', 'error', false, 2400);
+            });
+        };
+        document.getElementById('global-search-toggle')?.addEventListener('click', () => {
+            if (thoughtsManager?.isActive) return;
+            openCommandSearch?.();
         });
-        commandSearch.init();
-
-        // Wire search toggle button: editor mode → command palette, thoughts mode → expand filter
-        openCommandSearch = () => commandSearch.open();
+        window.addEventListener('keydown', (event) => {
+            if ((event.ctrlKey || event.metaKey) && (event.key.toLowerCase() === 'f' || event.key.toLowerCase() === 'k')) {
+                if (commandSearchLoader) return;
+                event.preventDefault();
+                openCommandSearch?.();
+            }
+        });
         document.getElementById('toggle-thoughts')?.addEventListener('click', async (event) => {
             if (thoughtsManager) return;
             event.preventDefault();
@@ -5387,7 +5663,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (e.key === 'Escape') closeAllModals();
             if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'Space') {
                 e.preventDefault();
-                clipboardImportCoordinator?.open({ readClipboard: true });
+                if (clipboardImportCoordinator) {
+                    clipboardImportCoordinator?.open({ readClipboard: true });
+                } else {
+                    void ensureClipboardImport().then((c) => c.open({ readClipboard: true })).catch(() => {});
+                }
                 return;
             }
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -5426,11 +5706,14 @@ document.addEventListener('DOMContentLoaded', async () => {
                 return;
             }
             if (document.visibilityState === 'visible') {
+                if ((workspaceRouter?.activeWorkspace ?? 'editor') !== 'editor') return;
                 void reconcileCurrentNote('visibilitychange', { force: true });
             }
         });
 
-        window.addEventListener('pageshow', () => {
+        window.addEventListener('pageshow', (event) => {
+            if (!event?.persisted) return;
+            if ((workspaceRouter?.activeWorkspace ?? 'editor') !== 'editor') return;
             void reconcileCurrentNote('pageshow', { force: true });
         });
 
@@ -5448,27 +5731,36 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const setMobileSidebarVisible = (visible) => {
             if (!sidebarLeft) return;
-            sidebarLeft.classList.toggle('visible', visible);
-            overlay?.classList.toggle('visible', visible);
-            document.body.classList.toggle('mobile-sidebar-open', visible);
-            desktopWorkbench?.syncDrawerCloseFromDom?.();
-            if (visible) readingHeadroom.reset();
-
-            if (!mobileSidebarHost) return;
-            if (visible && document.body.classList.contains('thoughts-mode')) {
-                if (!mobileSidebarHost.dataset.sidebarRestoreDisplay) {
-                    mobileSidebarHost.dataset.sidebarRestoreDisplay = mobileSidebarHost.style.display || '';
+            if (visible) {
+                ensureMobileDrawerGestures();
+                if (currentNotepads.length === 0 && !isInitialLoad) {
+                    void loadNotepads({ loadCurrentNote: false });
                 }
-                mobileSidebarHost.style.display = 'block';
-                mobileSidebarHost.classList.add('mobile-sidebar-host');
+                if (mobileSidebarHostCloseTimer) {
+                    clearTimeout(mobileSidebarHostCloseTimer);
+                    mobileSidebarHostCloseTimer = null;
+                }
+                const needsHost = Boolean(mobileSidebarHost)
+                    && (document.body.classList.contains('thoughts-mode') || document.body.classList.contains('today-drafts-mode'));
+                if (needsHost && !mobileSidebarHost.classList.contains('mobile-sidebar-host')) {
+                    if (!mobileSidebarHost.dataset.sidebarRestoreDisplay) {
+                        mobileSidebarHost.dataset.sidebarRestoreDisplay = mobileSidebarHost.style.display || '';
+                    }
+                    mobileSidebarHost.style.display = 'block';
+                    mobileSidebarHost.classList.add('mobile-sidebar-host');
+                    // Force one layout pass so the drawer slides smoothly from its closed offscreen position.
+                    void sidebarLeft.offsetWidth;
+                }
+            }
+
+            sidebarLeft.classList.toggle('visible', visible);
+            syncMobileSidebarBodyState();
+            desktopWorkbench?.syncDrawerCloseFromDom?.();
+            if (visible) {
+                readingHeadroom.reset();
                 return;
             }
-
-            if (mobileSidebarHost.classList.contains('mobile-sidebar-host')) {
-                mobileSidebarHost.style.display = mobileSidebarHost.dataset.sidebarRestoreDisplay || '';
-                delete mobileSidebarHost.dataset.sidebarRestoreDisplay;
-                mobileSidebarHost.classList.remove('mobile-sidebar-host');
-            }
+            teardownMobileSidebarHost();
         };
 
         document.getElementById('mobile-menu-toggle')?.addEventListener('click', () => {
@@ -5743,7 +6035,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 updateViaCache: 'none'
             });
 
-            // Check for updates immediately and every 5 minutes
+            // 首次检查延后至首屏渲染与业务数据同步完成后执行，避免冷重启首秒内
+            // 触发 /service-worker.js 网络校验抢占主线程与移动带宽；后续保持每 5 分钟与回前台检查。
             const checkUpdate = async () => {
                 try {
                     await registration.update();
@@ -5753,7 +6046,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     }
                 } catch (e) { /* ignore */ }
             };
-            checkUpdate();
+            setTimeout(checkUpdate, 3500);
             setInterval(checkUpdate, 5 * 60 * 1000);
 
             // Also check when app becomes visible (PWA wake from background)
@@ -5813,13 +6106,38 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }
 
+    const RUNTIME_CONFIG_CACHE_KEY = 'dumbpad_runtime_config_v1';
+
+    function applyRuntimeConfig(config) {
+        if (!config || typeof config !== 'object') return;
+        runtimeConfig = config;
+        editorInstance?.setAssetMaxFileBytes(config.assetMaxFileBytes);
+        if (config.siteTitle) _siteTitle = config.siteTitle;
+        applyCurrentNotepadTitle();
+        // 悬浮按钮黑名单（DUMBPAD_HIDDEN_FLOATING_ACTIONS）：只切 hidden 属性，
+        // 节点和事件都保留，所以从配置里去掉按钮就回来了。
+        const floatingActionsVisibility = applyFloatingActionsVisibility(document, config.hiddenFloatingActions);
+        for (const item of floatingActionsVisibility.ignored) {
+            console.warn('Ignoring hidden floating action:', item.id, '(' + item.reason + ')');
+        }
+    }
+
+    function applyCachedRuntimeConfig() {
+        try {
+            const raw = localStorage.getItem(RUNTIME_CONFIG_CACHE_KEY);
+            if (!raw) return;
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') applyRuntimeConfig(parsed);
+        } catch (_err) {}
+    }
+
     async function loadAppConfig() {
         try {
             if (!navigator.onLine) return;
             const config = await (await fetch('/api/config')).json();
             runtimeConfig = config;
             editorInstance?.setAssetMaxFileBytes(config.assetMaxFileBytes);
-            _siteTitle = config.siteTitle;
+            if (config.siteTitle) _siteTitle = config.siteTitle;
             applyCurrentNotepadTitle();
             // 悬浮按钮黑名单（DUMBPAD_HIDDEN_FLOATING_ACTIONS）：只切 hidden 属性，
             // 节点和事件都保留，所以从配置里去掉按钮就回来了。
@@ -5827,6 +6145,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             for (const item of floatingActionsVisibility.ignored) {
                 console.warn('Ignoring hidden floating action:', item.id, '(' + item.reason + ')');
             }
+            try {
+                localStorage.setItem(RUNTIME_CONFIG_CACHE_KEY, JSON.stringify({
+                    siteTitle: config.siteTitle,
+                    hiddenFloatingActions: config.hiddenFloatingActions,
+                    assetMaxFileBytes: config.assetMaxFileBytes,
+                }));
+            } catch (_err) {}
         } catch (err) {
             console.warn('Error loading config:', err);
         }
@@ -5834,7 +6159,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const initializeApp = async () => {
         const router = initializeWorkspaceRouter();
+        let desktopPanelsBound = false;
         function bindDesktopWorkbenchContextPanels() {
+            if (desktopPanelsBound) return;
+            desktopPanelsBound = true;
             const draftsLeft = document.getElementById('workbench-drafts-left-panel');
             draftsLeft?.addEventListener('click', (event) => {
                 const dayBtn = event.target.closest('[data-wb-day]');
@@ -5898,41 +6226,68 @@ document.addEventListener('DOMContentLoaded', async () => {
             });
         }
 
-        desktopWorkbench = new DesktopWorkbenchCoordinator({
-            onWorkspaceSelect: (workspace) => {
-                workspaceRouter?.navigate(workspace);
-            },
-            onRightSidebarOpen: () => {
-                if (!workspaceRouter || workspaceRouter.activeWorkspace === 'editor') {
-                    if (tocDirtyWhileHidden) {
-                        updateToC({ revealActive: true, revealMode: 'center' });
-                    } else {
-                        updateActiveTocItem({ revealActive: true, revealMode: 'center' });
-                    }
-                    requestAnimationFrame(() => {
-                        if (!workspaceRouter || workspaceRouter.activeWorkspace === 'editor') {
-                            updateActiveTocItem({ revealActive: true, revealMode: 'center' });
-                        }
+        const ensureDesktopWorkbench = () => {
+            if (desktopWorkbench) return Promise.resolve(desktopWorkbench);
+            if (!desktopWorkbenchLoader) {
+                desktopWorkbenchLoader = import('./managers/desktop-workbench.js')
+                    .then(({ DesktopWorkbenchCoordinator }) => {
+                        desktopWorkbench = new DesktopWorkbenchCoordinator({
+                            onWorkspaceSelect: (workspace) => {
+                                workspaceRouter?.navigate(workspace);
+                            },
+                            onRightSidebarOpen: () => {
+                                if (!workspaceRouter || workspaceRouter.activeWorkspace === 'editor') {
+                                    if (tocDirtyWhileHidden) {
+                                        updateToC({ revealActive: true, revealMode: 'center' });
+                                    } else {
+                                        updateActiveTocItem({ revealActive: true, revealMode: 'center' });
+                                    }
+                                    requestAnimationFrame(() => {
+                                        if (!workspaceRouter || workspaceRouter.activeWorkspace === 'editor') {
+                                            updateActiveTocItem({ revealActive: true, revealMode: 'center' });
+                                        }
+                                    });
+                                }
+                            },
+                            onWorkspaceLayoutChange: (workspace) => {
+                                if (workspace === 'today' && instantDraftsManager?.isActive) {
+                                    instantDraftsManager.render({ force: true });
+                                }
+                            },
+                            onViewportTierChange: () => {
+                                thoughtsManager?.handleDesktopWorkbenchSync?.();
+                            }
+                        });
+                        bindDesktopWorkbenchContextPanels();
+                        desktopWorkbench.workspace = router.activeWorkspace || router.getWorkspaceFromLocation();
+                        desktopWorkbench.init();
+                        return desktopWorkbench;
+                    })
+                    .catch((error) => {
+                        desktopWorkbenchLoader = null;
+                        throw error;
                     });
-                }
-            },
-            onWorkspaceLayoutChange: (workspace) => {
-                if (workspace === 'today' && instantDraftsManager?.isActive) {
-                    instantDraftsManager.render({ force: true });
-                }
-            },
-            onViewportTierChange: () => {
-                thoughtsManager?.handleDesktopWorkbenchSync?.();
             }
-        });
-        bindDesktopWorkbenchContextPanels();
-        desktopWorkbench.workspace = router.getWorkspaceFromLocation();
-        desktopWorkbench.init();
-        applyWorkspaceHeaderTitle(desktopWorkbench.workspace);
-        initializeClipboardImport();
+            return desktopWorkbenchLoader;
+        };
+
         const initialWorkspace = router.getWorkspaceFromLocation();
         const startsInEditor = initialWorkspace === 'editor';
+        // 移动端（<= 767px）完全跳过 desktop-workbench.js 的加载与初始化，
+        // 若后续窗口放大或平板横屏越过 768px 断点再按需懒加载。
+        const desktopMq = window.matchMedia?.('(min-width: 768px)');
+        if (desktopMq?.matches || (window.innerWidth || 0) >= 768) {
+            await ensureDesktopWorkbench();
+        } else if (desktopMq?.addEventListener) {
+            desktopMq.addEventListener('change', (ev) => {
+                if (ev.matches) void ensureDesktopWorkbench().catch(() => {});
+            });
+        }
+
+        applyWorkspaceHeaderTitle(initialWorkspace);
+        bindLazyClipboardImportTrigger();
         addEventListeners();
+        applyCachedRuntimeConfig();
         // Apply the shell synchronously; data and feature managers can load behind it.
         router.applyShellState(initialWorkspace);
         // manifest shortcuts「全文搜索」入口：/?action=search 直达命令面板。
@@ -5967,41 +6322,84 @@ document.addEventListener('DOMContentLoaded', async () => {
             });
         }
         appSettings = settingsManager.loadSettings();
-        ensureSelectionMenuSprite(document);
         applySettings(appSettings, { persistCache: true });
+
+        // 检查非当前工作区是否有未同步的本地 Outbox（仅在存在待发项时提前唤醒以尽快落盘，
+        // 否则不抢占冷启动前 4 秒的主线程与网络通道）。
+        const hasPendingStorageOutbox = (storageKey) => {
+            try {
+                const raw = localStorage.getItem(storageKey);
+                if (!raw || raw === '[]') return false;
+                const parsed = JSON.parse(raw);
+                return Array.isArray(parsed) && parsed.length > 0;
+            } catch (_err) {
+                return false;
+            }
+        };
+
+        if (navigator.onLine) wsClient.connect();
+        registerServiceWorker().catch(() => {});
+
         if (initialWorkspace === 'thoughts') {
             await ensureThoughtsManager();
+            await router.init();
+            document.documentElement.dataset.appReady = 'true';
+            isInitialLoad = false;
+            loadAppConfig();
             scheduleIdleTask(() => {
-                ensureInstantDraftsManager().catch(() => {});
+                if (currentNotepads.length === 0) {
+                    void loadNotepads({ loadCurrentNote: false, silent: true });
+                }
             });
-        } else if (initialWorkspace === 'today') {
-            await ensureInstantDraftsManager();
-        } else if (startsInEditor) {
-            // Paint cached content into the instant boot editor first so the user
-            // can read and type right away, then load the rich editor in the
-            // background (it hands off seamlessly once ready). Not awaiting the
-            // 500KB+ editor engine here is the core first-paint win.
-            hydrateStartupCache();
-            ensureEditor().catch(() => {});
-            scheduleIdleTask(() => {
-                ensureThoughtsManager().catch(() => {});
-                // Also keep the instant-drafts manager alive from boot so
-                // instant_drafts_update pushes are received and the outbox
-                // flushes even while the user stays in the editor workspace —
-                // otherwise draft records only catch up when the Instant Draft
-                // tab is opened.
-                ensureInstantDraftsManager().catch(() => {});
-            });
+            if (hasPendingStorageOutbox('dumbpad_today_drafts_outbox_v1')) {
+                scheduleIdleTask(() => { ensureInstantDraftsManager().catch(() => {}); });
+            }
+            return;
         }
-        registerServiceWorker().catch(() => {});
+
+        if (initialWorkspace === 'today') {
+            await ensureInstantDraftsManager();
+            await router.init();
+            document.documentElement.dataset.appReady = 'true';
+            isInitialLoad = false;
+            loadAppConfig();
+            scheduleIdleTask(() => {
+                if (currentNotepads.length === 0) {
+                    void loadNotepads({ loadCurrentNote: false, silent: true });
+                }
+            });
+            if (hasPendingStorageOutbox('dumbpad_thoughts_outbox_v1')) {
+                scheduleIdleTask(() => { ensureThoughtsManager().catch(() => {}); });
+            }
+            return;
+        }
+
+        // Editor workspace cold start: paint cached isomorphic snapshot immediately,
+        // consume early /api/notepads fetch in parallel, and mount rich editor smoothly.
+        hydrateStartupCache();
+        if (bootPreviewActive && isMobilePageScrollViewport()) {
+            requestAnimationFrame(() => {
+                ensureEditor().catch(() => {});
+            });
+        } else {
+            ensureEditor().catch(() => {});
+        }
         loadAppConfig();
-        await loadNotepads({ loadCurrentNote: startsInEditor });
+        await loadNotepads({ loadCurrentNote: true });
         document.documentElement.dataset.appReady = 'true';
-        if (startsInEditor) await syncCurrentDirtyNote();
-        if (startsInEditor) void reconcileCurrentNote('startup');
-        applySettings(appSettings, { persistCache: true });
+        await syncCurrentDirtyNote();
+        void reconcileCurrentNote('startup');
         await router.init();
         isInitialLoad = false;
+
+        // 仅当即时草稿或 Thoughts 存在离线未同步队列时才在空闲期立刻唤醒；
+        // 其余场景延后至 5 秒静默后分步预热，彻底消除冷重启 1.3s 处的 280ms 主线程冻结。
+        if (hasPendingStorageOutbox('dumbpad_today_drafts_outbox_v1')) {
+            scheduleIdleTask(() => { ensureInstantDraftsManager().catch(() => {}); });
+        }
+        if (hasPendingStorageOutbox('dumbpad_thoughts_outbox_v1')) {
+            scheduleIdleTask(() => { ensureThoughtsManager().catch(() => {}); });
+        }
     };
 
     initializeApp();

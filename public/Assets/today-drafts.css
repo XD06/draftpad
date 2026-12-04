@@ -1621,7 +1621,7 @@ body.clipboard-import-open {
 }
 
 .today-drafts-archive-dialog:not([hidden]) {
-    animation: today-archive-backdrop-in 180ms var(--draft-ease-out) both;
+    animation: today-archive-backdrop-in var(--motion-dur-open, 260ms) var(--motion-ease-open, var(--draft-ease-out)) both;
 }
 
 .today-drafts-archive-dialog[hidden] {
@@ -1643,7 +1643,7 @@ body.clipboard-import-open {
 }
 
 .today-drafts-archive-dialog:not([hidden]) .today-drafts-archive-panel {
-    animation: today-archive-panel-in 220ms var(--draft-ease-snappy) both;
+    animation: today-archive-panel-in var(--motion-dur-open, 260ms) var(--motion-ease-open, var(--draft-ease-snappy)) both;
 }
 
 .today-drafts-archive-header {
@@ -1920,7 +1920,7 @@ body.clipboard-import-open {
     }
 
     .today-drafts-archive-dialog:not([hidden]) .today-drafts-archive-panel {
-        animation: today-archive-sheet-in 240ms var(--draft-ease-snappy) both;
+        animation: today-archive-sheet-in var(--motion-dur-open, 260ms) var(--motion-ease-open, var(--draft-ease-snappy)) both;
     }
 
     .today-draft-archive-item {

@@ -1095,6 +1095,7 @@
     body.desktop-workbench-active #desktop-thoughts-composer-slot .quick-add-inner {
         position: static !important;
         transform: none !important;
+        opacity: 1 !important;
         width: 100% !important;
         max-width: none !important;
         margin: 0 !important;
@@ -1500,6 +1501,7 @@
     body.desktop-workbench-drawer .sidebar-right,
     html[data-desktop-workbench="tablet-drawer"] .sidebar-left,
     html[data-desktop-workbench="tablet-drawer"] .sidebar-right {
+        display: flex !important;
         position: fixed !important;
         top: 0 !important;
         bottom: 0 !important;
@@ -1510,8 +1512,12 @@
         max-width: 320px !important;
         z-index: 1010 !important;
         box-shadow: 0 18px 44px rgba(15, 23, 42, 0.22) !important;
-        transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease !important;
+        transition:
+            transform var(--motion-dur-close, 210ms) var(--motion-ease-close, cubic-bezier(0.32, 0.72, 0, 1)),
+            opacity var(--motion-dur-close, 210ms) var(--motion-ease-close, cubic-bezier(0.32, 0.72, 0, 1)),
+            visibility 0s linear var(--motion-dur-close, 210ms) !important;
         opacity: 0;
+        visibility: hidden;
         pointer-events: none;
     }
 
@@ -1520,14 +1526,19 @@
         left: 44px !important;
         right: auto !important;
         border-right: 1px solid var(--separator-color) !important;
-        transform: translateX(-110%);
+        transform: translate3d(-110%, 0, 0) !important;
     }
 
     body.desktop-workbench-drawer .sidebar-left.visible {
         display: flex !important;
-        transform: translateX(0) !important;
+        transform: translate3d(0, 0, 0) !important;
         opacity: 1 !important;
+        visibility: visible !important;
         pointer-events: auto !important;
+        transition:
+            transform var(--motion-dur-open, 260ms) var(--motion-ease-open, cubic-bezier(0.22, 1, 0.36, 1)),
+            opacity var(--motion-dur-open, 260ms) var(--motion-ease-open, cubic-bezier(0.22, 1, 0.36, 1)),
+            visibility 0s linear 0s !important;
     }
 
     body.desktop-workbench-drawer .sidebar-right,
@@ -1535,13 +1546,26 @@
         right: 0 !important;
         left: auto !important;
         border-left: 1px solid var(--separator-color) !important;
-        transform: translateX(110%);
+        transform: translate3d(110%, 0, 0) !important;
     }
 
     body.desktop-workbench-drawer .sidebar-right.visible {
         display: flex !important;
-        transform: translateX(0) !important;
+        transform: translate3d(0, 0, 0) !important;
         opacity: 1 !important;
+        visibility: visible !important;
+        pointer-events: auto !important;
+        transition:
+            transform var(--motion-dur-open, 260ms) var(--motion-ease-open, cubic-bezier(0.22, 1, 0.36, 1)),
+            opacity var(--motion-dur-open, 260ms) var(--motion-ease-open, cubic-bezier(0.22, 1, 0.36, 1)),
+            visibility 0s linear 0s !important;
+    }
+
+    body.desktop-workbench-drawer .sidebar-left[data-drawer-dragging="true"],
+    body.desktop-workbench-drawer .sidebar-right[data-drawer-dragging="true"] {
+        transition: none !important;
+        opacity: 1 !important;
+        visibility: visible !important;
         pointer-events: auto !important;
     }
 

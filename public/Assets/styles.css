@@ -43,6 +43,23 @@ html:not([data-today-drafts-styles-ready]) #today-drafts-view {
     visibility: hidden !important;
 }
 
+/* 桌面工作区专属隐藏与移动端透传基础规则：前置进 styles.css 后，
+   desktop-workbench.css（53KB）可用 media="(min-width: 768px)" 避免阻塞移动端首屏渲染。 */
+#desktop-rail[hidden],
+#desktop-center-topbar[hidden],
+.desktop-resizer[hidden],
+.workbench-context-panel[hidden],
+.desktop-left-ws-heading[hidden],
+.desktop-right-ws-heading[hidden] {
+    display: none !important;
+}
+
+.desktop-center-column,
+.desktop-left-header-actions,
+.desktop-thoughts-composer-slot {
+    display: contents;
+}
+
 html[data-initial-workspace="today"] #today-drafts-view {
     display: block !important;
 }
@@ -690,7 +707,7 @@ html[data-initial-workspace="today"] #header-title {
 }
 
 .sidebar-overlay {
-    display: none;
+    display: block;
     position: fixed;
     top: 0;
     left: 0;
@@ -699,13 +716,36 @@ html[data-initial-workspace="today"] #header-title {
     background: rgba(0, 0, 0, 0.4);
     backdrop-filter: blur(2px);
     z-index: 1500;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    will-change: opacity;
+    transition:
+        opacity var(--motion-dur-close) var(--motion-ease-close),
+        visibility 0s linear var(--motion-dur-close);
 }
 
 .sidebar-overlay.visible {
-    display: block;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+        opacity var(--motion-dur-open) var(--motion-ease-open),
+        visibility 0s linear 0s;
+}
+
+.sidebar-overlay[data-dragging="true"] {
+    transition: none !important;
+    visibility: visible;
 }
 
 :root {
+    --motion-ease-open: cubic-bezier(0.22, 1, 0.36, 1);
+    --motion-ease-close: cubic-bezier(0.32, 0.72, 0, 1);
+    --motion-ease-press: cubic-bezier(0.2, 0, 0, 1);
+    --motion-dur-open: 260ms;
+    --motion-dur-close: 210ms;
+    --motion-dur-micro: 150ms;
     --bg-color: #f6f7f9;
     --text-color: #20242b;
     --muted-text: #697180;
@@ -736,6 +776,14 @@ html[data-initial-workspace="today"] #header-title {
        real editor (.vditor-reset), and swaps in seamlessly. */
     --font-reading-system: "Source Han Sans SC", "Noto Serif SC", "Microsoft YaHei", sans-serif;
     --font-code: "DumbPad Code", "Fira Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :root {
+        --motion-dur-open: 0.01ms;
+        --motion-dur-close: 0.01ms;
+        --motion-dur-micro: 0.01ms;
+    }
 }
 
 [data-theme="dark"] {
@@ -1412,28 +1460,28 @@ main {
     backdrop-filter: blur(16px) saturate(150%);
     -webkit-backdrop-filter: blur(16px) saturate(150%);
     opacity: 0;
-    transform: translateY(10px) scale(0.96);
+    transform: translate3d(0, 10px, 0) scale(0.96);
     will-change: opacity, transform;
     transition:
-        opacity 0.28s cubic-bezier(0.4, 0, 0.2, 1),
-        transform 0.32s cubic-bezier(0.4, 0, 0.2, 1);
+        opacity var(--motion-dur-close) var(--motion-ease-close),
+        transform var(--motion-dur-close) var(--motion-ease-close);
 }
 
 .toast.show {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
     transition:
-        opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-        transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+        opacity var(--motion-dur-open) var(--motion-ease-open),
+        transform var(--motion-dur-open) var(--motion-ease-open);
 }
 
 .toast.toast-leaving {
     opacity: 0;
-    transform: translateY(8px) scale(0.96);
+    transform: translate3d(0, 8px, 0) scale(0.96);
     pointer-events: none;
     transition:
-        opacity 0.28s cubic-bezier(0.4, 0, 0.2, 1),
-        transform 0.32s cubic-bezier(0.4, 0, 0.2, 1);
+        opacity var(--motion-dur-close) var(--motion-ease-close),
+        transform var(--motion-dur-close) var(--motion-ease-close);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1516,7 +1564,7 @@ main {
 }
 
 .modal {
-    display: none;
+    display: flex;
     position: fixed;
     top: 0;
     left: 0;
@@ -1526,10 +1574,21 @@ main {
     z-index: 1050;
     align-items: center;
     justify-content: center;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+        opacity var(--motion-dur-close) var(--motion-ease-close),
+        visibility 0s linear var(--motion-dur-close);
 }
 
 .modal.visible {
-    display: flex;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+        opacity var(--motion-dur-open) var(--motion-ease-open),
+        visibility 0s linear 0s;
 }
 
 .modal-content {
@@ -1539,6 +1598,19 @@ main {
     width: 90%;
     max-width: 400px;
     box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.96);
+    transition:
+        transform var(--motion-dur-close) var(--motion-ease-close),
+        opacity var(--motion-dur-close) var(--motion-ease-close);
+}
+
+.modal.visible .modal-content {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition:
+        transform var(--motion-dur-open) var(--motion-ease-open),
+        opacity var(--motion-dur-open) var(--motion-ease-open);
 }
 
 #settings-modal .modal-content {
@@ -1778,15 +1850,25 @@ main {
     background: rgba(0, 0, 0, 0.4);
     backdrop-filter: blur(8px);
     z-index: 5000;
-    display: none;
+    display: flex;
     align-items: flex-start;
     justify-content: center;
     padding-top: 15vh;
-    animation: fadeIn 0.2s var(--ease-out-expo);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+        opacity var(--motion-dur-close) var(--motion-ease-close),
+        visibility 0s linear var(--motion-dur-close);
 }
 
 .command-palette-overlay.active {
-    display: flex;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+        opacity var(--motion-dur-open) var(--motion-ease-open),
+        visibility 0s linear 0s;
 }
 
 .command-palette {
@@ -1797,12 +1879,19 @@ main {
     border-radius: 20px;
     box-shadow: var(--shadow-premium);
     overflow: hidden;
-    transform: translateY(-20px) scale(0.98);
-    transition: all 0.3s var(--ease-out-expo);
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.97);
+    transition:
+        transform var(--motion-dur-close) var(--motion-ease-close),
+        opacity var(--motion-dur-close) var(--motion-ease-close);
 }
 
 .command-palette-overlay.active .command-palette {
-    transform: translateY(0) scale(1);
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition:
+        transform var(--motion-dur-open) var(--motion-ease-open),
+        opacity var(--motion-dur-open) var(--motion-ease-open);
 }
 
 .command-input-wrapper {
@@ -4132,26 +4221,39 @@ html[data-list-style="guide"] .typora-editor-shell .vditor-reset :is(ul, ol) :is
     .sidebar-left {
         left: 0;
         display: flex !important;
-        transform: translateX(-100%);
+        transform: translate3d(calc(-100% - 20px), -50%, 0);
         visibility: hidden;
-        transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), visibility 0.3s;
+        transition:
+            transform var(--motion-dur-close) var(--motion-ease-close),
+            visibility 0s linear var(--motion-dur-close);
     }
 
     .sidebar-left.visible {
-        transform: translateY(-50%) translateX(0);
+        transform: translate3d(0, -50%, 0);
         visibility: visible;
+        transition:
+            transform var(--motion-dur-open) var(--motion-ease-open),
+            visibility 0s linear 0s;
     }
 
     .sidebar-right {
         right: 10px;
         left: auto;
-        transform: translateY(-50%) translateX(calc(100% + 20px));
+        display: flex !important;
+        transform: translate3d(calc(100% + 20px), -50%, 0);
+        visibility: hidden;
+        transition:
+            transform var(--motion-dur-close) var(--motion-ease-close),
+            visibility 0s linear var(--motion-dur-close);
     }
 
     .sidebar-right.visible {
-        transform: translateY(-50%) translateX(0);
+        transform: translate3d(0, -50%, 0);
         visibility: visible;
         display: flex !important;
+        transition:
+            transform var(--motion-dur-open) var(--motion-ease-open),
+            visibility 0s linear 0s;
     }
 
     .editor-main {
@@ -7268,7 +7370,12 @@ blockquote {
     justify-content: center;
     cursor: pointer;
     box-shadow: 0 4px 15px rgba(0, 0, 0, 0.08);
-    transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    transition:
+        transform var(--motion-dur-micro) var(--motion-ease-press),
+        background-color var(--motion-dur-micro) ease,
+        color var(--motion-dur-micro) ease,
+        border-color var(--motion-dur-micro) ease,
+        box-shadow var(--motion-dur-micro) ease;
 }
 
 /* Floating action buttons are `display: flex`, so the `hidden` attribute alone
@@ -7733,7 +7840,7 @@ img.annotation-badge:hover {
     width: max-content;
     max-width: min(320px, calc(100vw - 24px));
     font-size: 13px;
-    animation: popoverFloatIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    animation: popoverFloatIn var(--motion-dur-micro) var(--motion-ease-open);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -8668,7 +8775,7 @@ body.reading-mode-active .three-column-layout {
     width: max-content;
     flex-wrap: nowrap;
     flex-direction: row;
-    animation: smPop 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+    animation: smPop var(--motion-dur-micro) var(--motion-ease-open);
     transform-origin: bottom center;
 }
 
@@ -9048,26 +9155,32 @@ body.reading-mode-active .three-column-layout {
 
 /* --- Premium Universal Confirmation Modal --- */
 .confirmation-modal-overlay {
-    display: none;
+    display: flex;
     position: fixed;
     top: 0;
     left: 0;
     width: 100vw;
     height: 100vh;
-    background: rgba(0, 0, 0, 0.6) !important;
-    backdrop-filter: blur(12px) !important;
-    -webkit-backdrop-filter: blur(12px) !important;
+    background: rgba(0, 0, 0, 0.54) !important;
     z-index: 100000 !important;
     align-items: center;
     justify-content: center;
     padding: 24px;
     opacity: 0;
-    transition: opacity 0.3s ease;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+        opacity var(--motion-dur-close) var(--motion-ease-close),
+        visibility 0s linear var(--motion-dur-close);
 }
 
 .confirmation-modal-overlay.visible {
-    display: flex !important;
     opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+        opacity var(--motion-dur-open) var(--motion-ease-open),
+        visibility 0s linear 0s;
 }
 
 .confirmation-dialog {
@@ -9078,8 +9191,11 @@ body.reading-mode-active .three-column-layout {
     border-radius: 20px;
     padding: 28px;
     box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
-    transform: translateY(20px);
-    transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.96);
+    transition:
+        transform var(--motion-dur-close) var(--motion-ease-close),
+        opacity var(--motion-dur-close) var(--motion-ease-close);
     border: none !important;
 }
 
@@ -9089,7 +9205,11 @@ body.reading-mode-active .three-column-layout {
 }
 
 .confirmation-modal-overlay.visible .confirmation-dialog {
-    transform: translateY(0);
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition:
+        transform var(--motion-dur-open) var(--motion-ease-open),
+        opacity var(--motion-dur-open) var(--motion-ease-open);
 }
 
 .confirmation-body {

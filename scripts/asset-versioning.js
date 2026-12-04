@@ -229,23 +229,59 @@ function createAssetVersioning({ rootDir, publicDir, nodeEnv = 'production' } = 
             (_full, prefix, href, suffix) => `${prefix}${versionedUrl(href)}${suffix}`
         );
 
-        // 2. Build importmap + flattened static modulepreload closure
+        // 2. Build importmap + workspace-scoped modulepreload closure:
+        //    - /app.js lean core closure is statically modulepreloaded for every workspace.
+        //    - /tiptap-editor.js (+ /vendor/tiptap/tiptap.bundle.js), Today Drafts, and Thoughts
+        //      modules are preloaded ONLY for the active initialWorkspace so #today / #thoughts
+        //      cold starts never waste 1.4MB+ of bandwidth, SW IPC, or JS parse on the rich editor.
         const importMapJson = JSON.stringify(buildImportMapObject());
         const importMapTag = `<script type="importmap">${importMapJson}</script>`;
-        const closure = collectStaticModuleGraph(['/app.js', '/tiptap-editor.js']);
-        const preloadTags = closure
+        const appClosure = collectStaticModuleGraph(['/app.js']);
+        const appClosureSet = new Set(appClosure);
+        const editorOnlyClosure = collectStaticModuleGraph(['/tiptap-editor.js']).filter(m => !appClosureSet.has(m));
+        const todayOnlyClosure = collectStaticModuleGraph(['/managers/today-drafts/today-drafts-manager.js']).filter(m => !appClosureSet.has(m));
+        const thoughtsOnlyClosure = collectStaticModuleGraph(['/managers/thoughts.js']).filter(m => !appClosureSet.has(m));
+        const preloadTags = appClosure
             .map((modPath) => `    <link rel="modulepreload" href="${versionedUrl(modPath)}">`)
             .join('\n');
+        const workspacePreloadMap = {
+            editor: editorOnlyClosure.map(versionedUrl),
+            today: todayOnlyClosure.map(versionedUrl),
+            thoughts: thoughtsOnlyClosure.map(versionedUrl),
+        };
+        const workspacePreloadScript = [
+            '    <script>',
+            '        (function () {',
+            `            var ws = document.documentElement.dataset.initialWorkspace || 'editor';`,
+            `            var map = ${JSON.stringify(workspacePreloadMap)};`,
+            '            var mods = map[ws] || [];',
+            '            for (var i = 0; i < mods.length; i++) {',
+            '                var ml = document.createElement(\'link\');',
+            '                ml.rel = \'modulepreload\';',
+            '                ml.href = mods[i];',
+            '                document.head.appendChild(ml);',
+            '            }',
+            '            if (ws === \'editor\') {',
+            '                var sl = document.createElement(\'link\');',
+            '                sl.rel = \'preload\';',
+            '                sl.as = \'script\';',
+            '                sl.href = \'/vendor/tiptap/tiptap.bundle.js\';',
+            '                document.head.appendChild(sl);',
+            '            }',
+            '        })();',
+            '    </script>',
+        ].join('\n');
 
-        // Replace existing <link rel="modulepreload" ...> block in <head>; place <script type="importmap">
-        // strictly BEFORE every <link rel="modulepreload"> and <script type="module">.
-        const modulepreloadBlockRe = /(?:[ \t]*<link\s+rel=["']modulepreload["'][^>]*>\r?\n?)+/;
+        // Replace existing <link rel="modulepreload" ...> block (+ unconditional tiptap.bundle preload
+        // and raw fallback today-modulepreload script) in <head>; place <script type="importmap">
+        // strictly BEFORE every modulepreload and module script.
+        const modulepreloadBlockRe = /(?:[ \t]*<link\s+rel=["']modulepreload["'][^>]*>\r?\n?)+(?:[ \t]*<link\s+rel=["']preload["']\s+href=["']\/vendor\/tiptap\/tiptap\.bundle\.js["'][^>]*>\r?\n?)?(?:[ \t]*<script\s+data-today-modulepreload>[\s\S]*?<\/script>\r?\n?)?/;
         if (modulepreloadBlockRe.test(html)) {
-            html = html.replace(modulepreloadBlockRe, `    ${importMapTag}\n${preloadTags}\n`);
+            html = html.replace(modulepreloadBlockRe, `    ${importMapTag}\n${preloadTags}\n${workspacePreloadScript}\n`);
         } else {
             html = html.replace(
                 '</head>',
-                `    ${importMapTag}\n${preloadTags}\n</head>`
+                `    ${importMapTag}\n${preloadTags}\n${workspacePreloadScript}\n</head>`
             );
         }
 

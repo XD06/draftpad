@@ -8,9 +8,10 @@ export class InstantDraftsApiError extends Error {
 }
 
 export default class InstantDraftsApiClient {
-    constructor({ baseUrl = '/api/instant-drafts', fetchImpl = window.fetch.bind(window) } = {}) {
+    constructor({ baseUrl = '/api/instant-drafts', fetchImpl } = {}) {
         this.baseUrl = baseUrl.replace(/\/+$/, '');
-        this.fetchImpl = fetchImpl;
+        this.isDefaultFetch = typeof fetchImpl !== 'function';
+        this.fetchImpl = this.isDefaultFetch ? window.fetch.bind(window) : fetchImpl;
     }
 
     draftUrl(id) {
@@ -18,13 +19,29 @@ export default class InstantDraftsApiClient {
     }
 
     async request(url, options = {}) {
-        const response = await this.fetchImpl(url, {
-            ...options,
-            headers: {
-                ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-                ...(options.headers || {})
+        let response = null;
+        if (this.isDefaultFetch && (!options.method || options.method === 'GET') && url === '/api/instant-drafts') {
+            const early = globalThis.__dumbpadBootFetches?.todayDrafts;
+            if (early) {
+                delete globalThis.__dumbpadBootFetches.todayDrafts;
+                const pre = await early;
+                if (pre && pre.status === 401) {
+                    const redirect = encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
+                    window.location.href = '/login?redirect=' + redirect;
+                    throw new InstantDraftsApiError('HTTP 401', { status: 401, body: null });
+                }
+                if (pre) response = pre;
             }
-        });
+        }
+        if (!response) {
+            response = await this.fetchImpl(url, {
+                ...options,
+                headers: {
+                    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+                    ...(options.headers || {})
+                }
+            });
+        }
         const contentType = response.headers.get('content-type') || '';
         const body = contentType.includes('application/json') ? await response.json() : null;
         if (!response.ok) {

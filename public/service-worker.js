@@ -6,6 +6,37 @@ let APP_VERSION = "1.0.0";
 let RUNTIME_FINGERPRINT = "default";
 const getCacheName = (version) => `DUMBPAD_CACHE_${version}`;
 let CURRENT_CACHE_NAME = getCacheName(APP_VERSION);
+let OPEN_CACHE_NAME = null;
+let OPEN_CACHE_PROMISE = null;
+const PRECACHE_CONCURRENCY = 6;
+
+const getCurrentCache = () => {
+  if (OPEN_CACHE_PROMISE && OPEN_CACHE_NAME === CURRENT_CACHE_NAME) {
+    return OPEN_CACHE_PROMISE;
+  }
+  OPEN_CACHE_NAME = CURRENT_CACHE_NAME;
+  OPEN_CACHE_PROMISE = caches.open(CURRENT_CACHE_NAME).catch((error) => {
+    if (OPEN_CACHE_NAME === CURRENT_CACHE_NAME) {
+      OPEN_CACHE_PROMISE = null;
+      OPEN_CACHE_NAME = null;
+    }
+    throw error;
+  });
+  return OPEN_CACHE_PROMISE;
+};
+
+const matchCurrentFirst = async (request) => {
+  try {
+    const cache = await getCurrentCache();
+    if (cache && typeof cache.match === "function") {
+      const hit = await cache.match(request);
+      if (hit) return hit;
+    }
+  } catch (_err) {
+    // Fallback to global caches.match
+  }
+  return caches.match(request);
+};
 const CORE_ASSETS = [
   "/index.html",
   "/app.js",
@@ -35,6 +66,7 @@ const CORE_ASSETS = [
   "/managers/command-search/command-search-manager.js",
   "/managers/command-search/result-type-registry.js",
   "/managers/floating-actions-config.js",
+  "/managers/mobile-drawer-gestures.js",
   "/managers/hybrid-display-sanitizer.js",
   "/managers/import-target-registry.js",
   "/managers/markdown-html-sanitizer.js",
@@ -181,10 +213,23 @@ const installNewCache = async (version) => {
       await cache.put(RUNTIME_FP_KEY, new Response(RUNTIME_FINGERPRINT));
     }
     console.log("Core assets to cache:", { assetsToCache: CORE_ASSETS });
-    // 逐个 add 而不是 cache.addAll：addAll 是全有或全无，任一 404 会让整个
-    // activate 抛出——而 install 里的 skipWaiting 已经生效，旧 SW 与旧缓存都
-    // 可能已经让位，离线于是整段失效且没有补救路径。逐项失败只降级成「少缓存
-    // 了这一个文件」，其余照常可用，失败项进日志。
+    // 逐个 add 而不是 cache.addAll（且限制并发数为 PRECACHE_CONCURRENCY）：
+    // 1) addAll 是全有或全无，任一 404 会让整个 activate 抛出；
+    // 2) 限制并发避免首装/升级时近百个并发请求把移动端网络通道打满，阻塞业务 API。
+    let inFlightPrecache = 0;
+    const precacheWaiters = [];
+    const acquirePrecacheSlot = async () => {
+      if (inFlightPrecache < PRECACHE_CONCURRENCY) {
+        inFlightPrecache += 1;
+        return;
+      }
+      await new Promise((resolve) => precacheWaiters.push(resolve));
+    };
+    const releasePrecacheSlot = () => {
+      const next = precacheWaiters.shift();
+      if (next) next();
+      else inFlightPrecache = Math.max(0, inFlightPrecache - 1);
+    };
     const coreResults = await Promise.allSettled(
       CORE_ASSETS.map(async (asset) => {
         if (await cache.match(asset)) return;
@@ -197,6 +242,7 @@ const installNewCache = async (version) => {
             return;
           }
         }
+        await acquirePrecacheSlot();
         try {
           if (asset === '/index.html') {
             const indexResponse = await fetch(asset, { cache: 'no-store' });
@@ -215,6 +261,8 @@ const installNewCache = async (version) => {
             return;
           }
           throw error;
+        } finally {
+          releasePrecacheSlot();
         }
       })
     );
@@ -355,14 +403,14 @@ self.addEventListener("activate", (event) => {
 
 const putInCache = async (request, response) => {
   if (!response || !response.ok) return;
-  const cache = await caches.open(CURRENT_CACHE_NAME);
+  const cache = await getCurrentCache();
   const toStore = typeof response.clone === "function" ? response.clone() : response;
   await cache.put(request, toStore);
 };
 
 const findCachedFallback = async (fallbackRequests = []) => {
   for (const fallbackRequest of fallbackRequests) {
-    const response = await caches.match(fallbackRequest);
+    const response = await matchCurrentFirst(fallbackRequest);
     if (response) return response;
   }
   return null;
@@ -401,40 +449,60 @@ const networkFirstWithTimeout = async (request, options = {}) => {
 };
 
 const appShellInstantWithRevalidate = async (event) => {
-  const cached = (await caches.match(event.request)) || (await findCachedFallback(["/index.html"]));
+  const cached = (await matchCurrentFirst(event.request)) || (await findCachedFallback(["/index.html"]));
+  const cachedSnapshotPromise = (cached && typeof cached.clone === "function" && typeof cached.text === "function")
+    ? cached.clone().text().catch(() => null)
+    : Promise.resolve(null);
   const revalidate = (async () => {
     const preloaded = event.preloadResponse ? await event.preloadResponse : null;
     const response = preloaded || (await fetch(event.request, { cache: "no-store" }));
     if (response && response.ok && !response.redirected) {
-      const cache = await caches.open(CURRENT_CACHE_NAME);
-      const copy1 = typeof response.clone === "function" ? response.clone() : response;
-      const copy2 = typeof response.clone === "function" ? response.clone() : response;
-      await cache.put("/index.html", copy1);
-      await cache.put(event.request, copy2);
-      // 导航拿到最新 App Shell 后联动检查版本与 SW 脚本更新，
-      // 避免已激活旧 SW 长期滞留在 5 分钟定时窗口外、导致新部署样式/模块错过预缓存。
-      void (async () => {
+      let shellChanged = true;
+      if (cached && typeof response.clone === "function" && typeof response.text === "function") {
         try {
-          const prevVersion = APP_VERSION;
-          const { updated, firstInstall } = await checkAndUpdateCache();
-          if (APP_VERSION !== prevVersion && typeof self.registration?.update === "function") {
-            await self.registration.update().catch(() => {});
+          const [cachedText, freshText] = await Promise.all([
+            cachedSnapshotPromise,
+            response.clone().text(),
+          ]);
+          if (typeof cachedText === "string" && typeof freshText === "string" && cachedText === freshText) {
+            shellChanged = false;
           }
-          if (updated && !firstInstall && self.clients?.matchAll) {
-            const clients = await self.clients.matchAll();
-            clients.forEach((client) => {
-              client.postMessage({
-                type: "UPDATE_AVAILABLE",
-                version: APP_VERSION,
-              });
-            });
-          }
-        } catch (_err) {
-          // 后台重验失败不影响 App Shell 返回
+        } catch (_cmpErr) {
+          shellChanged = true;
         }
-      })();
+      }
+      // HTML 逐字节一致时（99% 的日常冷重启）无需重复落盘写 CacheStorage，
+      // 也不必立刻再发 /api/config + caches.keys() 抢占首屏网络与 CPU；
+      // 一旦发版导致 index.html 内 ?v=<hash> 变化，立即更新缓存并联动触发版本检查。
+      if (shellChanged) {
+        const cache = await getCurrentCache();
+        const copy1 = typeof response.clone === "function" ? response.clone() : response;
+        const copy2 = typeof response.clone === "function" ? response.clone() : response;
+        await cache.put("/index.html", copy1);
+        await cache.put(event.request, copy2);
+        void (async () => {
+          try {
+            const prevVersion = APP_VERSION;
+            const { updated, firstInstall } = await checkAndUpdateCache();
+            if (APP_VERSION !== prevVersion && typeof self.registration?.update === "function") {
+              await self.registration.update().catch(() => {});
+            }
+            if (updated && !firstInstall && self.clients?.matchAll) {
+              const clients = await self.clients.matchAll();
+              clients.forEach((client) => {
+                client.postMessage({
+                  type: "UPDATE_AVAILABLE",
+                  version: APP_VERSION,
+                });
+              });
+            }
+          } catch (_err) {
+            // 后台重验失败不影响 App Shell 返回
+          }
+        })();
+      }
     } else if (response && response.redirected) {
-      const cache = await caches.open(CURRENT_CACHE_NAME);
+      const cache = await getCurrentCache();
       if (typeof cache.delete === "function") {
         await cache.delete("/index.html");
         await cache.delete(event.request);
@@ -462,7 +530,7 @@ const appShellInstantWithRevalidate = async (event) => {
 };
 
 const cacheFirst = async (request) => {
-  const cachedResponse = await caches.match(request);
+  const cachedResponse = await matchCurrentFirst(request);
   if (cachedResponse) return cachedResponse;
 
   try {

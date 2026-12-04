@@ -44,6 +44,8 @@ export function createCommandSearchManager({
     let lastResults = [];
     let lastKeywords = [];
     let searchTimeout = null;
+    let isComposing = false;
+    let searchAbortController = null;
 
     function init() {
         overlay = document.getElementById('command-palette-overlay');
@@ -54,7 +56,17 @@ export function createCommandSearchManager({
             return;
         }
 
-        input.addEventListener('input', () => search());
+        input.addEventListener('compositionstart', () => {
+            isComposing = true;
+        });
+        input.addEventListener('compositionend', () => {
+            isComposing = false;
+            search();
+        });
+        input.addEventListener('input', event => {
+            if (isComposing || event?.isComposing) return;
+            search();
+        });
         input.addEventListener('keydown', event => handleKeydown(event));
         overlay.addEventListener('click', event => {
             if (event.target === overlay) close();
@@ -98,6 +110,11 @@ export function createCommandSearchManager({
 
     function close() {
         isActive = false;
+        clearTimeout(searchTimeout);
+        if (searchAbortController) {
+            try { searchAbortController.abort(); } catch (_err) {}
+            searchAbortController = null;
+        }
         overlay?.classList.remove('active');
     }
 
@@ -106,6 +123,10 @@ export function createCommandSearchManager({
         currentQuery = query;
         if (!query) {
             clearTimeout(searchTimeout);
+            if (searchAbortController) {
+                try { searchAbortController.abort(); } catch (_err) {}
+                searchAbortController = null;
+            }
             entries = [];
             resultsContainer.innerHTML = '';
             return;
@@ -114,18 +135,31 @@ export function createCommandSearchManager({
         clearTimeout(searchTimeout);
         searchTimeout = setTimeout(async () => {
             if (!isActive) return;
+            if (searchAbortController) {
+                try { searchAbortController.abort(); } catch (_err) {}
+            }
+            const controller = typeof AbortController === 'function' ? new AbortController() : null;
+            searchAbortController = controller;
             try {
                 resultsContainer.innerHTML = '<div class="command-item"><span>Searching…</span></div>';
-                const response = await fetchJson(`/api/search?q=${encodeURIComponent(query)}`);
+                const response = await fetchJson(
+                    `/api/search?q=${encodeURIComponent(query)}`,
+                    controller ? { signal: controller.signal } : undefined
+                );
                 const data = await response.json();
-                if (currentQuery !== query || !isActive) return; // stale response guard
+                if (currentQuery !== query || !isActive || controller?.signal?.aborted) return; // stale response guard
                 currentKeywords = Array.isArray(data.keywords) && data.keywords.length
                     ? data.keywords.map(String)
                     : splitKeywords(query);
                 render(Array.isArray(data.results) ? data.results : []);
             } catch (error) {
+                if (error?.name === 'AbortError' || controller?.signal?.aborted) return;
                 console.error('Search failed:', error);
                 resultsContainer.innerHTML = '<div class="command-item"><span>Search failed</span></div>';
+            } finally {
+                if (searchAbortController === controller) {
+                    searchAbortController = null;
+                }
             }
         }, SEARCH_DEBOUNCE_MS);
     }

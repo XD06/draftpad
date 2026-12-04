@@ -1,6 +1,41 @@
+/*
+ * Renders the notepad directory tree and recent-files list in the sidebar.
+ * Uses container-level event delegation, cached Intl formatters, and lazy
+ * collapsed-group hydration to keep large libraries fast on mobile PWA.
+ */
+
 const RECENTS_KEY = 'dumbpad_recents';
 const COLLAPSED_KEY = 'dumbpad_collapsed_days';
 const MAX_RECENTS = 8;
+
+const dayDateFormatter = typeof Intl !== 'undefined'
+    ? new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', weekday: 'short' })
+    : null;
+const itemTimeFormatter = typeof Intl !== 'undefined'
+    ? new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' })
+    : null;
+
+const containerStates = new WeakMap();
+
+function getContainerState(container) {
+    let state = containerStates.get(container);
+    if (!state) {
+        state = {
+            bound: false,
+            callbacks: {},
+            collapsed: new Set(),
+            lazyGroups: new Map(),
+            currentNotepadId: null,
+            lastListSig: '',
+            lastQuery: '',
+            lastDayKey: 0,
+            lastSelectedId: null,
+            longPressTimer: null
+        };
+        containerStates.set(container, state);
+    }
+    return state;
+}
 
 function escapeHtml(value = '') {
     return String(value).replace(/[&<>"']/g, char => ({
@@ -59,52 +94,47 @@ export function getStartupNotepadId(notepads = []) {
         || null;
 }
 
-function formatDay(timestamp) {
-    const date = new Date(timestamp);
+function getTodayStartMs() {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
+    return today.getTime();
+}
+
+function formatDay(timestamp, todayStartMs = getTodayStartMs()) {
     const target = new Date(timestamp);
     target.setHours(0, 0, 0, 0);
-    const diffDays = Math.floor((today - target) / 86400000);
+    const diffDays = Math.floor((todayStartMs - target.getTime()) / 86400000);
     if (diffDays === 0) return '今天';
     if (diffDays === 1) return '昨天';
     if (diffDays > 1 && diffDays < 7) return `${diffDays} 天前`;
-    return date.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit', weekday: 'short' });
+    const date = new Date(timestamp);
+    return dayDateFormatter
+        ? dayDateFormatter.format(date)
+        : date.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit', weekday: 'short' });
 }
 
 function formatTime(timestamp) {
-    return new Date(timestamp).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    const date = new Date(timestamp);
+    return itemTimeFormatter
+        ? itemTimeFormatter.format(date)
+        : date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
 }
 
 function getCollapsedGroups() {
-    return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '[]'));
+    try {
+        const parsed = JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '[]');
+        return new Set(Array.isArray(parsed) ? parsed : []);
+    } catch {
+        return new Set();
+    }
 }
 
 function saveCollapsedGroups(groups) {
-    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...groups]));
-}
-
-function setupLongPress(wrapper) {
-    let timer;
-    const start = () => {
-        timer = setTimeout(() => {
-            // Long press detected
-            document.querySelectorAll('.sidebar-item-wrapper.show-actions').forEach(el => {
-                if (el !== wrapper) el.classList.remove('show-actions');
-            });
-            wrapper.classList.toggle('show-actions');
-        }, 600);
-    };
-    const cancel = () => clearTimeout(timer);
-
-    wrapper.addEventListener('touchstart', start, { passive: true });
-    wrapper.addEventListener('touchend', cancel, { passive: true });
-    wrapper.addEventListener('touchmove', cancel, { passive: true });
-    
-    // Hide actions on normal click if already shown
-    wrapper.querySelector('.dir-item, .recent-item')?.addEventListener('click', () => {
-        wrapper.classList.remove('show-actions');
-    });
+    try {
+        localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...groups]));
+    } catch {
+        // Ignore quota / private browsing errors.
+    }
 }
 
 function pinIcon() {
@@ -139,42 +169,125 @@ function renderNotepadItem(pad, currentNotepadId, itemClass = 'dir-item') {
     </div>`;
 }
 
-function bindItemActions(container, { onSelect, onDelete, onRename, onPin }) {
-    container.querySelectorAll('.sidebar-item-wrapper').forEach(wrapper => {
-        setupLongPress(wrapper);
-    });
+function buildListSignature(notepads) {
+    if (!Array.isArray(notepads) || notepads.length === 0) return '';
+    const parts = new Array(notepads.length);
+    for (let i = 0; i < notepads.length; i += 1) {
+        const pad = notepads[i];
+        parts[i] = `${pad?.id || ''}\x1f${pad?.name || ''}\x1f${pad?.pinned ? 1 : 0}\x1f${pad?.pinnedAt || 0}\x1f${pad?.updatedAt || 0}\x1f${pad?.createdAt || 0}`;
+    }
+    return parts.join('\x1e');
+}
 
-    container.querySelectorAll('.dir-item, .recent-item').forEach(item => {
-        item.addEventListener('click', () => onSelect(item.getAttribute('data-id')));
-    });
+function ensureContainerDelegation(container, callbacks) {
+    const state = getContainerState(container);
+    state.callbacks = callbacks;
+    if (state.bound) return state;
+    state.bound = true;
 
-    container.querySelectorAll('.item-delete-btn').forEach(btn => {
-        btn.addEventListener('click', event => {
+    const cancelLongPress = () => {
+        if (state.longPressTimer) {
+            clearTimeout(state.longPressTimer);
+            state.longPressTimer = null;
+        }
+    };
+
+    container.addEventListener('touchstart', (event) => {
+        const wrapper = event.target instanceof Element
+            ? event.target.closest('.sidebar-item-wrapper')
+            : null;
+        if (!wrapper || !container.contains(wrapper)) return;
+        cancelLongPress();
+        state.longPressTimer = setTimeout(() => {
+            state.longPressTimer = null;
+            document.querySelectorAll('.sidebar-item-wrapper.show-actions').forEach(el => {
+                if (el !== wrapper) el.classList.remove('show-actions');
+            });
+            wrapper.classList.toggle('show-actions');
+        }, 600);
+    }, { passive: true });
+
+    container.addEventListener('touchend', cancelLongPress, { passive: true });
+    container.addEventListener('touchmove', cancelLongPress, { passive: true });
+    container.addEventListener('touchcancel', cancelLongPress, { passive: true });
+
+    container.addEventListener('click', (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        if (!target) return;
+
+        const groupTitle = target.closest('.dir-group-title');
+        if (groupTitle && container.contains(groupTitle)) {
+            const group = groupTitle.closest('.dir-group');
+            if (!group) return;
+            const name = group.dataset.group;
+            const nextCollapsed = !group.classList.contains('is-collapsed');
+            if (!nextCollapsed) {
+                const itemsContainer = group.querySelector('.dir-items');
+                if (itemsContainer && itemsContainer.dataset.lazy === 'true') {
+                    const lazyPads = state.lazyGroups.get(name) || [];
+                    itemsContainer.innerHTML = lazyPads
+                        .map(pad => renderNotepadItem(pad, state.currentNotepadId))
+                        .join('');
+                    delete itemsContainer.dataset.lazy;
+                }
+            }
+            group.classList.toggle('is-collapsed', nextCollapsed);
+            groupTitle.setAttribute('aria-expanded', String(!nextCollapsed));
+            if (nextCollapsed) state.collapsed.add(name);
+            else state.collapsed.delete(name);
+            saveCollapsedGroups(state.collapsed);
+            return;
+        }
+
+        const pinBtn = target.closest('.item-pin-btn');
+        if (pinBtn && container.contains(pinBtn)) {
             event.stopPropagation();
-            onDelete(btn.getAttribute('data-id'));
-        });
+            state.callbacks.onPin?.(pinBtn.getAttribute('data-id'), pinBtn.dataset.pinned !== 'true');
+            return;
+        }
+
+        const renameBtn = target.closest('.item-rename-btn');
+        if (renameBtn && container.contains(renameBtn)) {
+            event.stopPropagation();
+            state.callbacks.onRename?.(renameBtn.getAttribute('data-id'));
+            return;
+        }
+
+        const deleteBtn = target.closest('.item-delete-btn');
+        if (deleteBtn && container.contains(deleteBtn)) {
+            event.stopPropagation();
+            state.callbacks.onDelete?.(deleteBtn.getAttribute('data-id'));
+            return;
+        }
+
+        const itemBtn = target.closest('.dir-item, .recent-item');
+        if (itemBtn && container.contains(itemBtn)) {
+            itemBtn.closest('.sidebar-item-wrapper')?.classList.remove('show-actions');
+            state.callbacks.onSelect?.(itemBtn.getAttribute('data-id'));
+        }
     });
 
-    container.querySelectorAll('.item-rename-btn').forEach(btn => {
-        btn.addEventListener('click', event => {
-            event.stopPropagation();
-            onRename(btn.getAttribute('data-id'));
-        });
-    });
-
-    container.querySelectorAll('.item-pin-btn').forEach(btn => {
-        btn.addEventListener('click', event => {
-            event.stopPropagation();
-            onPin(btn.getAttribute('data-id'), btn.dataset.pinned !== 'true');
-        });
-    });
+    return state;
 }
 
 export function renderSidebar(notepads, currentNotepadId, onSelect, onDelete, onRename, onPin, titleQuery = '') {
     const treeContainer = document.getElementById('directory-tree');
     if (!treeContainer) return;
 
+    const state = ensureContainerDelegation(treeContainer, { onSelect, onDelete, onRename, onPin });
     const query = String(titleQuery || '').trim().toLocaleLowerCase();
+    const todayStartMs = getTodayStartMs();
+    const listSig = buildListSignature(notepads);
+    state.currentNotepadId = currentNotepadId;
+
+    if (treeContainer.childElementCount > 0
+        && state.lastListSig === listSig
+        && state.lastQuery === query
+        && state.lastDayKey === todayStartMs
+        && state.lastSelectedId === currentNotepadId) {
+        return;
+    }
+
     const visibleNotepads = query
         ? notepads.filter(pad => String(pad?.name || '').toLocaleLowerCase().includes(query))
         : notepads;
@@ -187,12 +300,14 @@ export function renderSidebar(notepads, currentNotepadId, onSelect, onDelete, on
         .sort((a, b) => getPadTime(b) - getPadTime(a));
     const groups = new Map();
     sorted.forEach(pad => {
-        const key = formatDay(getPadTime(pad));
+        const key = formatDay(getPadTime(pad), todayStartMs);
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(pad);
     });
 
     const collapsed = getCollapsedGroups();
+    state.collapsed = collapsed;
+    state.lazyGroups = new Map();
     const autoExpandGroups = ['今天'];
     let html = '';
     if (pinned.length > 0) {
@@ -212,78 +327,119 @@ export function renderSidebar(notepads, currentNotepadId, onSelect, onDelete, on
         // Auto-expand if it's recent (last 3 days) OR contains active notepad.
         const isRecent = autoExpandGroups.includes(groupName);
         const isCollapsed = query ? false : (collapsed.has(groupName) || (!isRecent && !hasActive));
-        
+        if (isCollapsed) {
+            state.lazyGroups.set(groupName, pads);
+        }
+
         html += `<div class="dir-group ${isCollapsed ? 'is-collapsed' : ''}" data-group="${escapeHtml(groupName)}">
             <button class="dir-group-title" type="button" aria-expanded="${!isCollapsed}">
                 <span class="chevron">›</span>
                 <span>${escapeHtml(groupName)}</span>
                 <span class="dir-count">${pads.length}</span>
             </button>
-            <div class="dir-items">
-                ${pads.map(pad => renderNotepadItem(pad, currentNotepadId)).join('')}
+            <div class="dir-items"${isCollapsed ? ' data-lazy="true"' : ''}>
+                ${isCollapsed ? '' : pads.map(pad => renderNotepadItem(pad, currentNotepadId)).join('')}
             </div>
         </div>`;
     });
 
     treeContainer.innerHTML = html || `<div class="empty-state">${query ? '未找到匹配文章' : '还没有草稿'}</div>`;
-
-    treeContainer.querySelectorAll('.dir-group-title').forEach(title => {
-        title.addEventListener('click', () => {
-            const group = title.closest('.dir-group');
-            const name = group.dataset.group;
-            const nextCollapsed = !group.classList.contains('is-collapsed');
-            group.classList.toggle('is-collapsed', nextCollapsed);
-            title.setAttribute('aria-expanded', String(!nextCollapsed));
-            if (nextCollapsed) collapsed.add(name);
-            else collapsed.delete(name);
-            saveCollapsedGroups(collapsed);
-        });
-    });
-
-    bindItemActions(treeContainer, { onSelect, onDelete, onRename, onPin });
+    state.lastListSig = listSig;
+    state.lastQuery = query;
+    state.lastDayKey = todayStartMs;
+    state.lastSelectedId = currentNotepadId;
 }
 
 export function renderRecentFiles(currentNotepadId, notepads, onSelect, onDelete, onRename, onPin) {
     const containers = [
         document.getElementById('recent-files-panel')
     ].filter(c => c !== null);
-    
+
     if (containers.length === 0) return;
-    
-    const notepadIds = new Set(notepads.map(p => p.id));
+
+    const notepadById = new Map();
+    for (let i = 0; i < notepads.length; i += 1) {
+        const pad = notepads[i];
+        if (pad?.id) notepadById.set(pad.id, pad);
+    }
     let recents = readRecents();
-    
+
     // Filter out deleted files
     const originalLength = recents.length;
-    recents = recents.filter(p => notepadIds.has(p.id));
+    recents = recents.filter(p => notepadById.has(p.id));
     if (recents.length !== originalLength) {
-        localStorage.setItem(RECENTS_KEY, JSON.stringify(recents));
+        try {
+            localStorage.setItem(RECENTS_KEY, JSON.stringify(recents));
+        } catch {
+            // Ignore storage errors.
+        }
     }
 
-    const html = recents.length === 0 
-        ? '<div class="empty-state">暂无编辑记录</div>'
-        : `<div class="recent-stack">
-            ${recents.map(recent => {
-                const notepad = notepads.find(item => item.id === recent.id);
-                return renderNotepadItem({ ...notepad, updatedAt: recent.touchedAt || notepad.updatedAt }, currentNotepadId, 'recent-item');
-            }).join('')}
-        </div>`;
-    
+    const recentSig = recents.map(recent => {
+        const pad = notepadById.get(recent.id);
+        return `${recent.id}\x1f${recent.touchedAt || 0}\x1f${pad?.name || ''}\x1f${pad?.pinned ? 1 : 0}\x1f${pad?.updatedAt || 0}`;
+    }).join('\x1e');
+
+    let html = null;
     containers.forEach(container => {
+        const state = ensureContainerDelegation(container, { onSelect, onDelete, onRename, onPin });
+        state.currentNotepadId = currentNotepadId;
+        if (container.childElementCount > 0
+            && state.lastListSig === recentSig
+            && state.lastSelectedId === currentNotepadId) {
+            return;
+        }
+        if (html === null) {
+            html = recents.length === 0
+                ? '<div class="empty-state">暂无编辑记录</div>'
+                : `<div class="recent-stack">
+                    ${recents.map(recent => {
+                        const notepad = notepadById.get(recent.id);
+                        return renderNotepadItem({ ...notepad, updatedAt: recent.touchedAt || notepad.updatedAt }, currentNotepadId, 'recent-item');
+                    }).join('')}
+                </div>`;
+        }
         container.innerHTML = html;
-        bindItemActions(container, { onSelect, onDelete, onRename, onPin });
+        state.lastListSig = recentSig;
+        state.lastSelectedId = currentNotepadId;
     });
 }
 
 export function updateSidebarSelection(currentNotepadId) {
+    let matchedInTree = false;
+    const treeContainer = document.getElementById('directory-tree');
+    const treeState = treeContainer ? containerStates.get(treeContainer) : null;
+    if (treeState) {
+        treeState.currentNotepadId = currentNotepadId;
+    }
+
     document.querySelectorAll('.sidebar-item-wrapper').forEach(item => {
         const id = item.querySelector('.dir-item, .recent-item')?.getAttribute('data-id');
-        item.classList.toggle('active', id === currentNotepadId);
+        const isActive = id === currentNotepadId;
+        item.classList.toggle('active', isActive);
+        if (isActive && treeContainer && treeContainer.contains(item)) {
+            matchedInTree = true;
+        }
     });
+
+    if (treeState) {
+        if (matchedInTree) {
+            treeState.lastSelectedId = currentNotepadId;
+        } else {
+            treeState.lastSelectedId = null;
+        }
+    }
+
+    const recentPanel = document.getElementById('recent-files-panel');
+    const recentState = recentPanel ? containerStates.get(recentPanel) : null;
+    if (recentState) {
+        recentState.currentNotepadId = currentNotepadId;
+        recentState.lastSelectedId = currentNotepadId;
+    }
 }
 
 export function trackRecentFile(notepad) {
-    let recents = JSON.parse(localStorage.getItem(RECENTS_KEY) || '[]');
+    let recents = readRecents();
     recents = recents.filter(p => p.id !== notepad.id);
     recents.unshift({
         id: notepad.id,
@@ -291,5 +447,9 @@ export function trackRecentFile(notepad) {
         touchedAt: Date.now()
     });
     if (recents.length > MAX_RECENTS) recents = recents.slice(0, MAX_RECENTS);
-    localStorage.setItem(RECENTS_KEY, JSON.stringify(recents));
+    try {
+        localStorage.setItem(RECENTS_KEY, JSON.stringify(recents));
+    } catch {
+        // Ignore storage errors.
+    }
 }

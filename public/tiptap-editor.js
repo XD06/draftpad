@@ -2192,6 +2192,12 @@ export class HybridMarkdownEditor {
      */
     autosizeSourceTextarea(textarea = this.getSourceTextarea(), { preserveScrollTop = true } = {}) {
         if (!textarea) return;
+        if (this._sourceAutosizeRaf) {
+            if (typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(this._sourceAutosizeRaf);
+            }
+            this._sourceAutosizeRaf = null;
+        }
         const length = textarea.value.length;
         const width = textarea.clientWidth;
         const prevLength = textarea._lastAutosizeLength ?? -1;
@@ -2217,6 +2223,20 @@ export class HybridMarkdownEditor {
         if (scroller && savedScrollTop !== null && scroller.scrollTop !== savedScrollTop) {
             scroller.scrollTop = savedScrollTop;
         }
+    }
+
+    scheduleSourceTextareaAutosize(textarea = this.getSourceTextarea(), options = {}) {
+        if (!textarea) return;
+        if (typeof requestAnimationFrame !== 'function') {
+            this.autosizeSourceTextarea(textarea, options);
+            return;
+        }
+        if (this._sourceAutosizeRaf) return;
+        this._sourceAutosizeRaf = requestAnimationFrame(() => {
+            this._sourceAutosizeRaf = null;
+            if (!this.sourceMode) return;
+            this.autosizeSourceTextarea(textarea, options);
+        });
     }
 
     /**
@@ -2311,7 +2331,7 @@ export class HybridMarkdownEditor {
                 this.scroller.appendChild(textarea);
                 textarea.addEventListener('input', () => {
                     this.notifyEditorValueChanged(textarea.value);
-                    this.autosizeSourceTextarea(textarea);
+                    this.scheduleSourceTextareaAutosize(textarea);
                     this.trackSourceCaret(textarea);
                     if (!this._inSourceHistoryCommand) {
                         this._sourceUndoCount += 1;
@@ -2330,7 +2350,7 @@ export class HybridMarkdownEditor {
                 // 换宽会改折行数 → 内容高度变；不重新量的话底部会被裁掉一截。
                 this._sourceResizeHandler = () => {
                     if (!this.sourceMode) return;
-                    this.autosizeSourceTextarea();
+                    this.scheduleSourceTextareaAutosize();
                 };
                 window.addEventListener('resize', this._sourceResizeHandler);
                 // 键盘开/收（visualViewport resize）：浏览器对聚焦的「内容等高

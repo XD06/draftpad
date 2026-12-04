@@ -249,7 +249,10 @@ export class InstantDraftsManager {
         // refetch the local list stays stale until the user re-enters the tab.
         window.addEventListener('ws_connected', () => {
             this.retryOutbox();
-            if (this.isActive) this.refreshWindowDrafts();
+            if (!this.isActive) return;
+            if (this._isRefreshingWindowDrafts) return;
+            if (this._lastRemoteRefreshAt && (Date.now() - this._lastRemoteRefreshAt) < 2500) return;
+            this.refreshWindowDrafts();
         });
         // 分页预算来自真实纸高与真实换行，视口一变两者都会变：转屏 / 分屏 /
         // 桌面拖窗口都要重算，否则页里会留着上一尺寸的排版。拖边缘会连发几十个
@@ -1494,12 +1497,16 @@ pagerBox() {
             if (itemsChanged) this.invalidateLineMeasurements();
             this.render();
         }
+        this._isRefreshingWindowDrafts = true;
         try {
             const remote = await this.apiClient.list();
+            this._lastRemoteRefreshAt = Date.now();
             this.mergeRemoteItems(remote?.items);
             await this.retryOutbox();
         } catch (error) {
             console.info('Instant drafts are currently using local storage:', error?.message || error);
+        } finally {
+            this._isRefreshingWindowDrafts = false;
         }
     }
 
@@ -2076,8 +2083,8 @@ pagerBox() {
         }
         this._archiveClosing = true;
         const isBottomSheet = (window.innerWidth || 0) <= 640;
-        const easing = 'cubic-bezier(0.22, 1, 0.36, 1)';
-        const duration = 95;
+        const easing = 'cubic-bezier(0.32, 0.72, 0, 1)';
+        const duration = 210;
         const backdropAnim = this.archiveModal.animate(
             [{ opacity: 1 }, { opacity: 0 }],
             { duration, easing, fill: 'forwards' }
