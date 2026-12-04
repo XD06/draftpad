@@ -49,6 +49,8 @@ import {
     DumbPadMobileInputRuleSettler,
     DumbPadTaskItemInPlaceShortcut,
     DumbPadCodeBlockInputGuard,
+    DumbPadAutoLink,
+    isStrictHttpUrl,
 } from './managers/tiptap-extensions.js';
 import { TiptapSelectionMenu } from './managers/tiptap-selection-menu.js';
 import { TiptapSlashMenu } from './managers/tiptap-slash-menu.js';
@@ -337,15 +339,14 @@ export class HybridMarkdownEditor {
                     // 的 `underline blue` 也算成下划线，于是刷新后多出一条直线下划线，并且 `<u>`
                     // 被写回正文。这里关掉原版，只替换解析判定。
                     underline: false,
-                    // 关掉 Link 的 openOnClick。Tiptap 的链接点击处理（PM handleClick，
-                    // PluginKey handleClickLink）由 prosemirror-view 在 **mouseup** 里派发
-                    // （LeftMouseDown.up → handleSingleClick → someProp('handleClick')），
-                    // 永远早于任何 click 事件——DOM 层面（连捕获阶段都）拦不住它。开着的后果：
-                    // 编辑模式点附件 chip 会先 window.open('/api/assets/<id>/download', '_blank')
-                    // 直接下载，菜单随后才出现。裸 URL「编辑模式可点开」改由
-                    // tiptap-image-interactions.js 按旧 Vditor 基线自己实现；阅读模式一直是
-                    // 浏览器原生行为，不经过这里。
-                    link: { openOnClick: false },
+                    // 关掉 Link 的 openOnClick 与内置 linkifyjs autolink（后者会把邮箱和
+                    // 无协议文件名误识别为链接，又会漏掉 `(https://..., https://...)` 形态）。
+                    // 裸 HTTP(S) 链接的载入期/编辑期识别统一交给 DumbPadAutoLink。
+                    link: {
+                        openOnClick: false,
+                        autolink: false,
+                        shouldAutoLink: (url) => isStrictHttpUrl(url),
+                    },
                 }),
                 DrawMark,
                 // 下划线 mark 的解析判定由 DumbPadUnderline 收窄（tiptap-extensions.js）
@@ -413,6 +414,7 @@ export class HybridMarkdownEditor {
                 // 移动端不弹键盘。见 tiptap-pointer-focus.js
                 TiptapPointerFocusGuard,
                 DumbPadArticleFileLink,
+                DumbPadAutoLink,
                 TiptapArticleUploadProgress,
                 // 斜杠命令菜单（/time、/file，可经 registerSlashCommand 扩展）。
                 // 必须排在扩展列表末尾：PM 的 handleKeyDown 按插件注册的逆序咨询，
@@ -722,12 +724,25 @@ export class HybridMarkdownEditor {
                 restore: (key) => marks.annotation.create({ note: key }),
             },
             marks.draw && {
-                identity: (node) => (marks.draw.isInSet(node.marks) ? '' : null),
-                restore: () => marks.draw.create(),
+                identity: (node) => {
+                    const mark = marks.draw.isInSet(node.marks);
+                    if (!mark) return null;
+                    return `${String(mark.attrs?.color || '')}|${String(mark.attrs?.lineStyle || '')}`;
+                },
+                restore: (key) => {
+                    const [color, lineStyle] = String(key || '').split('|');
+                    const attrs = {};
+                    if (color) attrs.color = color;
+                    if (lineStyle) attrs.lineStyle = lineStyle;
+                    return marks.draw.create(attrs);
+                },
             },
             marks.mdHighlight && {
-                identity: (node) => (marks.mdHighlight.isInSet(node.marks) ? '' : null),
-                restore: () => marks.mdHighlight.create(),
+                identity: (node) => {
+                    const mark = marks.mdHighlight.isInSet(node.marks);
+                    return mark ? String(mark.attrs?.color || '') : null;
+                },
+                restore: (key) => marks.mdHighlight.create(key ? { color: key } : {}),
             },
         ].filter(Boolean);
         if (!groups.length) return;

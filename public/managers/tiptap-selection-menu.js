@@ -11,7 +11,14 @@
  */
 import { Extension, getMarkRange, PM } from './tiptap-runtime.js';
 import { buildUpdatedTimeMarker, parseTimeMarkerText } from './time-command.js';
-import { ANNOTATION_BADGE_SVG } from './tiptap-extensions.js';
+import {
+    ANNOTATION_BADGE_SVG,
+    DRAW_LINE_STYLES,
+    DRAW_MARK_COLORS,
+    HIGHLIGHT_MARK_COLORS,
+    normalizeDrawLineStyle,
+    normalizeMarkColor,
+} from './tiptap-extensions.js';
 import { createSelectionMenuIcon, ensureSelectionMenuSprite } from './selection-menu-icons.js';
 import {
     clearTouchPointerActivity,
@@ -130,6 +137,9 @@ class SelectionMenuView {
         this.annotationInputOpen = false;
         this.dragging = false;
         this.touchTap = null;
+        this.timeMarkerDrag = null;
+        this.timeMarkerDropCaret = null;
+        this.lastTimeMarkerDragAt = 0;
         this.lastTouchTapAt = 0;
         this.lastDownMeta = null;
         this.allowEditMarkedElement = null;
@@ -229,36 +239,57 @@ class SelectionMenuView {
             this.dragging = false;
         };
 
-        // 触屏点按捕获：时间标记与批注徽标不夺焦不弹键盘；已标记正文首次点按不夺焦、
-        // 同元素展开动作气泡时二次轻点标记 data-allow-edit-tap 允许落光标编辑。
+        this.handleEditorDragStart = (event) => {
+            if (!this.view.editable) return;
+            const marker = event.target?.closest?.('.md-time-marker');
+            if (marker && this.view.dom.contains(marker)) {
+                event.preventDefault();
+            }
+        };
+
+        // 触屏与桌面点按捕获：时间标记支持按住拖动换位与轻点弹菜单；批注徽标不夺焦不弹键盘；
+        // 已标记正文首次点按不夺焦、同元素展开动作气泡时二次轻点标记 data-allow-edit-tap 允许落光标编辑。
         this.handleEditorPointerDown = (event) => {
             this.lastDownMeta = {
                 x: Number(event.clientX || 0),
                 y: Number(event.clientY || 0),
                 time: Date.now(),
             };
+            const isMouse = event.pointerType === 'mouse' || !event.pointerType;
             if (event.pointerType === 'mouse') {
                 clearTouchPointerActivity();
                 this.clearAllowedEditMarked();
-                return;
+            } else if (event.pointerType) {
+                markTouchPointerActivity();
             }
-            if (!event.pointerType) return;
-            markTouchPointerActivity();
 
             const marker = event.target?.closest?.('.md-time-marker');
             if (marker && this.view.dom.contains(marker)) {
                 this.clearAllowedEditMarked();
-                event.preventDefault();
-                releaseEditorFocus(this.view);
-                this.touchTap = {
-                    kind: 'timeMarker',
+                if (!this.view.editable) return;
+                if (isMouse && event.button !== undefined && event.button !== 0) return;
+                if (!isMouse) {
+                    event.preventDefault();
+                    releaseEditorFocus(this.view);
+                }
+                this.timeMarkerDrag = {
                     element: marker,
                     pointerId: event.pointerId ?? 0,
+                    pointerType: event.pointerType || 'mouse',
                     startX: Number(event.clientX || 0),
                     startY: Number(event.clientY || 0),
+                    active: false,
+                    dropPos: null,
                 };
+                try {
+                    marker.setPointerCapture?.(event.pointerId);
+                } catch (_error) {
+                    // 合成事件或已失活指针忽略捕获失败
+                }
                 return;
             }
+
+            if (isMouse) return;
 
             const marked = event.target?.closest?.(MARKED_ELEMENT_SELECTOR);
             const badge = event.target?.closest?.('.annotation-badge');
@@ -293,7 +324,66 @@ class SelectionMenuView {
             this.clearAllowedEditMarked();
         };
 
+        this.handleEditorPointerMove = (event) => {
+            const drag = this.timeMarkerDrag;
+            if (!drag || drag.pointerId !== (event.pointerId ?? 0)) return;
+            const threshold = drag.pointerType === 'mouse' ? 6 : 8;
+            if (!drag.active) {
+                const moved = Math.hypot(
+                    Number(event.clientX || 0) - drag.startX,
+                    Number(event.clientY || 0) - drag.startY,
+                );
+                if (moved < threshold) return;
+                drag.active = true;
+                this.dragging = false;
+                this.hide();
+                this.hideMarkPopover();
+                this.hideTimeMarkerMenu();
+                drag.element.classList.add('is-dragging');
+                this.view.dom.classList.add('is-time-marker-drop-target');
+            }
+            if (!drag.element?.isConnected) {
+                this.cancelTimeMarkerDrag();
+                return;
+            }
+            event.preventDefault();
+            drag.dropPos = this.resolveTimeMarkerDropPos(Number(event.clientX || 0), Number(event.clientY || 0));
+            this.showTimeMarkerDropCaret(drag.dropPos);
+        };
+
         this.handleEditorPointerUp = (event) => {
+            const drag = this.timeMarkerDrag;
+            if (drag && drag.pointerId === (event.pointerId ?? 0)) {
+                this.timeMarkerDrag = null;
+                drag.element.classList.remove('is-dragging');
+                this.view.dom.classList.remove('is-time-marker-drop-target');
+                this.hideTimeMarkerDropCaret();
+                try {
+                    drag.element.releasePointerCapture?.(event.pointerId);
+                } catch (_error) {
+                    // 忽略释放失败
+                }
+                if (!drag.active) {
+                    if (event.type !== 'pointercancel' && drag.pointerType !== 'mouse') {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        this.lastTouchTapAt = Date.now();
+                        releaseEditorFocus(this.view);
+                        this.showTimeMarkerMenu(drag.element);
+                    }
+                    return;
+                }
+                event.preventDefault();
+                this.lastTimeMarkerDragAt = Date.now();
+                if (event.type !== 'pointercancel') {
+                    const dropPos = typeof drag.dropPos === 'number'
+                        ? drag.dropPos
+                        : this.resolveTimeMarkerDropPos(Number(event.clientX || 0), Number(event.clientY || 0));
+                    this.moveTimeMarkerToPos(drag.element, dropPos);
+                }
+                return;
+            }
+
             const tap = this.touchTap;
             if (!tap || tap.pointerId !== (event.pointerId ?? 0)) return;
             this.touchTap = null;
@@ -307,9 +397,7 @@ class SelectionMenuView {
             event.stopPropagation();
             this.lastTouchTapAt = Date.now();
             releaseEditorFocus(this.view);
-            if (tap.kind === 'timeMarker') {
-                this.showTimeMarkerMenu(tap.element);
-            } else if (tap.kind === 'badge') {
+            if (tap.kind === 'badge') {
                 this.showAnnotationContent(tap.element);
             }
         };
@@ -325,7 +413,7 @@ class SelectionMenuView {
             const recentlyTouchHandled = Date.now() - this.lastTouchTapAt < TOUCH_CLICK_GUARD_MS;
             const marker = event.target?.closest?.('.md-time-marker');
             if (marker && view.dom.contains(marker)) {
-                if (recentlyTouchHandled) return;
+                if (recentlyTouchHandled || (Date.now() - this.lastTimeMarkerDragAt < 250)) return;
                 if (isTouchInteraction(this.view, event)) {
                     releaseEditorFocus(this.view);
                 }
@@ -370,8 +458,10 @@ class SelectionMenuView {
         };
 
         view.dom.addEventListener('pointerdown', this.handleEditorPointerDown, true);
+        view.dom.addEventListener('pointermove', this.handleEditorPointerMove, true);
         view.dom.addEventListener('pointerup', this.handleEditorPointerUp, true);
         view.dom.addEventListener('pointercancel', this.handleEditorPointerUp, true);
+        view.dom.addEventListener('dragstart', this.handleEditorDragStart, true);
         view.dom.addEventListener('click', this.handleEditorClick);
         window.addEventListener('pointerup', this.handleWindowPointerUp, true);
         window.addEventListener('pointercancel', this.handleWindowPointerUp, true);
@@ -720,23 +810,38 @@ class SelectionMenuView {
             editBtn.type = 'button';
             editBtn.className = 'edit-btn';
             editBtn.textContent = '编辑';
-            editBtn.addEventListener('click', () => this.editAnnotationComment(element, comment));
+            editBtn.addEventListener('click', () => this.editAnnotationComment(this.popoverAnchor || element, comment));
             const cancelBtn = document.createElement('button');
             cancelBtn.type = 'button';
             cancelBtn.className = 'delete-btn';
             cancelBtn.textContent = '取消';
-            cancelBtn.addEventListener('click', () => this.removeMarked(element, 'annotation'));
+            cancelBtn.addEventListener('click', () => this.removeMarked(this.popoverAnchor || element, 'annotation'));
             actions.append(editBtn, cancelBtn);
+            this.popover.append(actions);
         } else {
+            this.popover.classList.add('has-color-palette');
+            const palette = this.buildMarkColorPalette(type, normalizeMarkColor(type, element.getAttribute('data-color')));
+            const divider = document.createElement('span');
+            divider.className = 'mark-popover-divider';
+            divider.setAttribute('aria-hidden', 'true');
             const cancelBtn = document.createElement('button');
             cancelBtn.type = 'button';
             cancelBtn.className = 'delete-btn';
             cancelBtn.textContent = type === 'highlight' ? '取消高亮' : '取消画线';
-            cancelBtn.addEventListener('click', () => this.removeMarked(element, type));
+            cancelBtn.addEventListener('click', () => this.removeMarked(this.popoverAnchor || element, type));
             actions.append(cancelBtn);
+            if (type === 'draw') {
+                this.popover.classList.add('has-line-styles');
+                const lineBar = this.buildDrawLineStylePicker(normalizeDrawLineStyle(element.getAttribute('data-line')));
+                const bottomRow = document.createElement('div');
+                bottomRow.className = 'mark-popover-bottom-row';
+                bottomRow.append(lineBar, divider, actions);
+                this.popover.append(palette, bottomRow);
+            } else {
+                this.popover.append(palette, divider, actions);
+            }
         }
 
-        this.popover.append(actions);
         this.placeFloatingElementSync(
             this.popover,
             'flex',
@@ -746,6 +851,195 @@ class SelectionMenuView {
         // 记下锚点元素：窗口尺寸/滚动变化时按它重算位置（元素被重绘掉就放弃）。
         this.popoverAnchor = element;
         this.installPopoverCloseHandler();
+    }
+
+    /** 构建高亮/划线的便携色板（第一枚为跟随主题默认，其余为单条独立覆盖色）。 */
+    buildMarkColorPalette(type, activeColor) {
+        const palette = document.createElement('div');
+        palette.className = `mark-popover-palette is-${type}`;
+        palette.setAttribute('role', 'group');
+        palette.setAttribute('aria-label', type === 'highlight' ? '选择高亮颜色' : '选择画线颜色');
+
+        const colors = type === 'highlight' ? HIGHLIGHT_MARK_COLORS : DRAW_MARK_COLORS;
+        const swatches = [];
+        const syncActive = (currentColor) => {
+            swatches.forEach(({ btn, id }) => {
+                const isActive = (id === null && !currentColor) || (id !== null && id === currentColor);
+                btn.classList.toggle('is-active', isActive);
+                btn.setAttribute('aria-pressed', String(isActive));
+            });
+        };
+
+        const makeSwatch = ({ id, label, swatchLight, swatchDark, isDefault = false }) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `mark-popover-swatch${isDefault ? ' is-theme-default' : ''}`;
+            btn.dataset.markColor = id || 'default';
+            btn.title = label;
+            btn.setAttribute('aria-label', label);
+            if (!isDefault) {
+                btn.style.setProperty('--swatch-light', swatchLight);
+                btn.style.setProperty('--swatch-dark', swatchDark);
+            }
+            const stopDown = (event) => {
+                if (event.type === 'pointerdown') {
+                    if (event.pointerType === 'mouse') clearTouchPointerActivity();
+                    else if (event.pointerType) markTouchPointerActivity();
+                }
+                event.preventDefault();
+                event.stopPropagation();
+            };
+            btn.addEventListener('pointerdown', stopDown);
+            btn.addEventListener('mousedown', stopDown);
+            btn.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (event.pointerType === 'mouse') clearTouchPointerActivity();
+                else if (event.pointerType) markTouchPointerActivity();
+                const updated = this.updateMarkColor(type, id);
+                if (updated) syncActive(id);
+            });
+            swatches.push({ btn, id });
+            return btn;
+        };
+
+        palette.appendChild(makeSwatch({
+            id: null,
+            label: '默认（跟随主题）',
+            isDefault: true,
+        }));
+        colors.forEach((item) => {
+            palette.appendChild(makeSwatch(item));
+        });
+        syncActive(activeColor);
+        return palette;
+    }
+
+    /** 构建划线样式选择条（实线/虚线/点线/波浪线，纯矢量线型图标，仅对 draw 展示）。 */
+    buildDrawLineStylePicker(activeLineStyle) {
+        const group = document.createElement('div');
+        group.className = 'mark-popover-line-styles';
+        group.setAttribute('role', 'group');
+        group.setAttribute('aria-label', '选择划线样式');
+
+        const LINE_SVGS = {
+            solid: '<svg viewBox="0 0 24 12" aria-hidden="true"><line x1="2" y1="6" x2="22" y2="6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
+            dashed: '<svg viewBox="0 0 24 12" aria-hidden="true"><line x1="2" y1="6" x2="22" y2="6" stroke="currentColor" stroke-width="2.2" stroke-dasharray="4.5 3.5" stroke-linecap="round"/></svg>',
+            dotted: '<svg viewBox="0 0 24 12" aria-hidden="true"><line x1="2.5" y1="6" x2="21.5" y2="6" stroke="currentColor" stroke-width="2.4" stroke-dasharray="0.5 4.2" stroke-linecap="round"/></svg>',
+            wavy: '<svg viewBox="0 0 24 12" aria-hidden="true"><path d="M2 6.5 Q4.5 2.5 7 6.5 T12 6.5 T17 6.5 T22 6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        };
+
+        const buttons = [];
+        const syncActive = (currentLine) => {
+            const effective = currentLine || 'solid';
+            buttons.forEach(({ btn, id }) => {
+                const isActive = id === effective;
+                btn.classList.toggle('is-active', isActive);
+                btn.setAttribute('aria-pressed', String(isActive));
+            });
+        };
+
+        DRAW_LINE_STYLES.forEach(({ id, label }) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'mark-popover-line-btn';
+            btn.dataset.drawLine = id;
+            btn.title = label;
+            btn.setAttribute('aria-label', label);
+            btn.innerHTML = LINE_SVGS[id] || '';
+            const stopDown = (event) => {
+                if (event.type === 'pointerdown') {
+                    if (event.pointerType === 'mouse') clearTouchPointerActivity();
+                    else if (event.pointerType) markTouchPointerActivity();
+                }
+                event.preventDefault();
+                event.stopPropagation();
+            };
+            btn.addEventListener('pointerdown', stopDown);
+            btn.addEventListener('mousedown', stopDown);
+            btn.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (event.pointerType === 'mouse') clearTouchPointerActivity();
+                else if (event.pointerType) markTouchPointerActivity();
+                const updated = this.updateDrawLineStyle(id);
+                if (updated) syncActive(id);
+            });
+            buttons.push({ btn, id });
+            group.appendChild(btn);
+        });
+
+        syncActive(activeLineStyle);
+        return group;
+    }
+
+    /** 刷新 popoverAnchor 至事务重绘后的最新 mark DOM 元素。 */
+    refreshMarkPopoverAnchor(range, type) {
+        const selector = type === 'highlight' ? 'mark.md-mark' : '[data-draw]';
+        try {
+            const probePos = Math.min(range.from + 1, this.view.state.doc.content.size);
+            const domAt = this.view.domAtPos(probePos);
+            const node = domAt?.node;
+            const host = node?.nodeType === 1 ? node : node?.parentElement;
+            const freshEl = host?.closest?.(selector);
+            if (freshEl && this.view.dom.contains(freshEl)) {
+                this.popoverAnchor = freshEl;
+                this.computePopoverCoords(freshEl);
+            }
+        } catch (_error) {
+            // 无布局环境静默忽略
+        }
+    }
+
+    /** 原地更新当前高亮/划线 mark 的独立颜色（走框架事务，可撤销、保留已有划线样式）。 */
+    updateMarkColor(type, colorId) {
+        const element = this.popoverAnchor;
+        if (!element) return false;
+        const range = this.posRangeForElement(element);
+        if (!range) return false;
+        const schema = this.view.state.schema;
+        const markType = type === 'highlight' ? schema.marks.mdHighlight : schema.marks.draw;
+        if (!markType) return false;
+        const nextColor = normalizeMarkColor(type, colorId);
+        const attrs = {};
+        if (nextColor) attrs.color = nextColor;
+        if (type === 'draw') {
+            const currentLine = normalizeDrawLineStyle(element.getAttribute('data-line'));
+            if (currentLine) attrs.lineStyle = currentLine;
+        }
+        const nextMark = markType.create(attrs);
+        preserveViewportScroll(this.view, () => {
+            const tr = this.view.state.tr;
+            tr.removeMark(range.from, range.to, markType);
+            tr.addMark(range.from, range.to, nextMark);
+            this.view.dispatch(tr);
+        });
+        this.refreshMarkPopoverAnchor(range, type);
+        return true;
+    }
+
+    /** 原地更新当前划线 mark 的线型（走框架事务，可撤销、保留已有独立颜色）。 */
+    updateDrawLineStyle(lineStyleId) {
+        const element = this.popoverAnchor;
+        if (!element) return false;
+        const range = this.posRangeForElement(element);
+        if (!range) return false;
+        const markType = this.view.state.schema.marks.draw;
+        if (!markType) return false;
+        const nextLine = normalizeDrawLineStyle(lineStyleId);
+        const currentColor = normalizeMarkColor('draw', element.getAttribute('data-color'));
+        const attrs = {};
+        if (currentColor) attrs.color = currentColor;
+        if (nextLine) attrs.lineStyle = nextLine;
+        const nextMark = markType.create(attrs);
+        preserveViewportScroll(this.view, () => {
+            const tr = this.view.state.tr;
+            tr.removeMark(range.from, range.to, markType);
+            tr.addMark(range.from, range.to, nextMark);
+            this.view.dispatch(tr);
+        });
+        this.refreshMarkPopoverAnchor(range, 'draw');
+        return true;
     }
 
     /**
@@ -1114,6 +1408,98 @@ class SelectionMenuView {
         this.activeTimeMarkerElement = null;
     }
 
+    /** 指针坐标 → 合法行内落点（跳过代码块等非行内容器）。 */
+    resolveTimeMarkerDropPos(clientX, clientY) {
+        if (!this.view || typeof this.view.posAtCoords !== 'function') return null;
+        let hit = null;
+        try {
+            hit = this.view.posAtCoords({ left: clientX, top: clientY });
+        } catch (_error) {
+            return null;
+        }
+        if (!hit || typeof hit.pos !== 'number') return null;
+        const doc = this.view.state.doc;
+        const clamped = Math.max(0, Math.min(hit.pos, doc.content.size));
+        const $pos = doc.resolve(clamped);
+        if ($pos.parent.inlineContent && !$pos.parent.type.spec.code) {
+            return clamped;
+        }
+        return null;
+    }
+
+    ensureTimeMarkerDropCaret() {
+        if (!this.timeMarkerDropCaret) {
+            const caret = document.createElement('div');
+            caret.className = 'time-marker-drop-caret';
+            caret.setAttribute('aria-hidden', 'true');
+            caret.hidden = true;
+            document.body.appendChild(caret);
+            this.timeMarkerDropCaret = caret;
+        }
+        return this.timeMarkerDropCaret;
+    }
+
+    showTimeMarkerDropCaret(dropPos) {
+        if (typeof dropPos !== 'number') {
+            this.hideTimeMarkerDropCaret();
+            return;
+        }
+        let coords = null;
+        try {
+            coords = this.view.coordsAtPos(dropPos);
+        } catch (_error) {
+            coords = null;
+        }
+        if (!coords) {
+            this.hideTimeMarkerDropCaret();
+            return;
+        }
+        const caret = this.ensureTimeMarkerDropCaret();
+        const height = Math.max(16, Math.round((coords.bottom || 0) - (coords.top || 0)));
+        caret.style.left = `${Math.round(coords.left || 0)}px`;
+        caret.style.top = `${Math.round(coords.top || 0)}px`;
+        caret.style.height = `${height}px`;
+        caret.hidden = false;
+    }
+
+    hideTimeMarkerDropCaret() {
+        if (this.timeMarkerDropCaret) this.timeMarkerDropCaret.hidden = true;
+    }
+
+    cancelTimeMarkerDrag() {
+        const drag = this.timeMarkerDrag;
+        if (!drag) return;
+        this.timeMarkerDrag = null;
+        drag.element?.classList?.remove('is-dragging');
+        this.view.dom.classList.remove('is-time-marker-drop-target');
+        this.hideTimeMarkerDropCaret();
+    }
+
+    /** 将时间标记原子节点拖动到新行内位置（单个可撤销框架事务）。 */
+    moveTimeMarkerToPos(element, dropPos) {
+        if (typeof dropPos !== 'number') return false;
+        const range = this.timeMarkerRangeForElement(element);
+        if (!range) return false;
+        const from = range.pos;
+        const to = from + range.node.nodeSize;
+        if (dropPos >= from && dropPos <= to) return false;
+        const doc = this.view.state.doc;
+        if (dropPos < 0 || dropPos > doc.content.size) return false;
+        const $target = doc.resolve(dropPos);
+        if (!$target.parent.inlineContent || $target.parent.type.spec.code) return false;
+
+        preserveViewportScroll(this.view, () => {
+            const tr = this.view.state.tr.delete(from, to);
+            const mappedPos = tr.mapping.map(dropPos);
+            tr.insert(mappedPos, range.node);
+            tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(mappedPos + range.node.nodeSize, tr.doc.content.size))));
+            const hasLayout = typeof document.createRange?.().getClientRects === 'function';
+            this.view.dispatch(hasLayout ? tr.scrollIntoView() : tr);
+        });
+        settleEditorFocusAfterAction(this.view, { keepFocusOnDesktop: true, clearDomSelection: true });
+        return true;
+    }
+
     /** 定位时间标记节点：posAtDOM 后按 nodeAfter/nodeBefore 兜底解析。 */
     timeMarkerRangeForElement(element) {
         try {
@@ -1373,13 +1759,17 @@ class SelectionMenuView {
         document.removeEventListener('pointerup', this.handleDocumentPointerUp);
         document.removeEventListener('pointercancel', this.handleDocumentPointerUp);
         document.removeEventListener('selectionchange', this.handleDocumentSelectionChange);
+        this.cancelTimeMarkerDrag();
         this.view.dom.removeEventListener('blur', this.handleBlur, true);
         this.view.dom.removeEventListener('pointerdown', this.handleEditorPointerDown, true);
+        this.view.dom.removeEventListener('pointermove', this.handleEditorPointerMove, true);
         this.view.dom.removeEventListener('pointerup', this.handleEditorPointerUp, true);
         this.view.dom.removeEventListener('pointercancel', this.handleEditorPointerUp, true);
+        this.view.dom.removeEventListener('dragstart', this.handleEditorDragStart, true);
         this.view.dom.removeEventListener('click', this.handleEditorClick);
         this.root.remove();
         this.popover.remove();
         this.timeMarkerMenu?.remove();
+        this.timeMarkerDropCaret?.remove();
     }
 }

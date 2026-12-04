@@ -26,6 +26,48 @@ export const ANNOTATION_SPAN_STYLE = 'text-decoration:underline wavy #e74c3c;tex
 export const DRAW_SPAN_STYLE = 'text-decoration:underline blue;text-decoration-thickness:2px;';
 export const NOTE_LABEL_STYLE = 'color:#e74c3c;font-size:0.65em;margin-left:2px;';
 
+/** 单条高亮/划线可选色板（未选时 data-color 为空，跟随主题外观设置中的默认色）。 */
+export const HIGHLIGHT_MARK_COLORS = Object.freeze([
+    Object.freeze({ id: 'amber', label: '琥珀黄', swatchLight: '#FDE68A', swatchDark: '#B48A16' }),
+    Object.freeze({ id: 'mint', label: '薄荷绿', swatchLight: '#A7F3D0', swatchDark: '#2A7B5C' }),
+    Object.freeze({ id: 'sky', label: '冰川蓝', swatchLight: '#BAE6FD', swatchDark: '#256B8E' }),
+    Object.freeze({ id: 'lavender', label: '浅雾紫', swatchLight: '#DDD6FE', swatchDark: '#5D479C' }),
+    Object.freeze({ id: 'peach', label: '珊瑚粉', swatchLight: '#FECDD3', swatchDark: '#8C3B4C' }),
+]);
+
+export const DRAW_MARK_COLORS = Object.freeze([
+    Object.freeze({ id: 'blue', label: '静谧蓝', swatchLight: '#2563EB', swatchDark: '#60A5FA' }),
+    Object.freeze({ id: 'teal', label: '青瓷绿', swatchLight: '#0D9488', swatchDark: '#2DD4BF' }),
+    Object.freeze({ id: 'amber', label: '琥珀棕', swatchLight: '#D97706', swatchDark: '#FBBF24' }),
+    Object.freeze({ id: 'rose', label: '玫红', swatchLight: '#E11D48', swatchDark: '#FB7185' }),
+    Object.freeze({ id: 'purple', label: '石楠紫', swatchLight: '#7C3AED', swatchDark: '#A78BFA' }),
+]);
+
+export const DRAW_LINE_STYLES = Object.freeze([
+    Object.freeze({ id: 'solid', label: '实线' }),
+    Object.freeze({ id: 'dashed', label: '虚线' }),
+    Object.freeze({ id: 'dotted', label: '点线' }),
+    Object.freeze({ id: 'wavy', label: '波浪线' }),
+]);
+
+const HIGHLIGHT_COLOR_IDS = new Set(HIGHLIGHT_MARK_COLORS.map((item) => item.id));
+const DRAW_COLOR_IDS = new Set(DRAW_MARK_COLORS.map((item) => item.id));
+const DRAW_LINE_STYLE_IDS = new Set(['dashed', 'dotted', 'wavy']);
+
+export function normalizeMarkColor(kind, value) {
+    const key = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    if (!key || key === 'default') return null;
+    if (kind === 'draw') return DRAW_COLOR_IDS.has(key) ? key : null;
+    if (kind === 'highlight' || kind === 'mdHighlight') return HIGHLIGHT_COLOR_IDS.has(key) ? key : null;
+    return null;
+}
+
+export function normalizeDrawLineStyle(value) {
+    const key = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    if (!key || key === 'solid' || key === 'default') return null;
+    return DRAW_LINE_STYLE_IDS.has(key) ? key : null;
+}
+
 export const TIME_KIND_LABELS = {
     create: '创建',
     update: '更新',
@@ -316,19 +358,45 @@ export const DrawMark = Mark.create({
      */
     priority: 1090,
 
+    addAttributes() {
+        return {
+            color: {
+                default: null,
+                parseHTML: (element) => normalizeMarkColor('draw', element.getAttribute('data-color')),
+            },
+            lineStyle: {
+                default: null,
+                parseHTML: (element) => normalizeDrawLineStyle(element.getAttribute('data-line')),
+            },
+        };
+    },
+
     parseHTML() {
         return [{ tag: 'span[data-draw]' }];
     },
 
-    renderHTML() {
-        return ['span', { 'data-draw': 'true', style: DRAW_SPAN_STYLE }, 0];
+    renderHTML({ mark }) {
+        const attrs = { 'data-draw': 'true', style: DRAW_SPAN_STYLE };
+        const color = normalizeMarkColor('draw', mark?.attrs?.color);
+        const lineStyle = normalizeDrawLineStyle(mark?.attrs?.lineStyle);
+        if (color) attrs['data-color'] = color;
+        if (lineStyle) attrs['data-line'] = lineStyle;
+        return ['span', attrs, 0];
     },
 
     addStorage() {
         return {
             markdown: {
                 serialize: {
-                    open: `<span data-draw style="${DRAW_SPAN_STYLE}">`,
+                    open: (_state, mark) => {
+                        const color = normalizeMarkColor('draw', mark?.attrs?.color);
+                        const lineStyle = normalizeDrawLineStyle(mark?.attrs?.lineStyle);
+                        const extra = [
+                            color ? ` data-color="${color}"` : '',
+                            lineStyle ? ` data-line="${lineStyle}"` : '',
+                        ].join('');
+                        return `<span data-draw${extra} style="${DRAW_SPAN_STYLE}">`;
+                    },
                     close: '</span>',
                     mixable: false,
                     expelEnclosingWhitespace: true,
@@ -423,19 +491,34 @@ export const MdHighlight = Mark.create({
      */
     priority: 1080,
 
+    addAttributes() {
+        return {
+            color: {
+                default: null,
+                parseHTML: (element) => normalizeMarkColor('highlight', element.getAttribute('data-color')),
+            },
+        };
+    },
+
     parseHTML() {
         return [{ tag: 'mark' }];
     },
 
-    renderHTML() {
-        return ['mark', { class: 'md-mark' }, 0];
+    renderHTML({ mark }) {
+        const attrs = { class: 'md-mark' };
+        const color = normalizeMarkColor('highlight', mark?.attrs?.color);
+        if (color) attrs['data-color'] = color;
+        return ['mark', attrs, 0];
     },
 
     addStorage() {
         return {
             markdown: {
                 serialize: {
-                    open: '<mark>',
+                    open: (_state, mark) => {
+                        const color = normalizeMarkColor('highlight', mark?.attrs?.color);
+                        return color ? `<mark data-color="${color}">` : '<mark>';
+                    },
                     close: '</mark>',
                     mixable: true,
                 },
@@ -453,7 +536,9 @@ export const TimeMarkerNode = Node.create({
     inline: true,
     atom: true,
     group: 'inline',
-    draggable: true,
+    // 拖拽换位统一走指针事务（见 tiptap-selection-menu.js），关闭 HTML5 原生拖拽，
+    // 避免与 TiptapPointerFocusGuard 的 mousedown.preventDefault 及触屏冲突。
+    draggable: false,
 
     addAttributes() {
         return {
@@ -476,6 +561,7 @@ export const TimeMarkerNode = Node.create({
         return ['span', {
             class: `md-time-marker is-${kind} is-level-${level}`,
             'data-time-marker': 'true',
+            'data-time-draggable': 'true',
             'data-time-kind': kind,
             'data-time-level': String(level),
             'data-time-source': node.attrs.source,
@@ -2374,6 +2460,25 @@ export const DumbPadTaskItemInPlaceShortcut = Extension.create({
 export const DumbPadCodeBlockInputGuard = Extension.create({
     name: 'dumbpadCodeBlockInputGuard',
 
+    // 高于 StarterKit 默认 priority(100)：确保代码块内 Mod-a 抢在全局 selectAll 之前命中。
+    priority: 1000,
+
+    addKeyboardShortcuts() {
+        const selectCurrentCodeBlock = () => {
+            const { state, view } = this.editor;
+            const { $from, $to } = state.selection;
+            if ($from.parent.type.name !== 'codeBlock' || !$from.sameParent($to)) return false;
+            const blockStart = $from.start();
+            const blockEnd = blockStart + $from.parent.content.size;
+            view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, blockStart, blockEnd)));
+            return true;
+        };
+        return {
+            'Mod-a': selectCurrentCodeBlock,
+            'Mod-A': selectCurrentCodeBlock,
+        };
+    },
+
     addProseMirrorPlugins() {
         const editor = this.editor;
 
@@ -2386,8 +2491,8 @@ export const DumbPadCodeBlockInputGuard = Extension.create({
             }
         };
 
-        const getCodeBlockContext = (view) => {
-            if (!view?.editable) return null;
+        const getCodeBlockSelection = (view, { requireEditable = true } = {}) => {
+            if (requireEditable && !view?.editable) return null;
             const { selection } = view.state;
             const { $from, $to } = selection;
             if ($from.parent.type.name !== 'codeBlock' || !$from.sameParent($to)) return null;
@@ -2399,6 +2504,8 @@ export const DumbPadCodeBlockInputGuard = Extension.create({
                 blockEnd: blockStart + $from.parent.content.size,
             };
         };
+
+        const getCodeBlockContext = (view) => getCodeBlockSelection(view, { requireEditable: true });
 
         const resolveTargetRange = (view, event, context) => {
             const targetRange = typeof event?.getTargetRanges === 'function' ? event.getTargetRanges()[0] : null;
@@ -2447,6 +2554,21 @@ export const DumbPadCodeBlockInputGuard = Extension.create({
             new Plugin({
                 key: new PluginKey('dumbpadCodeBlockInputGuard'),
                 props: {
+                    handleKeyDown: (view, event) => {
+                        if (!event || event.isComposing || event.altKey || event.shiftKey) return false;
+                        const isMod = Boolean(event.ctrlKey || event.metaKey);
+                        if (isMod && String(event.key || '').toLowerCase() === 'a') {
+                            const context = getCodeBlockSelection(view, { requireEditable: false });
+                            if (!context) return false;
+                            event.preventDefault?.();
+                            const tr = view.state.tr.setSelection(
+                                TextSelection.create(view.state.doc, context.blockStart, context.blockEnd)
+                            );
+                            view.dispatch(tr);
+                            return true;
+                        }
+                        return false;
+                    },
                     handleDOMEvents: {
                         beforeinput: (view, event) => {
                             if (!view?.editable || event?.defaultPrevented) return false;
@@ -2471,9 +2593,11 @@ export const DumbPadCodeBlockInputGuard = Extension.create({
                             }
 
                             if (inputType === 'insertFromPaste') {
-                                const raw = event.dataTransfer?.getData?.('text/plain')
+                                const plain = event.dataTransfer?.getData?.('text/plain')
                                     || event.dataTransfer?.getData?.('Text')
                                     || (typeof event.data === 'string' ? event.data : '');
+                                const html = plain ? '' : (event.dataTransfer?.getData?.('text/html') || '');
+                                const raw = plain || extractClipboardHtmlText(html);
                                 if (!raw) return false;
                                 flushPendingDOM(view);
                                 const context = getCodeBlockContext(view);
@@ -2493,14 +2617,34 @@ export const DumbPadCodeBlockInputGuard = Extension.create({
                             }
                             return false;
                         },
+                        copy: (view, event) => {
+                            const context = getCodeBlockSelection(view, { requireEditable: false });
+                            if (!context || context.selection.empty || !event?.clipboardData) return false;
+                            const codeText = view.state.doc.textBetween(context.selection.from, context.selection.to, '\n');
+                            event.clipboardData.setData('text/plain', codeText);
+                            event.preventDefault?.();
+                            return true;
+                        },
+                        cut: (view, event) => {
+                            const context = getCodeBlockContext(view);
+                            if (!context || context.selection.empty || !event?.clipboardData) return false;
+                            const codeText = view.state.doc.textBetween(context.selection.from, context.selection.to, '\n');
+                            event.clipboardData.setData('text/plain', codeText);
+                            event.preventDefault?.();
+                            const tr = view.state.tr.delete(context.selection.from, context.selection.to);
+                            const hasLayout = typeof document.createRange?.().getClientRects === 'function';
+                            view.dispatch(hasLayout ? tr.scrollIntoView() : tr);
+                            return true;
+                        },
                         paste: (view, event) => {
                             const context = getCodeBlockContext(view);
                             if (!context) return false;
                             const clipboardData = event?.clipboardData;
                             if (!clipboardData) return false;
+                            // 代码块内始终按纯代码文本粘贴：绕开 tiptap-markdown 的 Markdown 解析
+                            // 与浏览器 HTML 富文本解析，防止 # / ** / - / <div> / 空行被误解析或吃掉。
                             const plain = clipboardData.getData('text/plain') || clipboardData.getData('Text') || '';
                             const html = clipboardData.getData('text/html') || '';
-                            if (!view.composing && (plain || !html)) return false;
                             const extracted = plain || extractClipboardHtmlText(html);
                             if (!extracted && plain === '' && !html) return false;
                             event.preventDefault?.();
@@ -3065,6 +3209,268 @@ export const HeadingAlignControl = Extension.create({
             new Plugin({
                 key: headingAlignControlPluginKey,
                 view: (view) => new HeadingAlignControlView(view, editor),
+            }),
+        ];
+    },
+});
+
+/* ============================================================================
+ * 严格 HTTP(S) 链接识别（DumbPadAutoLink）：
+ * 1) 替代 @tiptap/extension-link 默认的 linkifyjs 自动识别：
+ *    - linkifyjs 会把邮箱（xxt221673@gmail.com、easonding134@gmail.com------）
+ *      和无协议域名/文件名（README.md、app.js、1.com）误识别为链接；
+ *    - linkifyjs 的 isValidLinkStructure 仅接受单个词或完整 ()/[] 包裹，
+ *      导致 `(https://a.com, https://b.com)`、中文紧邻 `参考https://a.com，` 全部漏识别。
+ * 2) 只自动识别带明确 http:// 或 https:// 协议且主机合法的网址；
+ *    载入期同时自愈已被旧 bug 自动链接成 mailto: 的裸邮箱（保留用户手写自定义文案的 mailto:）。
+ * ============================================================================ */
+
+const HTTP_URL_CANDIDATE_RE = /https?:\/\/[^\s<>"'`\u3000-\u303F\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF65\u2018-\u201F\u4E00-\u9FFF\u3400-\u4DBF]+/gi;
+const URL_TRAILING_PUNCT_RE = /[,.;:!?'"~*_]+$/;
+const URL_VALID_HOST_RE = /^(?:localhost|\[[0-9a-f:.]+\]|\d{1,3}(?:\.\d{1,3}){3}|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})$/i;
+
+function trimUnbalancedClosers(raw) {
+    let url = String(raw || '');
+    const pairs = [
+        ['(', ')'],
+        ['[', ']'],
+        ['{', '}'],
+    ];
+    let changed = true;
+    while (changed && url.length > 0) {
+        changed = false;
+        const stripped = url.replace(URL_TRAILING_PUNCT_RE, '');
+        if (stripped !== url) {
+            url = stripped;
+            changed = true;
+        }
+        for (const [open, close] of pairs) {
+            while (url.endsWith(close)) {
+                let openCount = 0;
+                let closeCount = 0;
+                for (let i = 0; i < url.length; i += 1) {
+                    if (url[i] === open) openCount += 1;
+                    else if (url[i] === close) closeCount += 1;
+                }
+                if (closeCount > openCount) {
+                    url = url.slice(0, -1);
+                    changed = true;
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+    return url;
+}
+
+/** 严格判断字符串是否为可自动链接的 HTTP(S) URL（拒绝邮箱、无协议域名/文件名）。 */
+export function isStrictHttpUrl(raw) {
+    const value = String(raw || '').trim();
+    if (!/^https?:\/\//i.test(value)) return false;
+    if (/[\s<>"'`]/.test(value)) return false;
+    try {
+        const parsed = new URL(value);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+        const host = parsed.hostname || '';
+        if (!host) return false;
+        return URL_VALID_HOST_RE.test(host);
+    } catch (_error) {
+        return false;
+    }
+}
+
+/** 在一段纯文本中提取所有合法的裸 HTTP(S) 链接区间（兼容括号/逗号/中文标点邻接）。 */
+export function findHttpUrlsInText(text, { skipMarkdownLinkSyntax = false } = {}) {
+    const source = String(text || '');
+    if (!source || (!source.includes('http://') && !source.includes('https://') && !/https?:\/\//i.test(source))) {
+        return [];
+    }
+    const matches = [];
+    HTTP_URL_CANDIDATE_RE.lastIndex = 0;
+    let match;
+    while ((match = HTTP_URL_CANDIDATE_RE.exec(source))) {
+        const start = match.index;
+        if (skipMarkdownLinkSyntax && start >= 2 && source.slice(start - 2, start) === '](') {
+            continue;
+        }
+        const trimmed = trimUnbalancedClosers(match[0]);
+        if (!trimmed || !isStrictHttpUrl(trimmed)) continue;
+        matches.push({
+            start,
+            end: start + trimmed.length,
+            href: trimmed,
+            text: trimmed,
+        });
+    }
+    return matches;
+}
+
+/** 解包旧 autolink 误生成的裸邮箱 mailto: 链接（自定义文案如 [联系我](mailto:...) 保留）。 */
+export function unwrapAutoLinkedEmailAnchors(element) {
+    if (!element?.querySelectorAll) return element;
+    element.querySelectorAll('a[href]').forEach((anchor) => {
+        const href = String(anchor.getAttribute('href') || '').trim();
+        if (!/^mailto:/i.test(href)) return;
+        const targetAddr = href.slice(7).split('?')[0].trim().toLowerCase();
+        const label = String(anchor.textContent || '').trim().toLowerCase();
+        if (!targetAddr || !label) return;
+        if (label === targetAddr || label.startsWith(`${targetAddr}-`) || targetAddr.startsWith(label)) {
+            const fragment = anchor.ownerDocument.createDocumentFragment();
+            while (anchor.firstChild) fragment.appendChild(anchor.firstChild);
+            anchor.replaceWith(fragment);
+        }
+    });
+    return element;
+}
+
+/** 解析期补全裸 HTTP(S) 链接（跳过已有 <a>、代码块、行内代码、时间标记）。 */
+export function linkifyBareHttpUrlsInDom(element) {
+    if (!element?.ownerDocument) return element;
+    const doc = element.ownerDocument;
+    const walker = doc.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const targets = [];
+    let textNode = walker.nextNode();
+    while (textNode) {
+        const value = textNode.nodeValue || '';
+        if ((value.includes('://'))
+            && !textNode.parentElement?.closest?.('a, pre, code, [data-time-marker]')) {
+            targets.push(textNode);
+        }
+        textNode = walker.nextNode();
+    }
+    for (const node of targets) {
+        const value = node.nodeValue || '';
+        const urls = findHttpUrlsInText(value);
+        if (!urls.length) continue;
+        const fragment = doc.createDocumentFragment();
+        let cursor = 0;
+        for (const item of urls) {
+            if (item.start > cursor) {
+                fragment.appendChild(doc.createTextNode(value.slice(cursor, item.start)));
+            }
+            const a = doc.createElement('a');
+            a.setAttribute('href', item.href);
+            a.textContent = item.text;
+            fragment.appendChild(a);
+            cursor = item.end;
+        }
+        if (cursor < value.length) {
+            fragment.appendChild(doc.createTextNode(value.slice(cursor)));
+        }
+        node.parentNode?.replaceChild(fragment, node);
+    }
+    return element;
+}
+
+export const dumbpadAutoLinkPluginKey = new PluginKey('dumbpadAutoLink');
+
+export const DumbPadAutoLink = Extension.create({
+    name: 'dumbpadAutoLink',
+
+    addStorage() {
+        return {
+            markdown: {
+                parse: {
+                    updateDOM: (element) => {
+                        unwrapAutoLinkedEmailAnchors(element);
+                        linkifyBareHttpUrlsInDom(element);
+                    },
+                },
+            },
+        };
+    },
+
+    addProseMirrorPlugins() {
+        return [
+            new Plugin({
+                key: dumbpadAutoLinkPluginKey,
+                appendTransaction(transactions, oldState, newState) {
+                    const docChanged = transactions.some((tr) => tr.docChanged) && !oldState.doc.eq(newState.doc);
+                    if (!docChanged) return null;
+                    const skip = transactions.some((tr) => (
+                        tr.getMeta('preventAutolink')
+                        || tr.getMeta('dumbpadNormalize')
+                        || tr.getMeta('dumbpadRemotePatch')
+                        || tr.getMeta('addToHistory') === false
+                    ));
+                    if (skip) return null;
+
+                    const linkType = newState.schema.marks.link;
+                    const codeType = newState.schema.marks.code;
+                    if (!linkType) return null;
+
+                    const isPaste = transactions.some((tr) => tr.getMeta('paste') || tr.getMeta('uiEvent') === 'paste');
+                    const caretPos = newState.selection.empty ? newState.selection.from : null;
+
+                    // 收集被本次事务触及的文本块，避免全量扫描长文。
+                    const touchedBlockPositions = new Set();
+                    for (const tr of transactions) {
+                        if (!tr.docChanged) continue;
+                        tr.steps.forEach((step) => {
+                            step.getMap().forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+                                const clampedFrom = Math.max(0, Math.min(newStart, newState.doc.content.size));
+                                const clampedTo = Math.max(clampedFrom, Math.min(newEnd, newState.doc.content.size));
+                                newState.doc.nodesBetween(clampedFrom, clampedTo, (node, pos) => {
+                                    if (node.isTextblock && !node.type.spec.code) {
+                                        touchedBlockPositions.add(pos);
+                                        return false;
+                                    }
+                                    return true;
+                                });
+                            });
+                        });
+                    }
+                    if (!touchedBlockPositions.size) return null;
+
+                    const tr = newState.tr;
+                    let modified = false;
+
+                    for (const blockPos of touchedBlockPositions) {
+                        const block = newState.doc.nodeAt(blockPos);
+                        if (!block || !block.isTextblock || block.type.spec.code) continue;
+
+                        // 按不含 link/code mark 的连续文本段分段扫描，保证位置与非文本原子节点（如 <br>/timeMarker）完全精确。
+                        const runs = [];
+                        let currentRun = null;
+                        let childPos = blockPos + 1;
+                        block.forEach((child) => {
+                            const isPlainText = child.isText
+                                && !linkType.isInSet(child.marks)
+                                && !(codeType && codeType.isInSet(child.marks));
+                            if (isPlainText) {
+                                if (!currentRun) {
+                                    currentRun = { from: childPos, text: child.text || '' };
+                                    runs.push(currentRun);
+                                } else {
+                                    currentRun.text += child.text || '';
+                                }
+                            } else {
+                                currentRun = null;
+                            }
+                            childPos += child.nodeSize;
+                        });
+
+                        for (const run of runs) {
+                            const matches = findHttpUrlsInText(run.text, { skipMarkdownLinkSyntax: true });
+                            for (const item of matches) {
+                                const from = run.from + item.start;
+                                const to = run.from + item.end;
+                                // 正在手打网址末尾且后面还没落分隔符时暂不提前转链接，避免打一半被锁定；
+                                // 一旦输入空格/标点/括号/回车或粘贴，立即自动成链。
+                                if (!isPaste && caretPos !== null && caretPos === to && item.end === run.text.length) {
+                                    continue;
+                                }
+                                tr.addMark(from, to, linkType.create({ href: item.href }));
+                                modified = true;
+                            }
+                        }
+                    }
+
+                    if (!modified) return null;
+                    tr.setMeta('preventAutolink', true);
+                    return tr;
+                },
             }),
         ];
     },

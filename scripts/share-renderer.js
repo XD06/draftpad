@@ -211,7 +211,7 @@ function tokenizeDumbPadMarks(markdown, nonce) {
     replaceMark(/<mark\s+note=(?:"([^"]+)"|'([^']+)')>([\s\S]+?)<\/mark>/gi, 'annotation_attr', 3);
     replaceMark(/==([^\n=]+?)==\{(?:用户批注:\s*)?([^}]*)\}/g, 'annotation_legacy', 2);
     replaceMark(/==([^\n=]+?)==/g, 'highlight', 1);
-    replaceMark(/<mark>([\s\S]+?)<\/mark>/gi, 'mark', 1);
+    replaceMark(/<mark(?:\s+[^>]*\bdata-color=(?:"([a-z-]+)"|'([a-z-]+)'))?[^>]*>([\s\S]+?)<\/mark>/gi, 'mark', 3);
     replaceMark(
         /\[\[time:(?:(create|update)(?:@([1-4]))?:)?(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]\]/g,
         'time',
@@ -262,8 +262,15 @@ function rehydrateTokens({ html, marks, nonce, marked, sanitizeHtml }) {
             return `<span class="has-annotation" tabindex="0" data-comment="${escapeHtml(encodedComment)}"><span class="ann-span">${innerHtml}</span>${badge}</span>`;
         }
 
-        if (m.type === 'highlight' || m.type === 'mark') {
+        if (m.type === 'highlight') {
             return `<mark class="md-mark">${renderSafeInner(m.groups[0])}</mark>`;
+        }
+
+        if (m.type === 'mark') {
+            const rawColor = (m.groups[0] || m.groups[1] || '').toLowerCase();
+            const safeColor = /^(?:amber|mint|sky|lavender|peach)$/.test(rawColor) ? rawColor : '';
+            const colorAttr = safeColor ? ` data-color="${safeColor}"` : '';
+            return `<mark class="md-mark"${colorAttr}>${renderSafeInner(m.groups[2])}</mark>`;
         }
 
         if (m.type === 'time') {
@@ -378,6 +385,9 @@ function applyImageWidthHints(html) {
         if (!widthMatch) return match;
         const widthPx = Math.min(2400, Math.max(60, parseInt(widthMatch[1], 10)));
         const cleanAttrs = attrs.replace(/\s*\/$/, '').replace(/\s*\bstyle=(?:"[^"]*"|'[^']*')/gi, '');
+        if (widthPx <= 180) {
+            return `<img${cleanAttrs} data-dumbpad-width="${widthPx}" data-dumbpad-compact="1" style="width:${widthPx}px;height:${widthPx}px;object-fit:cover;">`;
+        }
         return `<img${cleanAttrs} data-dumbpad-width="${widthPx}" style="width:min(100%, ${widthPx}px);height:auto;">`;
     });
 }
@@ -2319,6 +2329,18 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = 
             max-width: 100%;
             height: auto;
         }
+        .ios-media-frame.is-compact {
+            margin: 6px 10px 8px 0;
+            width: 140px;
+            height: 140px;
+            vertical-align: top;
+            border-radius: 12px;
+        }
+        .ios-media-frame.is-compact img {
+            width: 100% !important;
+            height: 100% !important;
+            object-fit: cover;
+        }
         .ios-media-caption {
             padding: 6px 12px;
             font-size: 12px;
@@ -2403,12 +2425,35 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = 
             padding: 1px 5px;
             border-radius: 5px;
         }
+        .md-mark[data-color="amber"] { background: rgba(255, 214, 10, 0.35); }
+        html[data-theme="dark"] .md-mark[data-color="amber"] { background: rgba(250, 204, 21, 0.28); }
+        .md-mark[data-color="mint"] { background: rgba(52, 211, 153, 0.26); }
+        html[data-theme="dark"] .md-mark[data-color="mint"] { background: rgba(52, 211, 153, 0.24); }
+        .md-mark[data-color="sky"] { background: rgba(56, 189, 248, 0.26); }
+        html[data-theme="dark"] .md-mark[data-color="sky"] { background: rgba(56, 189, 248, 0.24); }
+        .md-mark[data-color="lavender"] { background: rgba(167, 139, 250, 0.26); }
+        html[data-theme="dark"] .md-mark[data-color="lavender"] { background: rgba(167, 139, 250, 0.26); }
+        .md-mark[data-color="peach"] { background: rgba(251, 113, 133, 0.24); }
+        html[data-theme="dark"] .md-mark[data-color="peach"] { background: rgba(251, 113, 133, 0.24); }
         .markdown-body [data-draw] {
             text-decoration: underline solid var(--draw-color) !important;
             text-decoration-thickness: 2px !important;
             text-underline-offset: 3px;
             text-decoration-skip-ink: none;
         }
+        .markdown-body [data-draw][data-line="dashed"] { text-decoration-style: dashed !important; }
+        .markdown-body [data-draw][data-line="dotted"] { text-decoration-style: dotted !important; }
+        .markdown-body [data-draw][data-line="wavy"] { text-decoration-style: wavy !important; }
+        .markdown-body [data-draw][data-color="blue"] { text-decoration-color: #2563EB !important; }
+        html[data-theme="dark"] .markdown-body [data-draw][data-color="blue"] { text-decoration-color: #60A5FA !important; }
+        .markdown-body [data-draw][data-color="teal"] { text-decoration-color: #0D9488 !important; }
+        html[data-theme="dark"] .markdown-body [data-draw][data-color="teal"] { text-decoration-color: #2DD4BF !important; }
+        .markdown-body [data-draw][data-color="amber"] { text-decoration-color: #D97706 !important; }
+        html[data-theme="dark"] .markdown-body [data-draw][data-color="amber"] { text-decoration-color: #FBBF24 !important; }
+        .markdown-body [data-draw][data-color="rose"] { text-decoration-color: #E11D48 !important; }
+        html[data-theme="dark"] .markdown-body [data-draw][data-color="rose"] { text-decoration-color: #FB7185 !important; }
+        .markdown-body [data-draw][data-color="purple"] { text-decoration-color: #7C3AED !important; }
+        html[data-theme="dark"] .markdown-body [data-draw][data-color="purple"] { text-decoration-color: #A78BFA !important; }
         .markdown-body u {
             text-underline-offset: 3px;
             text-decoration-skip-ink: none;
@@ -3282,17 +3327,20 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = 
                 if (wAttr) {
                     img.removeAttribute('title');
                     var fig = document.createElement('figure');
-                    fig.className = 'ios-media-frame';
+                    var isCompactImg = img.getAttribute('data-dumbpad-compact') === '1' || Number(wAttr) <= 180;
+                    fig.className = isCompactImg ? 'ios-media-frame is-compact' : 'ios-media-frame';
                     img.parentNode.insertBefore(fig, img);
                     fig.appendChild(img);
-                    var cap = document.createElement('figcaption');
-                    cap.className = 'ios-media-caption';
-                    var altSpan = document.createElement('span');
-                    altSpan.textContent = img.getAttribute('alt') || '图片';
-                    var hintSpan = document.createElement('span');
-                    hintSpan.textContent = wAttr + 'px · 点击放大';
-                    cap.append(altSpan, hintSpan);
-                    fig.appendChild(cap);
+                    if (!isCompactImg) {
+                        var cap = document.createElement('figcaption');
+                        cap.className = 'ios-media-caption';
+                        var altSpan = document.createElement('span');
+                        altSpan.textContent = img.getAttribute('alt') || '图片';
+                        var hintSpan = document.createElement('span');
+                        hintSpan.textContent = wAttr + 'px · 点击放大';
+                        cap.append(altSpan, hintSpan);
+                        fig.appendChild(cap);
+                    }
                 }
 
                 img.addEventListener('click', function () {

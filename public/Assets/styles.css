@@ -100,6 +100,23 @@ html[data-initial-workspace="today"] #header-title {
     user-select: none;
 }
 
+/* 超长代码块（>=1000 行 / >=10000 行）自动加宽行号槽，防止四位及以上行号被裁切 */
+.typora-editor-shell .vditor-reset .vditor-wysiwyg__block[data-type="code-block"] > pre.dumbpad-code-lines[data-line-digits="4"] {
+    padding-left: 62px !important;
+}
+
+.typora-editor-shell .vditor-reset .vditor-wysiwyg__block[data-type="code-block"] > pre.dumbpad-code-lines[data-line-digits="4"]::before {
+    width: 48px;
+}
+
+.typora-editor-shell .vditor-reset .vditor-wysiwyg__block[data-type="code-block"] > pre.dumbpad-code-lines[data-line-digits="5"] {
+    padding-left: 70px !important;
+}
+
+.typora-editor-shell .vditor-reset .vditor-wysiwyg__block[data-type="code-block"] > pre.dumbpad-code-lines[data-line-digits="5"]::before {
+    width: 56px;
+}
+
 .typora-editor-shell .vditor-reset .vditor-wysiwyg__block[data-type="code-block"] > pre > code {
     display: block;
     min-width: 0;
@@ -3101,11 +3118,151 @@ html[data-callout-style="quote"] .typora-editor-shell .vditor-reset blockquote.d
     border-radius: 2px;
 }
 
-/* 划线显示色走 CSS 变量（保留内联 style 维持序列化往返兼容，不修改 tiptap-extensions.js） */
+/* 单条高亮独立色板覆盖（未设 data-color 时跟随主题外观默认 --highlight-bg） */
+.typora-editor-shell .tiptap mark.md-mark[data-color="amber"],
+.vditor-reset mark.md-mark[data-color="amber"],
+#preview-pane mark[data-color="amber"] {
+    background: rgba(255, 214, 10, 0.35);
+}
+
+[data-theme="dark"] .typora-editor-shell .tiptap mark.md-mark[data-color="amber"],
+[data-theme="dark"] .vditor-reset mark.md-mark[data-color="amber"],
+[data-theme="dark"] #preview-pane mark[data-color="amber"] {
+    background: rgba(250, 204, 21, 0.28);
+}
+
+.typora-editor-shell .tiptap mark.md-mark[data-color="mint"],
+.vditor-reset mark.md-mark[data-color="mint"],
+#preview-pane mark[data-color="mint"] {
+    background: rgba(52, 211, 153, 0.26);
+}
+
+[data-theme="dark"] .typora-editor-shell .tiptap mark.md-mark[data-color="mint"],
+[data-theme="dark"] .vditor-reset mark.md-mark[data-color="mint"],
+[data-theme="dark"] #preview-pane mark[data-color="mint"] {
+    background: rgba(52, 211, 153, 0.24);
+}
+
+.typora-editor-shell .tiptap mark.md-mark[data-color="sky"],
+.vditor-reset mark.md-mark[data-color="sky"],
+#preview-pane mark[data-color="sky"] {
+    background: rgba(56, 189, 248, 0.26);
+}
+
+[data-theme="dark"] .typora-editor-shell .tiptap mark.md-mark[data-color="sky"],
+[data-theme="dark"] .vditor-reset mark.md-mark[data-color="sky"],
+[data-theme="dark"] #preview-pane mark[data-color="sky"] {
+    background: rgba(56, 189, 248, 0.24);
+}
+
+.typora-editor-shell .tiptap mark.md-mark[data-color="lavender"],
+.vditor-reset mark.md-mark[data-color="lavender"],
+#preview-pane mark[data-color="lavender"] {
+    background: rgba(167, 139, 250, 0.26);
+}
+
+[data-theme="dark"] .typora-editor-shell .tiptap mark.md-mark[data-color="lavender"],
+[data-theme="dark"] .vditor-reset mark.md-mark[data-color="lavender"],
+[data-theme="dark"] #preview-pane mark[data-color="lavender"] {
+    background: rgba(167, 139, 250, 0.26);
+}
+
+.typora-editor-shell .tiptap mark.md-mark[data-color="peach"],
+.vditor-reset mark.md-mark[data-color="peach"],
+#preview-pane mark[data-color="peach"] {
+    background: rgba(251, 113, 133, 0.24);
+}
+
+[data-theme="dark"] .typora-editor-shell .tiptap mark.md-mark[data-color="peach"],
+[data-theme="dark"] .vditor-reset mark.md-mark[data-color="peach"],
+[data-theme="dark"] #preview-pane mark[data-color="peach"] {
+    background: rgba(251, 113, 133, 0.24);
+}
+
+/* 划线显示色与线型：默认实线走主题 --draw-color，单条 data-color / data-line 覆盖 */
 .typora-editor-shell .tiptap span[data-draw],
 .vditor-reset span[data-draw],
 #preview-pane span[data-draw] {
     text-decoration-color: var(--draw-color, #2563EB) !important;
+    text-decoration-skip-ink: none;
+}
+
+.typora-editor-shell .tiptap span[data-draw][data-line="dashed"],
+.vditor-reset span[data-draw][data-line="dashed"],
+#preview-pane span[data-draw][data-line="dashed"] {
+    text-decoration-style: dashed !important;
+}
+
+.typora-editor-shell .tiptap span[data-draw][data-line="dotted"],
+.vditor-reset span[data-draw][data-line="dotted"],
+#preview-pane span[data-draw][data-line="dotted"] {
+    text-decoration-style: dotted !important;
+}
+
+.typora-editor-shell .tiptap span[data-draw][data-line="wavy"],
+.vditor-reset span[data-draw][data-line="wavy"],
+#preview-pane span[data-draw][data-line="wavy"] {
+    text-decoration-style: wavy !important;
+}
+
+.typora-editor-shell .tiptap span[data-draw][data-color="blue"],
+.vditor-reset span[data-draw][data-color="blue"],
+#preview-pane span[data-draw][data-color="blue"] {
+    text-decoration-color: #2563EB !important;
+}
+
+[data-theme="dark"] .typora-editor-shell .tiptap span[data-draw][data-color="blue"],
+[data-theme="dark"] .vditor-reset span[data-draw][data-color="blue"],
+[data-theme="dark"] #preview-pane span[data-draw][data-color="blue"] {
+    text-decoration-color: #60A5FA !important;
+}
+
+.typora-editor-shell .tiptap span[data-draw][data-color="teal"],
+.vditor-reset span[data-draw][data-color="teal"],
+#preview-pane span[data-draw][data-color="teal"] {
+    text-decoration-color: #0D9488 !important;
+}
+
+[data-theme="dark"] .typora-editor-shell .tiptap span[data-draw][data-color="teal"],
+[data-theme="dark"] .vditor-reset span[data-draw][data-color="teal"],
+[data-theme="dark"] #preview-pane span[data-draw][data-color="teal"] {
+    text-decoration-color: #2DD4BF !important;
+}
+
+.typora-editor-shell .tiptap span[data-draw][data-color="amber"],
+.vditor-reset span[data-draw][data-color="amber"],
+#preview-pane span[data-draw][data-color="amber"] {
+    text-decoration-color: #D97706 !important;
+}
+
+[data-theme="dark"] .typora-editor-shell .tiptap span[data-draw][data-color="amber"],
+[data-theme="dark"] .vditor-reset span[data-draw][data-color="amber"],
+[data-theme="dark"] #preview-pane span[data-draw][data-color="amber"] {
+    text-decoration-color: #FBBF24 !important;
+}
+
+.typora-editor-shell .tiptap span[data-draw][data-color="rose"],
+.vditor-reset span[data-draw][data-color="rose"],
+#preview-pane span[data-draw][data-color="rose"] {
+    text-decoration-color: #E11D48 !important;
+}
+
+[data-theme="dark"] .typora-editor-shell .tiptap span[data-draw][data-color="rose"],
+[data-theme="dark"] .vditor-reset span[data-draw][data-color="rose"],
+[data-theme="dark"] #preview-pane span[data-draw][data-color="rose"] {
+    text-decoration-color: #FB7185 !important;
+}
+
+.typora-editor-shell .tiptap span[data-draw][data-color="purple"],
+.vditor-reset span[data-draw][data-color="purple"],
+#preview-pane span[data-draw][data-color="purple"] {
+    text-decoration-color: #7C3AED !important;
+}
+
+[data-theme="dark"] .typora-editor-shell .tiptap span[data-draw][data-color="purple"],
+[data-theme="dark"] .vditor-reset span[data-draw][data-color="purple"],
+[data-theme="dark"] #preview-pane span[data-draw][data-color="purple"] {
+    text-decoration-color: #A78BFA !important;
 }
 
 .typora-editor-shell .tiptap .article-search-hit {
@@ -3118,12 +3275,9 @@ html[data-callout-style="quote"] .typora-editor-shell .vditor-reset blockquote.d
     border-radius: 6px;
 }
 
-/* ≤768px 图片缩略化：手机拍摄的竖图按原宽渲染会占掉整屏高度。统一等比压到
-   30vh 高的缩略图——width:auto 抵消宽度标记（移动端容器窄，窄/中/宽档本就
-   都被 max-width 钳到满宽），max-width + max-height 双约束下 <img> 自动保比
-   例。看大图走图片菜单的「查看大图」灯箱（阅读模式点图直接开灯箱）。 */
+/* ≤768px 非资产外链图片缩略化：避免外链竖图占满整屏；资产图片由 .dumbpad-image-card 统一管理。 */
 @media (max-width: 768px) {
-    .typora-editor-shell .tiptap img {
+    .typora-editor-shell .tiptap img:not(.dumbpad-article-image) {
         max-height: 30vh;
         width: auto !important;
     }
@@ -7217,14 +7371,22 @@ blockquote {
     background: color-mix(in srgb, var(--time-marker-accent) var(--time-marker-hover-fill), transparent);
 }
 
-.md-time-marker[data-time-draggable="true"] {
+.typora-editor-shell:not(.is-reading-mode) .md-time-marker[data-time-draggable="true"] {
     cursor: grab;
     touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-user-drag: none;
 }
 
-.md-time-marker[data-time-draggable="true"].is-dragging {
+.typora-editor-shell:not(.is-reading-mode) .md-time-marker[data-time-draggable="true"].is-dragging {
     cursor: grabbing;
     opacity: 0.42;
+}
+
+.typora-editor-shell.is-reading-mode .md-time-marker[data-time-draggable="true"] {
+    cursor: default;
+    touch-action: auto;
 }
 
 .vditor-reset.is-time-marker-drop-target {
@@ -7611,6 +7773,145 @@ img.annotation-badge:hover {
 .mark-popover-inline-content+.mark-popover-actions {
     border-top: 1px solid rgba(128, 128, 128, 0.1);
     padding: 4px;
+}
+
+.mark-popover.has-color-palette {
+    max-width: min(360px, calc(100vw - 20px));
+    padding: 0 2px;
+}
+
+.mark-popover.has-color-palette.has-line-styles {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 2px 4px 0;
+}
+
+.mark-popover.has-line-styles .mark-popover-palette {
+    justify-content: center;
+    padding: 7px 8px 6px;
+}
+
+.mark-popover-bottom-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px;
+    border-top: 1px solid color-mix(in srgb, var(--border-color) 52%, transparent);
+    padding: 2px 2px 3px;
+}
+
+.mark-popover-line-styles {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 4px;
+}
+
+.mark-popover-line-btn {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted-text);
+    cursor: pointer;
+    transition: background 0.14s ease, color 0.14s ease, transform 0.11s ease;
+}
+
+.mark-popover-line-btn svg {
+    width: 18px;
+    height: 10px;
+    display: block;
+}
+
+.mark-popover-line-btn:hover {
+    background: color-mix(in srgb, var(--text-color) 9%, transparent);
+    color: var(--text-color);
+}
+
+.mark-popover-line-btn:active {
+    transform: scale(0.93);
+}
+
+.mark-popover-line-btn:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary-color) 50%, transparent);
+}
+
+.mark-popover-line-btn.is-active {
+    background: color-mix(in srgb, var(--primary-color) 15%, transparent);
+    color: var(--primary-color);
+}
+
+.mark-popover-palette {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+}
+
+.mark-popover-divider {
+    width: 1px;
+    height: 18px;
+    flex: 0 0 1px;
+    background: color-mix(in srgb, var(--border-color) 72%, transparent);
+}
+
+.mark-popover-swatch {
+    position: relative;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 1.5px solid color-mix(in srgb, var(--text-color) 18%, transparent);
+    border-radius: 50%;
+    background: var(--swatch-light, var(--highlight-bg, #FDE68A));
+    cursor: pointer;
+    flex: 0 0 auto;
+    transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.14s ease, border-color 0.14s ease;
+}
+
+[data-theme="dark"] .mark-popover-swatch {
+    background: var(--swatch-dark, var(--highlight-bg, #B48A16));
+    border-color: rgba(255, 255, 255, 0.24);
+}
+
+.mark-popover-palette.is-highlight .mark-popover-swatch.is-theme-default {
+    background: conic-gradient(from 135deg, var(--highlight-bg, rgba(255, 214, 10, 0.55)) 0 50%, color-mix(in srgb, var(--modal-bg) 82%, var(--border-color)) 50% 100%);
+}
+
+.mark-popover-palette.is-draw .mark-popover-swatch.is-theme-default {
+    background: conic-gradient(from 135deg, var(--draw-color, #2563EB) 0 50%, color-mix(in srgb, var(--modal-bg) 82%, var(--border-color)) 50% 100%);
+}
+
+.mark-popover-swatch:hover {
+    transform: scale(1.14);
+}
+
+.mark-popover-swatch:active {
+    transform: scale(0.94);
+}
+
+.mark-popover-swatch:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--modal-bg), 0 0 0 4px var(--primary-color);
+}
+
+.mark-popover-swatch.is-active {
+    border-color: var(--text-color);
+    box-shadow: 0 0 0 2px var(--modal-bg), 0 0 0 3.5px color-mix(in srgb, var(--text-color) 75%, transparent);
+    transform: scale(1.06);
+}
+
+.mark-popover.has-color-palette .mark-popover-actions {
+    width: auto;
+    padding: 4px 4px 4px 2px;
+}
+
+.mark-popover.has-color-palette .mark-popover-actions button {
+    padding: 6px 10px;
 }
 
 /* 动作条 =「胶囊里的胶囊」：外框负责圆角与裁切，按钮自己有同族圆角 + 内缩。
@@ -9041,17 +9342,69 @@ body.reading-mode-active .three-column-layout {
     }
 }
 
+/* 文章资产图片卡片：模仿 flomo 编辑态/阅读态精致缩略卡
+   - 默认「小图」(is-compact)：编辑态小巧圆角方卡 + 右上角轻盈 × 快捷删除，阅读态自动放大为纯净画廊卡，
+     连续多图自然横向并排；
+   - 窄/中/宽/自适应：保持原比例精致圆角画框，编辑态悬停浮现快捷删除。 */
+.vditor-reset .dumbpad-image-card {
+    position: relative;
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    margin: 10px 0;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--border-color) 78%, transparent);
+    background: color-mix(in srgb, var(--surface-subtle, var(--code-bg)) 70%, var(--textarea-bg));
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    line-height: 0;
+    vertical-align: top;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease, border-color 0.18s ease, opacity 0.16s ease;
+}
+
+.vditor-reset .dumbpad-image-card.is-compact {
+    display: inline-block;
+    width: 116px;
+    height: 116px;
+    margin: 6px 10px 8px 0;
+    border-radius: 10px;
+}
+
+.typora-editor-shell.is-reading-mode .vditor-reset .dumbpad-image-card.is-compact {
+    width: 140px;
+    height: 140px;
+    margin: 8px 10px 10px 0;
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.vditor-reset .dumbpad-image-card:hover {
+    border-color: color-mix(in srgb, var(--primary-color) 36%, var(--border-color));
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.1);
+}
+
+.typora-editor-shell.is-reading-mode .vditor-reset .dumbpad-image-card.is-compact:hover {
+    transform: translateY(-1px);
+}
+
 .vditor-reset img.dumbpad-article-image {
     display: block;
     max-width: 100%;
     height: auto;
-    margin: 14px 0;
-    border: 1px solid color-mix(in srgb, var(--border-color) 82%, transparent);
-    border-radius: 6px;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
     cursor: zoom-in;
     user-select: none;
     -webkit-user-drag: none;
     -webkit-touch-callout: none;
+}
+
+.vditor-reset .dumbpad-image-card.is-compact img.dumbpad-article-image {
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover;
+    object-position: center;
 }
 
 .typora-editor-shell:not(.is-reading-mode) .vditor-reset img.dumbpad-article-image {
@@ -9059,9 +9412,93 @@ body.reading-mode-active .three-column-layout {
     touch-action: none;
 }
 
+.typora-editor-shell:not(.is-reading-mode) .vditor-reset .dumbpad-image-card.is-article-image-dragging,
 .typora-editor-shell:not(.is-reading-mode) .vditor-reset img.dumbpad-article-image.is-article-image-dragging {
     cursor: grabbing;
-    opacity: 0.68;
+    opacity: 0.62;
+    transform: scale(0.97);
+}
+
+.vditor-reset .dumbpad-image-quick-delete {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    z-index: 2;
+    display: inline-grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(24, 24, 27, 0.58);
+    color: #ffffff;
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    cursor: pointer;
+    opacity: 0.88;
+    transition: opacity 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
+}
+
+.vditor-reset .dumbpad-image-card:not(.is-compact) .dumbpad-image-quick-delete {
+    opacity: 0;
+    pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .vditor-reset .dumbpad-image-card:not(.is-compact):hover .dumbpad-image-quick-delete,
+    .vditor-reset .dumbpad-image-card:not(.is-compact):focus-within .dumbpad-image-quick-delete {
+        opacity: 0.88;
+        pointer-events: auto;
+    }
+}
+
+@media (hover: none), (pointer: coarse) {
+    .vditor-reset .dumbpad-image-card:not(.is-compact) .dumbpad-image-quick-delete {
+        display: none;
+    }
+}
+
+.vditor-reset .dumbpad-image-quick-delete:hover {
+    opacity: 1;
+    background: rgba(220, 38, 38, 0.88);
+    transform: scale(1.08);
+}
+
+.vditor-reset .dumbpad-image-quick-delete:active {
+    transform: scale(0.92);
+}
+
+.typora-editor-shell.is-reading-mode .vditor-reset .dumbpad-image-quick-delete {
+    display: none !important;
+}
+
+@media (max-width: 768px) {
+    .vditor-reset .dumbpad-image-card.is-compact {
+        width: 96px;
+        height: 96px;
+        margin: 6px 8px 8px 0;
+        border-radius: 10px;
+    }
+
+    .typora-editor-shell.is-reading-mode .vditor-reset .dumbpad-image-card.is-compact {
+        width: 116px;
+        height: 116px;
+        margin: 6px 8px 8px 0;
+        border-radius: 11px;
+    }
+
+    .vditor-reset .dumbpad-image-card:not(.is-compact) img.dumbpad-article-image {
+        max-height: 36vh;
+        width: auto !important;
+        max-width: 100%;
+    }
+}
+
+.article-image-size-menu button.is-active {
+    background: color-mix(in srgb, var(--primary-color) 16%, transparent);
+    color: var(--primary-color);
+    font-weight: 600;
 }
 
 .vditor-reset.is-article-image-drop-target {
