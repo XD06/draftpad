@@ -108,7 +108,8 @@ async function main() {
     check('article chip entry wired', interactionsJs.includes('data-file-view')
         && interactionsJs.includes('window.openAttachmentViewer(describeArticleFileLink(link), link)'));
     check('module installed from app.js', appJs.includes('installAttachmentViewerModal()')
-        && appJs.includes("from './managers/attachment-viewer-modal.js'"));
+        && (appJs.includes("from './managers/attachment-viewer-modal.js'")
+            || appJs.includes("import('./managers/attachment-viewer-modal.js')")));
 
     check('new assets are in service worker CORE_ASSETS',
         swJs.includes('/Assets/attachment-viewer-modal.css')

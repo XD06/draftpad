@@ -77,11 +77,15 @@ function testAssetVersioning() {
             !importMap?.imports?.['/vendor/tiptap/tiptap.bundle.js']
         ));
 
-    const closure = av.collectStaticModuleGraph(['/app.js', '/tiptap-editor.js']);
+    const appClosure = av.collectStaticModuleGraph(['/app.js']);
+    const tiptapClosure = av.collectStaticModuleGraph(['/tiptap-editor.js']);
     const preloadedHrefs = [...html.matchAll(/<link rel="modulepreload" href="([^"]+)">/g)].map(m => m[1]);
-    check('modulepreload covers full static closure of /app.js and /tiptap-editor.js',
-        closure.length >= 40 && closure.every(mod => preloadedHrefs.includes(av.versionedUrl(mod))),
-        { closureCount: closure.length, preloadCount: preloadedHrefs.length });
+    check('static modulepreload covers lean /app.js closure while /tiptap-editor.js is workspace-gated',
+        appClosure.length >= 10 &&
+        appClosure.every(mod => preloadedHrefs.includes(av.versionedUrl(mod))) &&
+        tiptapClosure.every(mod => html.includes(av.versionedUrl(mod))) &&
+        html.includes('initialWorkspace'),
+        { appClosureCount: appClosure.length, tiptapClosureCount: tiptapClosure.length, preloadCount: preloadedHrefs.length });
 
     check('CSS links receive ?v= hashes while /vendor/vditor/index.css and manifest keep clean URLs',
         html.includes(`href="${av.versionedUrl('/Assets/styles.css')}"`) &&

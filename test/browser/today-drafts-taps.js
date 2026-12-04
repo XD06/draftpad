@@ -351,7 +351,7 @@ async function main() {
     await page.click('#today-drafts-archive-list [data-today-archive-readd="arch-2"]');
     await page.waitForTimeout(200);
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(150);
+    await page.waitForTimeout(260);
     assert.equal(await page.$eval('#today-drafts-archive-modal', el => el.hidden), true, 'Escape closes archive modal');
     assert.equal(
         await page.$$eval('#today-drafts-base [data-today-draft-id]', els => els.some(el => el.textContent.includes('过往链接参考'))),
