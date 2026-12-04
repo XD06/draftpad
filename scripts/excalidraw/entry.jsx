@@ -10,14 +10,46 @@ import {
   buildExtendedLibraryItems,
   recognizeExtendedPolygon,
 } from './extended-shapes.js';
+import { createTouchToolDisclosureState } from './touch-tool-disclosure.js';
+import { TouchToolConfigPopover } from './touch-tool-config.jsx';
+import { applySmartGeometrySnap } from './geometry-snap.js';
+import {
+  MINDMAP_LAYOUTS,
+  MINDMAP_THEMES,
+  MINDMAP_LAYOUT_KEYS,
+  createDefaultMindmapTree,
+  extractMindmapTree,
+  addChildNode as addMindmapChildNode,
+  addSiblingNode as addMindmapSiblingNode,
+  buildMindmapSceneElements,
+  relayoutMindmapScene,
+  applyMindmapThemeToScene,
+  getMindmapDirectionalHandles,
+  computeSmartSelectionBarPosition,
+} from './mindmap-suite.js';
+import { MindmapOutlineDrawer } from './mindmap-outline.jsx';
+import {
+  injectPenCaseIconStyles,
+  resolveEffectiveInkColor,
+  resolveEffectiveFillColor,
+  resolveEffectiveStickyColor,
+} from './touch-pen-case.js';
+import './touch-pen-case.css';
 
 if (typeof globalThis !== 'undefined') {
   globalThis.__DUMBPAD_AUTOSHAPE_RECOGNIZE__ = recognizeExtendedPolygon;
 }
 
-export { EXTENDED_SHAPES_CATALOG };
+export {
+  EXTENDED_SHAPES_CATALOG,
+  MINDMAP_LAYOUTS,
+  MINDMAP_THEMES,
+  extractMindmapTree,
+  getMindmapDirectionalHandles,
+  computeSmartSelectionBarPosition,
+};
 
-import React, { useEffect, useImperativeHandle, useRef, useState, forwardRef } from 'react';
+import React, { memo, useCallback, useEffect, useImperativeHandle, useRef, useState, forwardRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Excalidraw,
@@ -438,111 +470,16 @@ export function buildStarterTemplateElements(template = 'blank', options = {}) {
       { arrowId: a2Id, startId: step1Id, endId: condId, startFp: [0.5, 1], endFp: [0.5, 0], x: 252, y: 218, width: 0, height: 36, points: [[0, 0], [0, 36]] },
     ]);
   }
-  if (template === 'mindmap') {
-    const rootBg = isStandard ? '#dbe4ff' : 'transparent';
-    const rootStroke = isStandard ? '#364fc7' : '#1e1e1e';
-    const edgeColor = isStandard ? '#868e96' : '#1e1e1e';
-    const rootId = `mm_${uid}_root`;
-    const r1Id = `mm_${uid}_r1`;
-    const r2Id = `mm_${uid}_r2`;
-    const a1Id = `mm_${uid}_a1`;
-    const a2Id = `mm_${uid}_a2`;
-    const pts1 = buildConnectorPoints(52, -52, { direction: 'right', mode: 'mindmap' });
-    const pts2 = buildConnectorPoints(52, 52, { direction: 'right', mode: 'mindmap' });
-    const raw = convertToExcalidrawElements([
-      {
-        id: rootId,
-        type: 'rectangle',
-        x: 120,
-        y: 200,
-        width: 128,
-        height: 44,
-        roundness: { type: 3 },
-        roughness: preset.roughness,
-        strokeWidth: isStandard ? 1 : 2,
-        strokeColor: rootStroke,
-        backgroundColor: rootBg,
-        fillStyle: 'solid',
-        label: {
-          text: '中心主题',
-          fontFamily: preset.fontFamily,
-          fontSize: preset.rootFontSize,
-        },
-        customData: { dumbpad: { role: 'mindmap-node', parentId: null, level: 0, branch: 'root', style: preset.name } },
-      },
-      {
-        id: r1Id,
-        type: 'rectangle',
-        x: 312,
-        y: 152,
-        width: 112,
-        height: 36,
-        roundness: { type: 3 },
-        roughness: preset.roughness,
-        strokeWidth: preset.strokeWidth,
-        strokeColor: isStandard ? '#2f9e44' : '#1e1e1e',
-        backgroundColor: isStandard ? '#ebfbee' : 'transparent',
-        fillStyle: 'solid',
-        label: {
-          text: '分支主题 1',
-          fontFamily: preset.fontFamily,
-          fontSize: preset.diamondFontSize,
-        },
-        customData: { dumbpad: { role: 'mindmap-node', parentId: rootId, level: 1, branch: 'right', style: preset.name } },
-      },
-      {
-        id: r2Id,
-        type: 'rectangle',
-        x: 312,
-        y: 256,
-        width: 112,
-        height: 36,
-        roundness: { type: 3 },
-        roughness: preset.roughness,
-        strokeWidth: preset.strokeWidth,
-        strokeColor: isStandard ? '#d9480f' : '#1e1e1e',
-        backgroundColor: isStandard ? '#fff4e6' : 'transparent',
-        fillStyle: 'solid',
-        label: {
-          text: '分支主题 2',
-          fontFamily: preset.fontFamily,
-          fontSize: preset.diamondFontSize,
-        },
-        customData: { dumbpad: { role: 'mindmap-node', parentId: rootId, level: 1, branch: 'right', style: preset.name } },
-      },
-      {
-        id: a1Id,
-        type: 'arrow',
-        x: 254,
-        y: 222,
-        width: 52,
-        height: 52,
-        points: pts1,
-        roundness: { type: 2 },
-        roughness: preset.roughness,
-        strokeWidth: preset.strokeWidth,
-        strokeColor: isStandard ? '#2f9e44' : edgeColor,
-        endArrowhead: null,
-      },
-      {
-        id: a2Id,
-        type: 'arrow',
-        x: 254,
-        y: 222,
-        width: 52,
-        height: 52,
-        points: pts2,
-        roundness: { type: 2 },
-        roughness: preset.roughness,
-        strokeWidth: preset.strokeWidth,
-        strokeColor: isStandard ? '#d9480f' : edgeColor,
-        endArrowhead: null,
-      },
-    ], { regenerateIds: false });
-    return applyStarterArrowBindings(raw, [
-      { arrowId: a1Id, startId: rootId, endId: r1Id, startFp: [1, 0.5], endFp: [0, 0.5], x: 254, y: 222, width: 52, height: 52, points: pts1 },
-      { arrowId: a2Id, startId: rootId, endId: r2Id, startFp: [1, 0.5], endFp: [0, 0.5], x: 254, y: 222, width: 52, height: 52, points: pts2 },
-    ]);
+  if (MINDMAP_LAYOUT_KEYS.includes(template)) {
+    const themeKey = (typeof options === 'object' && options?.theme) ? options.theme : 'vibrant';
+    const tree = createDefaultMindmapTree(template);
+    return buildMindmapSceneElements(tree, {
+      layout: template,
+      theme: themeKey,
+      style: preset.name,
+      origin: { x: 200, y: 200 },
+      convertToExcalidrawElements,
+    });
   }
   return [];
 }
@@ -604,6 +541,7 @@ export function appendConnectedNode(api, sourceId, {
   edgeLabel = '',
   customData = null,
   relation = 'flow', // 'flow' | 'child' | 'sibling'
+  side = null,
   style = null,
   autoPan = true,
   ensureVisibleOptions = undefined,
@@ -615,6 +553,41 @@ export function appendConnectedNode(api, sourceId, {
 
   const appState = api.getAppState?.() || {};
   const sourceMeta = source.customData?.dumbpad || {};
+  if (sourceMeta.role === 'mindmap-node') {
+    const extracted = extractMindmapTree(elements);
+    if (extracted?.tree) {
+      const resolvedSide = side || (direction === 'left' || direction === 'right' || direction === 'up' || direction === 'down' ? direction : null);
+      const mutation = relation === 'sibling'
+        ? addMindmapSiblingNode(extracted.tree, source.id, {
+            text: labelText === '下一步' ? '同级主题' : labelText,
+            side: resolvedSide,
+          })
+        : addMindmapChildNode(extracted.tree, source.id, {
+            text: labelText === '下一步' ? '子主题' : labelText,
+            side: resolvedSide,
+          });
+      if (mutation?.newNodeId) {
+        const res = relayoutMindmapScene(elements, {
+          tree: mutation.tree,
+          layout: extracted.layout,
+          theme: extracted.theme,
+          style: style || extracted.style,
+          convertToExcalidrawElements,
+        });
+        api.updateScene({
+          elements: res.elements,
+          appState: {
+            selectedElementIds: { [mutation.newNodeId]: true },
+          },
+          captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+        });
+        if (autoPan !== false) {
+          ensureElementVisible(api, mutation.newNodeId, ensureVisibleOptions);
+        }
+        return mutation.newNodeId;
+      }
+    }
+  }
   const isMindmap = relation === 'child' || relation === 'sibling' || sourceMeta.role === 'mindmap-node';
 
   const boundText = elements.find((el) => !el.isDeleted && el.type === 'text' && el.containerId === source.id);
@@ -1143,7 +1116,7 @@ export const NATIVE_EXCALIDRAW_BUILD = {
   commit: __DUMBPAD_EXCALIDRAW_COMMIT__,
 };
 
-function NativeWelcomeScreen() {
+const NativeWelcomeScreen = memo(function NativeWelcomeScreen() {
   const { t } = useI18n();
   return (
     <WelcomeScreen>
@@ -1164,9 +1137,9 @@ function NativeWelcomeScreen() {
       </WelcomeScreen.Center>
     </WelcomeScreen>
   );
-}
+});
 
-function NativeMainMenu({ themePreference, language, setLanguage }) {
+const NativeMainMenu = memo(function NativeMainMenu({ themePreference, language, setLanguage, isDesktop = false, onOpenOutline = null }) {
   return (
     <MainMenu>
       <MainMenu.DefaultItems.LoadScene />
@@ -1177,6 +1150,12 @@ function NativeMainMenu({ themePreference, language, setLanguage }) {
       <MainMenu.DefaultItems.SearchMenu />
       <MainMenu.DefaultItems.Help />
       <MainMenu.DefaultItems.ClearCanvas />
+      {isDesktop && <MainMenu.Separator />}
+      {isDesktop && (
+        <MainMenu.Item onSelect={() => onOpenOutline?.()} data-testid="menu-mindmap-outline">
+          思维导图与大纲
+        </MainMenu.Item>
+      )}
       <MainMenu.Separator />
       <MainMenu.DefaultItems.Preferences />
       <MainMenu.DefaultItems.ToggleTheme allowSystemTheme theme={themePreference} />
@@ -1188,7 +1167,7 @@ function NativeMainMenu({ themePreference, language, setLanguage }) {
       <MainMenu.DefaultItems.ChangeCanvasBackground />
     </MainMenu>
   );
-}
+});
 
 function resolveViewportBounds(api, target) {
   const isBoundsTuple = Array.isArray(target) && target.length === 4 && target.every((n) => typeof n === 'number');
@@ -1254,6 +1233,14 @@ export function resetViewportZoom(api) {
   return true;
 }
 
+const SUBTOOL_TO_GROUP_TESTID = {
+  lasso: 'toolbar-selection',
+  autoshape: 'toolbar-freedraw',
+  diamond: 'toolbar-rectangle',
+  ellipse: 'toolbar-rectangle',
+  line: 'toolbar-arrow',
+};
+
 const ExcalidrawHost = forwardRef(function ExcalidrawHost(props, ref) {
   const {
     initialData = null,
@@ -1263,6 +1250,7 @@ const ExcalidrawHost = forwardRef(function ExcalidrawHost(props, ref) {
     onSceneChange = null,
     onSelectionChange = null,
     onUiStateChange = null,
+    onTouchToolDisclosureChange = null,
     onPointerDown = null,
     onPointerUp = null,
     onScrollChange = null,
@@ -1292,6 +1280,270 @@ const ExcalidrawHost = forwardRef(function ExcalidrawHost(props, ref) {
   const wasPenDetectedRef = useRef(Boolean(initialData?.appState?.penDetected));
   const manualPenModeRef = useRef(Boolean(initialData?.appState?.penMode));
   const activePenIdRef = useRef(null);
+  const disclosureRef = useRef(null);
+  if (!disclosureRef.current) {
+    disclosureRef.current = createTouchToolDisclosureState(initialData?.appState?.activeTool?.type || 'selection');
+  }
+  const [disclosureState, setDisclosureState] = useState(() => disclosureRef.current.getSnapshot());
+  const [touchFormFactor, setTouchFormFactor] = useState('desktop');
+  const [smartSnapEnabled, setSmartSnapEnabledState] = useState(true);
+  const smartSnapEnabledRef = useRef(true);
+  const [outlineOpen, setOutlineOpenState] = useState(false);
+  const outlineOpenRef = useRef(false);
+  const preferredMindmapThemeRef = useRef('vibrant');
+  const [mindmapSnap, setMindmapSnap] = useState(() => extractMindmapTree(initialData?.elements || []));
+  const [outlineSelectedNodeId, setOutlineSelectedNodeId] = useState(null);
+  const knownElementIdsRef = useRef(new Set(
+    Array.isArray(initialData?.elements) ? initialData.elements.filter(Boolean).map((e) => e.id) : []
+  ));
+  const activeDrawSessionRef = useRef(null);
+  const applyingSnapRef = useRef(false);
+  const [toolPanelAppState, setToolPanelAppState] = useState(() => ({ ...(initialData?.appState || {}) }));
+  const lastDisclosureSigRef = useRef('');
+  const lastToolPanelSigRef = useRef('');
+  const lastMindmapSigRef = useRef('');
+  const lastPenCaseSigRef = useRef('');
+  const lastPenSubtoolRef = useRef('freedraw');
+  const lastSelectSubtoolRef = useRef('selection');
+  const lastShapeSubtoolRef = useRef('rectangle');
+  const lastArrowSubtoolRef = useRef('arrow');
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+
+  const resolveTouchSurfaceMode = () => {
+    const ei = apiRef.current?.getEditorInterface?.();
+    const formFactor = ei?.formFactor || 'desktop';
+    const coarse = typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+    const isTouch = coarse || (Boolean(ei?.isTouchScreen) && formFactor !== 'desktop');
+    if (!isTouch && formFactor === 'desktop') return 'none';
+    const w = typeof window !== 'undefined' ? window.innerWidth : 1024;
+    const h = typeof window !== 'undefined' ? window.innerHeight : 768;
+    if (formFactor === 'phone' || (isTouch && (w < 600 || h <= 500))) {
+      return 'phone';
+    }
+    return isTouch ? 'tablet' : 'none';
+  };
+
+  const syncPenCaseHostAttrs = (appStateOverride = null) => {
+    const hostNode = wrapperRef.current;
+    if (!hostNode) return;
+    const appState = appStateOverride || apiRef.current?.getAppState?.() || {};
+    const surface = resolveTouchSurfaceMode();
+    const activeToolType = appState?.activeTool?.type || 'selection';
+    if (activeToolType === 'freedraw' || activeToolType === 'autoshape') {
+      lastPenSubtoolRef.current = activeToolType;
+    }
+    const prefSelect = appState?.preferredSelectionTool?.type;
+    if (activeToolType === 'selection' || activeToolType === 'lasso') {
+      lastSelectSubtoolRef.current = activeToolType;
+    } else if (prefSelect === 'selection' || prefSelect === 'lasso') {
+      lastSelectSubtoolRef.current = prefSelect;
+    }
+    if (activeToolType === 'rectangle' || activeToolType === 'diamond' || activeToolType === 'ellipse') {
+      lastShapeSubtoolRef.current = activeToolType;
+    }
+    if (activeToolType === 'arrow' || activeToolType === 'line') {
+      lastArrowSubtoolRef.current = activeToolType;
+    }
+    const resolvedTheme = (appState?.theme || themeRef.current || 'light') === 'dark' ? 'dark' : 'light';
+    const inkColor = resolveEffectiveInkColor(appState, activeToolType, resolvedTheme);
+    const fillColor = resolveEffectiveFillColor(appState, activeToolType);
+    const stickyColor = resolveEffectiveStickyColor(appState, resolvedTheme);
+    const sig = `${surface}|${resolvedTheme}|${activeToolType}|${lastPenSubtoolRef.current}|${lastSelectSubtoolRef.current}|${lastShapeSubtoolRef.current}|${lastArrowSubtoolRef.current}|${inkColor}|${fillColor}|${stickyColor}`;
+    if (sig === lastPenCaseSigRef.current) return;
+    lastPenCaseSigRef.current = sig;
+    hostNode.dataset.dpTouchSurface = surface;
+    hostNode.dataset.dpTheme = resolvedTheme;
+    hostNode.dataset.dpActiveTool = activeToolType;
+    hostNode.dataset.dpPenSubtool = lastPenSubtoolRef.current;
+    hostNode.dataset.dpSelectSubtool = lastSelectSubtoolRef.current;
+    hostNode.dataset.dpShapeSubtool = lastShapeSubtoolRef.current;
+    hostNode.dataset.dpArrowSubtool = lastArrowSubtoolRef.current;
+    hostNode.style.setProperty('--dp-ink-color', inkColor);
+    hostNode.style.setProperty('--dp-fill-color', fillColor);
+    hostNode.style.setProperty('--dp-sticky-color', stickyColor);
+  };
+
+  const updateSmartSnapEnabled = (nextVal) => {
+    const next = Boolean(nextVal);
+    smartSnapEnabledRef.current = next;
+    setSmartSnapEnabledState(next);
+    return next;
+  };
+
+  const syncMindmapState = (elements = null, appState = null) => {
+    const api = apiRef.current;
+    const liveEls = elements || api?.getSceneElements?.() || [];
+    const liveState = appState || api?.getAppState?.() || {};
+    const extracted = extractMindmapTree(liveEls);
+    if (extracted?.theme) {
+      preferredMindmapThemeRef.current = extracted.theme;
+    }
+    const mmSig = extracted
+      ? `${extracted.mapId}|${extracted.layout}|${extracted.theme}|${extracted.style}|${JSON.stringify(extracted.tree)}`
+      : '';
+    if (mmSig !== lastMindmapSigRef.current) {
+      lastMindmapSigRef.current = mmSig;
+      setMindmapSnap(extracted);
+    }
+    const selIds = Object.keys(liveState?.selectedElementIds || {}).filter((id) => liveState.selectedElementIds[id]);
+    const matchedNode = selIds.find((id) => liveEls.some((el) => el && !el.isDeleted && el.id === id && el.customData?.dumbpad?.role === 'mindmap-node')) || null;
+    setOutlineSelectedNodeId((prev) => (prev === matchedNode ? prev : matchedNode));
+    return extracted;
+  };
+
+  const switchMindmapLayout = (nextLayout, opts = {}) => {
+    const api = apiRef.current;
+    if (!api) return null;
+    const elements = api.getSceneElements();
+    const extracted = extractMindmapTree(elements);
+    if (!extracted) {
+      const style = opts.style || ((api.getAppState()?.currentItemRoughness ?? 0) === 0 ? 'standard' : 'sketch');
+      const themeKey = opts.theme || preferredMindmapThemeRef.current || 'vibrant';
+      const tree = createDefaultMindmapTree(nextLayout);
+      const built = buildMindmapSceneElements(tree, {
+        layout: nextLayout,
+        theme: themeKey,
+        style,
+        origin: { x: 200, y: 200 },
+        convertToExcalidrawElements,
+      });
+      api.updateScene({
+        elements: [...elements.filter((el) => el && !el.isDeleted), ...built],
+        appState: { selectedElementIds: { [tree.id]: true } },
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      });
+      fitViewportToContent(api, built, { fit: 'scale-down', animate: false });
+      return { layout: nextLayout, theme: themeKey, created: true };
+    }
+    const res = relayoutMindmapScene(elements, {
+      layout: nextLayout,
+      theme: opts.theme || extracted.theme || preferredMindmapThemeRef.current,
+      style: opts.style || extracted.style,
+      convertToExcalidrawElements,
+    });
+    api.updateScene({
+      elements: res.elements,
+      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+    fitViewportToContent(api, res.createdElements, { fit: 'scale-down', animate: false });
+    return { layout: res.layout, theme: res.theme, created: false };
+  };
+
+  const applyMindmapTheme = (nextTheme) => {
+    preferredMindmapThemeRef.current = nextTheme || 'vibrant';
+    const api = apiRef.current;
+    if (!api) return null;
+    const elements = api.getSceneElements();
+    const extracted = extractMindmapTree(elements);
+    if (!extracted) return { theme: preferredMindmapThemeRef.current, applied: false };
+    const res = applyMindmapThemeToScene(elements, preferredMindmapThemeRef.current, {
+      convertToExcalidrawElements,
+    });
+    api.updateScene({
+      elements: res.elements,
+      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+    return { theme: res.theme, layout: res.layout, applied: true };
+  };
+
+  const updateOutlineOpen = (nextVal) => {
+    const next = Boolean(nextVal);
+    outlineOpenRef.current = next;
+    setOutlineOpenState(next);
+    const api = apiRef.current;
+    if (api) {
+      if (next) {
+        syncMindmapState(api.getSceneElements(), api.getAppState());
+        disclosureRef.current.onOverlayOpened();
+        syncDisclosureToHost();
+      }
+      queueMicrotask(() => {
+        const liveApi = apiRef.current;
+        if (liveApi) {
+          handleChange(liveApi.getSceneElements(), liveApi.getAppState(), liveApi.getFiles());
+        }
+      });
+    }
+    return next;
+  };
+
+  const updateOutlineOpenRef = useRef(null);
+  updateOutlineOpenRef.current = updateOutlineOpen;
+  const handleMenuOpenOutline = useCallback(() => {
+    updateOutlineOpenRef.current?.(true);
+  }, []);
+
+  const isTouchSurfaceActive = () => {
+    const ei = apiRef.current?.getEditorInterface?.();
+    const formFactor = ei?.formFactor || 'desktop';
+    if (formFactor === 'phone' || formFactor === 'tablet') return true;
+    const coarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches;
+    return Boolean(coarse && formFactor !== 'desktop');
+  };
+
+  const syncToolPanelFromAppState = (appState) => {
+    const liveFormFactor = apiRef.current?.getEditorInterface?.()?.formFactor || 'desktop';
+    setTouchFormFactor((prev) => (prev === liveFormFactor ? prev : liveFormFactor));
+    if (!appState) return;
+    const panelSig = [
+      appState.currentItemStrokeColor || '',
+      appState.currentItemBackgroundColor || '',
+      appState.currentItemStickynoteStrokeColor || '',
+      appState.currentItemStickynoteBackgroundColor || '',
+      appState.currentItemFillStyle || '',
+      appState.currentItemStrokeWidthKey || '',
+      appState.currentItemStrokeVariability || '',
+      appState.currentItemStrokeStyle || '',
+      appState.currentItemRoughness ?? 1,
+      appState.currentItemRoundness || '',
+      appState.currentItemArrowType || '',
+      appState.currentItemStartArrowhead ?? '',
+      appState.currentItemEndArrowhead ?? '',
+      appState.currentItemFontFamily ?? '',
+      appState.currentItemFontSize ?? '',
+      appState.currentItemTextAlign || '',
+      appState.currentItemOpacity ?? 100,
+    ].join('|');
+    if (panelSig !== lastToolPanelSigRef.current) {
+      lastToolPanelSigRef.current = panelSig;
+      setToolPanelAppState({
+        currentItemStrokeColor: appState.currentItemStrokeColor,
+        currentItemBackgroundColor: appState.currentItemBackgroundColor,
+        currentItemStickynoteStrokeColor: appState.currentItemStickynoteStrokeColor,
+        currentItemStickynoteBackgroundColor: appState.currentItemStickynoteBackgroundColor,
+        currentItemFillStyle: appState.currentItemFillStyle,
+        currentItemStrokeWidthKey: appState.currentItemStrokeWidthKey,
+        currentItemStrokeVariability: appState.currentItemStrokeVariability,
+        currentItemStrokeStyle: appState.currentItemStrokeStyle,
+        currentItemRoughness: appState.currentItemRoughness,
+        currentItemRoundness: appState.currentItemRoundness,
+        currentItemArrowType: appState.currentItemArrowType,
+        currentItemStartArrowhead: appState.currentItemStartArrowhead,
+        currentItemEndArrowhead: appState.currentItemEndArrowhead,
+        currentItemFontFamily: appState.currentItemFontFamily,
+        currentItemFontSize: appState.currentItemFontSize,
+        currentItemTextAlign: appState.currentItemTextAlign,
+        currentItemOpacity: appState.currentItemOpacity,
+      });
+    }
+  };
+
+  const syncDisclosureToHost = () => {
+    const snap = disclosureRef.current.getSnapshot();
+    const liveFormFactor = apiRef.current?.getEditorInterface?.()?.formFactor || 'desktop';
+    setTouchFormFactor((prev) => (prev === liveFormFactor ? prev : liveFormFactor));
+    const sig = `${snap.activeToolType}|${snap.toolConfigOpen}|${snap.subToolPopoverOpen}|${snap.hasSelection}|${snap.hasDedicatedToolbarButton}|${snap.nativeStyleBarVisible}`;
+    if (sig !== lastDisclosureSigRef.current) {
+      lastDisclosureSigRef.current = sig;
+      setDisclosureState(snap);
+      onTouchDisclosureRef.current?.(snap);
+    }
+    return snap;
+  };
+
+  const onTouchDisclosureRef = useRef(onTouchToolDisclosureChange);
+  onTouchDisclosureRef.current = onTouchToolDisclosureChange;
 
   useImperativeHandle(ref, () => ({
     getApi() {
@@ -1306,11 +1558,94 @@ const ExcalidrawHost = forwardRef(function ExcalidrawHost(props, ref) {
     setTheme(nextTheme) {
       setThemePreference(['dark', 'system'].includes(nextTheme) ? nextTheme : 'light');
     },
+    getTouchToolDisclosureState() {
+      return disclosureRef.current.getSnapshot();
+    },
+    closeToolConfig() {
+      disclosureRef.current.closeToolConfig();
+      return syncDisclosureToHost();
+    },
+    setSmartSnapEnabled(nextVal) {
+      return updateSmartSnapEnabled(nextVal);
+    },
+    getSmartSnapEnabled() {
+      return smartSnapEnabledRef.current;
+    },
+    switchMindmapLayout(nextLayout, opts) {
+      return switchMindmapLayout(nextLayout, opts);
+    },
+    applyMindmapTheme(nextTheme) {
+      return applyMindmapTheme(nextTheme);
+    },
+    getMindmapInfo() {
+      const api = apiRef.current;
+      const live = api?.getSceneElements?.() || [];
+      const extracted = extractMindmapTree(live);
+      if (!extracted) return null;
+      return {
+        mapId: extracted.mapId,
+        layout: extracted.layout,
+        theme: extracted.theme,
+        style: extracted.style,
+        tree: extracted.tree,
+      };
+    },
+    setOutlineOpen(nextVal) {
+      return updateOutlineOpen(nextVal);
+    },
+    isOutlineOpen() {
+      return outlineOpenRef.current;
+    },
   }));
 
   useEffect(() => {
     setThemePreference(initialTheme);
   }, [initialTheme]);
+
+  useEffect(() => {
+    injectPenCaseIconStyles();
+    syncPenCaseHostAttrs();
+    const onViewportResize = () => syncPenCaseHostAttrs();
+    window.addEventListener('resize', onViewportResize, { passive: true });
+    window.addEventListener('orientationchange', onViewportResize, { passive: true });
+    return () => {
+      window.removeEventListener('resize', onViewportResize);
+      window.removeEventListener('orientationchange', onViewportResize);
+    };
+  }, []);
+
+  useEffect(() => {
+    const live = apiRef.current?.getAppState?.();
+    syncPenCaseHostAttrs(live ? { ...live, theme } : { theme });
+  }, [theme]);
+
+  useEffect(() => {
+    if (typeof globalThis === 'undefined') return undefined;
+    const handleGroupTrigger = (payload) => {
+      if (!isTouchSurfaceActive()) return null;
+      syncToolPanelFromAppState(apiRef.current?.getAppState?.());
+      const res = disclosureRef.current.onGroupTrigger(payload);
+      syncDisclosureToHost();
+      return res;
+    };
+    const handleGroupOption = (payload) => {
+      if (!isTouchSurfaceActive()) return null;
+      syncToolPanelFromAppState(apiRef.current?.getAppState?.());
+      const res = disclosureRef.current.onGroupOptionSelect(payload);
+      syncDisclosureToHost();
+      return res;
+    };
+    globalThis.__DUMBPAD_ON_TOOL_GROUP_TRIGGER__ = handleGroupTrigger;
+    globalThis.__DUMBPAD_ON_TOOL_GROUP_OPTION__ = handleGroupOption;
+    return () => {
+      if (globalThis.__DUMBPAD_ON_TOOL_GROUP_TRIGGER__ === handleGroupTrigger) {
+        globalThis.__DUMBPAD_ON_TOOL_GROUP_TRIGGER__ = null;
+      }
+      if (globalThis.__DUMBPAD_ON_TOOL_GROUP_OPTION__ === handleGroupOption) {
+        globalThis.__DUMBPAD_ON_TOOL_GROUP_OPTION__ = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const hostNode = wrapperRef.current;
@@ -1320,14 +1655,54 @@ const ExcalidrawHost = forwardRef(function ExcalidrawHost(props, ref) {
       if (event.target instanceof Element && event.target.closest('.ToolIcon__penMode')) {
         manualPenModeRef.current = !Boolean(apiRef.current?.getAppState()?.penMode);
       }
+      if (event.pointerType === 'touch' && activePenIdRef.current !== null && isCanvasTarget(event.target)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (isCanvasTarget(event.target)) {
+        if (isTouchSurfaceActive()) {
+          disclosureRef.current.onCanvasPointerDown();
+          syncDisclosureToHost();
+        }
+        const liveTool = apiRef.current?.getAppState?.()?.activeTool?.type;
+        if (smartSnapEnabledRef.current && ['line', 'arrow', 'freedraw', 'autoshape'].includes(liveTool)) {
+          activeDrawSessionRef.current = {
+            toolType: liveTool,
+            candidateId: null,
+            hadNewElement: false,
+          };
+        } else {
+          activeDrawSessionRef.current = null;
+        }
+      }
       if (event.pointerType === 'pen' && isCanvasTarget(event.target)) {
         activePenIdRef.current = event.pointerId;
         return;
       }
-      if (event.pointerType === 'touch' && activePenIdRef.current !== null && isCanvasTarget(event.target)) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
+    };
+    const onCaptureClick = (event) => {
+      if (!isTouchSurfaceActive() || !(event.target instanceof Element)) return;
+      if (event.target.closest('.App-toolbar__extra-tools-trigger')) {
+        disclosureRef.current.onOverlayOpened();
+        syncDisclosureToHost();
+        return;
       }
+      const btn = event.target.closest('.mobile-toolbar [data-testid^="toolbar-"], .App-toolbar [data-testid^="toolbar-"]');
+      if (!btn) return;
+      if (btn.closest('.tool-popover-content, .App-toolbar__extra-tools-dropdown')) return;
+      if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') return;
+      if (btn.classList.contains('dumbpad-tool-group-trigger')) return;
+      const testId = btn.dataset?.testid || '';
+      const tappedToolType = testId.replace(/^toolbar-/, '');
+      if (!tappedToolType) return;
+      syncToolPanelFromAppState(apiRef.current?.getAppState?.());
+      const currentActive = apiRef.current?.getAppState?.()?.activeTool?.type || 'selection';
+      disclosureRef.current.onSingleToolTap({
+        tappedToolType,
+        currentActiveToolType: currentActive,
+      });
+      syncDisclosureToHost();
     };
     const onCapturePointerMoveOrUp = (event) => {
       if (event.pointerType === 'pen' && activePenIdRef.current === event.pointerId) {
@@ -1345,6 +1720,7 @@ const ExcalidrawHost = forwardRef(function ExcalidrawHost(props, ref) {
       activePenIdRef.current = null;
     };
     hostNode.addEventListener('pointerdown', onCapturePointerDown, true);
+    hostNode.addEventListener('click', onCaptureClick, true);
     hostNode.addEventListener('pointermove', onCapturePointerMoveOrUp, true);
     hostNode.addEventListener('pointerup', onCapturePointerMoveOrUp, true);
     hostNode.addEventListener('pointercancel', onCapturePointerMoveOrUp, true);
@@ -1353,6 +1729,7 @@ const ExcalidrawHost = forwardRef(function ExcalidrawHost(props, ref) {
     return () => {
       activePenIdRef.current = null;
       hostNode.removeEventListener('pointerdown', onCapturePointerDown, true);
+      hostNode.removeEventListener('click', onCaptureClick, true);
       hostNode.removeEventListener('pointermove', onCapturePointerMoveOrUp, true);
       hostNode.removeEventListener('pointerup', onCapturePointerMoveOrUp, true);
       hostNode.removeEventListener('pointercancel', onCapturePointerMoveOrUp, true);
@@ -1385,6 +1762,92 @@ const ExcalidrawHost = forwardRef(function ExcalidrawHost(props, ref) {
     }
 
     onSceneChange?.(elements, appState, files);
+    const drawSession = activeDrawSessionRef.current;
+    if (drawSession && !applyingSnapRef.current) {
+      if (appState?.newElement) {
+        drawSession.hadNewElement = true;
+        drawSession.candidateId = appState.newElement.id;
+      } else if (!appState?.multiElement && !appState?.editingLinearElement) {
+        const prevKnown = knownElementIdsRef.current;
+        const newlyAdded = elements.filter((el) => el && !el.isDeleted && !prevKnown.has(el.id));
+        const candidateById = drawSession.candidateId
+          ? elements.find((el) => el && !el.isDeleted && el.id === drawSession.candidateId)
+          : null;
+        const fallbackNew = newlyAdded.length === 1 && (
+          (newlyAdded[0].type === 'line' && !newlyAdded[0].polygon)
+          || newlyAdded[0].type === 'arrow'
+          || newlyAdded[0].type === 'freedraw'
+        )
+          ? newlyAdded[0]
+          : null;
+        const committed = candidateById || fallbackNew;
+        if (committed && (drawSession.hadNewElement || newlyAdded.length === 1)) {
+          activeDrawSessionRef.current = null;
+          if (smartSnapEnabledRef.current) {
+            const snapResult = applySmartGeometrySnap(committed, elements, {
+              enabled: true,
+              zoom: appState?.zoom?.value || 1,
+            });
+            if (snapResult.changed) {
+              knownElementIdsRef.current = new Set(snapResult.elements.filter(Boolean).map((e) => e.id));
+              queueMicrotask(() => {
+                const api = apiRef.current;
+                if (!api) return;
+                applyingSnapRef.current = true;
+                try {
+                  api.updateScene({
+                    elements: snapResult.elements,
+                    captureUpdate: CaptureUpdateAction.NEVER,
+                  });
+                } finally {
+                  applyingSnapRef.current = false;
+                }
+              });
+            }
+          }
+        } else if (newlyAdded.length > 0) {
+          activeDrawSessionRef.current = null;
+        }
+      }
+    }
+    const editingId = appState?.newElement?.id || null;
+    knownElementIdsRef.current = new Set(
+      elements.filter((e) => e && e.id !== editingId).map((e) => e.id)
+    );
+    const liveSelectedIds = Object.keys(appState?.selectedElementIds || {}).filter(
+      (id) => appState.selectedElementIds[id]
+    );
+    const liveSelectedCount = liveSelectedIds.length
+      ? elements.filter((el) => !el.isDeleted && appState.selectedElementIds[el.id]).length
+      : 0;
+    const liveToolType = appState?.activeTool?.type || 'selection';
+    const hostNode = wrapperRef.current;
+    const isPrimaryToolbarButton = (selector) => {
+      const matches = hostNode?.querySelectorAll?.(selector);
+      if (!matches || matches.length === 0) return false;
+      for (const el of matches) {
+        if (!el.closest('.App-toolbar__extra-tools-dropdown, .tool-popover-content')) {
+          return true;
+        }
+      }
+      return false;
+    };
+    const directToolSelector = `.mobile-toolbar [data-testid="toolbar-${liveToolType}"], .App-toolbar [data-testid="toolbar-${liveToolType}"]`;
+    const mappedGroupId = SUBTOOL_TO_GROUP_TESTID[liveToolType];
+    const hasDedicatedToolbarButton = Boolean(
+      isPrimaryToolbarButton(directToolSelector)
+      || (mappedGroupId && isPrimaryToolbarButton(`.mobile-toolbar [data-testid="${mappedGroupId}"], .App-toolbar [data-testid="${mappedGroupId}"]`))
+    );
+    disclosureRef.current.onToolChangedExternally(liveToolType, { hasDedicatedToolbarButton });
+    disclosureRef.current.onSelectionChanged(liveSelectedCount);
+    if (appState?.openMenu || appState?.openDialog?.name || appState?.openSidebar?.name || appState?.contextMenu) {
+      disclosureRef.current.onOverlayOpened();
+    }
+    syncToolPanelFromAppState(appState);
+    syncPenCaseHostAttrs(appState);
+    const disclosureSnap = syncDisclosureToHost();
+    const extractedMm = syncMindmapState(elements, appState);
+
     if (onUiStateChange && appState) {
       const api = apiRef.current;
       const editorInterface = api?.getEditorInterface?.() || {
@@ -1418,8 +1881,12 @@ const ExcalidrawHost = forwardRef(function ExcalidrawHost(props, ref) {
       const openSidebarName = appState.openSidebar?.name || '';
       const openPopup = appState.openPopup || '';
       const hasContextMenu = Boolean(appState.contextMenu);
-      const openOverlay = Boolean(openMenu || openDialog || openSidebarName || openPopup || hasContextMenu);
+      const isOutlineOpenNow = Boolean(outlineOpenRef.current);
+      const openOverlay = Boolean(openMenu || openDialog || openSidebarName || openPopup || hasContextMenu || isOutlineOpenNow);
       const viewModeEnabled = Boolean(appState.viewModeEnabled);
+      const hasMindmap = Boolean(extractedMm);
+      const mindmapLayout = extractedMm?.layout || 'mindmap';
+      const mindmapTheme = extractedMm?.theme || preferredMindmapThemeRef.current || 'vibrant';
       const uiKey = [
         Boolean(api),
         formFactor,
@@ -1443,8 +1910,13 @@ const ExcalidrawHost = forwardRef(function ExcalidrawHost(props, ref) {
         openSidebarName,
         openPopup,
         hasContextMenu,
+        isOutlineOpenNow,
+        hasMindmap,
+        mindmapLayout,
+        mindmapTheme,
         viewModeEnabled,
         appState.theme,
+        disclosureSnap.styleActionsVisible,
       ].join('|');
       if (uiKey !== lastUiStateKeyRef.current) {
         lastUiStateKeyRef.current = uiKey;
@@ -1465,7 +1937,12 @@ const ExcalidrawHost = forwardRef(function ExcalidrawHost(props, ref) {
           editingText,
           isDragging,
           openOverlay,
+          outlineOpen: isOutlineOpenNow,
+          hasMindmap,
+          mindmapLayout,
+          mindmapTheme,
           viewModeEnabled,
+          touchStyleActionsOpen: disclosureSnap.nativeStyleBarVisible,
           openMenu: appState.openMenu || null,
           openDialog: appState.openDialog || null,
           openSidebar: appState.openSidebar || null,
@@ -1525,13 +2002,44 @@ const ExcalidrawHost = forwardRef(function ExcalidrawHost(props, ref) {
     ...(customUIOptions.canvasActions || {}),
   };
 
+  const handleToolPanelUpdate = (patch) => {
+    const api = apiRef.current;
+    if (!api || !patch) return;
+    setToolPanelAppState((prev) => ({ ...prev, ...patch }));
+    const nextAppState = { ...(api.getAppState?.() || {}), ...patch };
+    syncPenCaseHostAttrs(nextAppState);
+    api.updateScene({
+      appState: patch,
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
+  };
+
+  const handleToolPanelSwitch = (nextType) => {
+    const api = apiRef.current;
+    if (!nextType) return;
+    disclosureRef.current.onSwitchToolInConfig(nextType);
+    syncDisclosureToHost();
+    syncPenCaseHostAttrs({ ...(api?.getAppState?.() || {}), activeTool: { type: nextType } });
+    api?.setActiveTool({ type: nextType });
+  };
+
+  const handleToolPanelClose = () => {
+    disclosureRef.current.closeToolConfig();
+    syncDisclosureToHost();
+  };
+
   return (
-    <div ref={wrapperRef} style={{ width: '100%', height: '100%' }}>
+    <div ref={wrapperRef} className="dp-excalidraw-shell">
       <Excalidraw
         onExcalidrawAPI={(api) => {
           apiRef.current = api;
           if (api) {
             lastUiStateKeyRef.current = '';
+            const initialSceneEls = api.getSceneElements?.() || [];
+            knownElementIdsRef.current = new Set(initialSceneEls.filter(Boolean).map((e) => e.id));
+            const liveState = api.getAppState?.();
+            syncToolPanelFromAppState(liveState);
+            syncPenCaseHostAttrs(liveState);
             if (preloadedLibraryForApiRef.current !== api && typeof api.updateLibrary === 'function') {
               preloadedLibraryForApiRef.current = api;
               Promise.resolve(
@@ -1561,9 +2069,53 @@ const ExcalidrawHost = forwardRef(function ExcalidrawHost(props, ref) {
           canvasActions: mergedCanvasActions,
         }}
       >
-        <NativeMainMenu themePreference={themePreference} language={language} setLanguage={setLanguage} />
+        <NativeMainMenu
+          themePreference={themePreference}
+          language={language}
+          setLanguage={setLanguage}
+          isDesktop={touchFormFactor === 'desktop'}
+          onOpenOutline={handleMenuOpenOutline}
+        />
         <NativeWelcomeScreen />
       </Excalidraw>
+      <TouchToolConfigPopover
+        open={Boolean(disclosureState.toolConfigOpen)}
+        formFactor={touchFormFactor}
+        theme={theme}
+        activeToolType={disclosureState.activeToolType}
+        appState={toolPanelAppState}
+        smartSnapEnabled={smartSnapEnabled}
+        onToggleSmartSnap={updateSmartSnapEnabled}
+        onUpdateAppState={handleToolPanelUpdate}
+        onSwitchTool={handleToolPanelSwitch}
+        onClose={handleToolPanelClose}
+      />
+      <MindmapOutlineDrawer
+        open={outlineOpen}
+        formFactor={touchFormFactor}
+        theme={theme}
+        tree={mindmapSnap?.tree || null}
+        layout={mindmapSnap?.layout || 'mindmap'}
+        mindmapTheme={mindmapSnap?.theme || preferredMindmapThemeRef.current || 'vibrant'}
+        selectedNodeId={outlineSelectedNodeId}
+        onClose={() => updateOutlineOpen(false)}
+        onSelectLayout={(nextLayout) => switchMindmapLayout(nextLayout)}
+        onSelectTheme={(nextTheme) => applyMindmapTheme(nextTheme)}
+        onCreateMindmap={(layoutKey) => switchMindmapLayout(layoutKey)}
+        onTreeChange={(nextTree, focusNodeId) => {
+          const api = apiRef.current;
+          if (!api || !nextTree) return;
+          const res = relayoutMindmapScene(api.getSceneElements(), {
+            tree: nextTree,
+            convertToExcalidrawElements,
+          });
+          api.updateScene({
+            elements: res.elements,
+            ...(focusNodeId ? { appState: { selectedElementIds: { [focusNodeId]: true } } } : {}),
+            captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+          });
+        }}
+      />
     </div>
   );
 });
@@ -1725,6 +2277,33 @@ export function mountExcalidrawHost(container, options = {}) {
     },
     exportSceneWebpBase64() {
       return exportSceneWebpBase64(getSafeApi());
+    },
+    getTouchToolDisclosureState() {
+      return unmounted ? null : hostRef.current?.getTouchToolDisclosureState?.() || null;
+    },
+    closeToolConfig() {
+      return unmounted ? null : hostRef.current?.closeToolConfig?.() || null;
+    },
+    setSmartSnapEnabled(nextVal) {
+      return unmounted ? false : Boolean(hostRef.current?.setSmartSnapEnabled?.(nextVal));
+    },
+    getSmartSnapEnabled() {
+      return unmounted ? true : Boolean(hostRef.current?.getSmartSnapEnabled?.());
+    },
+    switchMindmapLayout(nextLayout, opts) {
+      return unmounted ? null : hostRef.current?.switchMindmapLayout?.(nextLayout, opts) || null;
+    },
+    applyMindmapTheme(nextTheme) {
+      return unmounted ? null : hostRef.current?.applyMindmapTheme?.(nextTheme) || null;
+    },
+    getMindmapInfo() {
+      return unmounted ? null : hostRef.current?.getMindmapInfo?.() || null;
+    },
+    setOutlineOpen(nextVal) {
+      return unmounted ? false : Boolean(hostRef.current?.setOutlineOpen?.(nextVal));
+    },
+    isOutlineOpen() {
+      return unmounted ? false : Boolean(hostRef.current?.isOutlineOpen?.());
     },
     unmount() {
       if (unmounted) return;

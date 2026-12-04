@@ -139,13 +139,19 @@ const EXCALIDRAW_ELEMENT_INDEX_RE = /node_modules[\\/]@excalidraw[\\/]element[\\
 const ESM_SH_FALLBACK_RE = /`https:\/\/esm\.sh\/[\s\S]{1,120}?\/dist\/prod\/`/g;
 
 const R0_AUTOSHAPE_TARGET = 'u=t.currentItemRoundness==="round"?{type:Di(r.type)?PE.ADAPTIVE_RADIUS:PE.PROPORTIONAL_RADIUS}:null;switch(r.type){';
-const R0_AUTOSHAPE_REPLACEMENT = 'u=t.currentItemRoundness==="round"?{type:Di(r.type)?PE.ADAPTIVE_RADIUS:PE.PROPORTIONAL_RADIUS}:null;let __dpExt=typeof globalThis<"u"&&typeof globalThis.__DUMBPAD_AUTOSHAPE_RECOGNIZE__==="function"?globalThis.__DUMBPAD_AUTOSHAPE_RECOGNIZE__(e,t.zoom.value,r):null;if(__dpExt){return io({type:"line",x:__dpExt.x,y:__dpExt.y,width:__dpExt.width,height:__dpExt.height,points:__dpExt.points.map(([__px,__py])=>it(__px,__py)),polygon:!0,groupIds:[],frameId:E,locked:!1,angle:0,roundness:null,roughness:t.currentItemRoughness,backgroundColor:t.currentItemBackgroundColor,strokeColor:t.currentItemStrokeColor,fillStyle:t.currentItemFillStyle,opacity:t.currentItemOpacity,strokeStyle:t.currentItemStrokeStyle,strokeWidth:is("line",t.currentItemStrokeWidthKey)})}switch(r.type){';
+const R0_AUTOSHAPE_REPLACEMENT = 'u=t.currentItemRoundness==="round"?{type:Di(r.type)?PE.ADAPTIVE_RADIUS:PE.PROPORTIONAL_RADIUS}:null;let __dpExt=typeof globalThis<"u"&&typeof globalThis.__DUMBPAD_AUTOSHAPE_RECOGNIZE__==="function"?globalThis.__DUMBPAD_AUTOSHAPE_RECOGNIZE__(e,t.zoom.value,r):null;if(__dpExt){if(__dpExt.nativeType){let __dpR=t.currentItemRoundness==="round"?{type:Di(__dpExt.nativeType)?PE.ADAPTIVE_RADIUS:PE.PROPORTIONAL_RADIUS}:null;return _n({type:__dpExt.nativeType,x:__dpExt.x,y:__dpExt.y,width:__dpExt.width,height:__dpExt.height,groupIds:[],angle:0,frameId:E,roundness:__dpR,roughness:t.currentItemRoughness,backgroundColor:t.currentItemBackgroundColor,strokeColor:t.currentItemStrokeColor,fillStyle:t.currentItemFillStyle,opacity:t.currentItemOpacity,strokeStyle:t.currentItemStrokeStyle,strokeWidth:is(__dpExt.nativeType,t.currentItemStrokeWidthKey)})}return io({type:"line",x:__dpExt.x,y:__dpExt.y,width:__dpExt.width,height:__dpExt.height,points:__dpExt.points.map(([__px,__py])=>it(__px,__py)),polygon:!0,groupIds:[],frameId:E,locked:!1,angle:0,roundness:null,roughness:t.currentItemRoughness,backgroundColor:t.currentItemBackgroundColor,strokeColor:t.currentItemStrokeColor,fillStyle:t.currentItemFillStyle,opacity:t.currentItemOpacity,strokeStyle:t.currentItemStrokeStyle,strokeWidth:is("line",t.currentItemStrokeWidthKey)})}switch(r.type){';
 
 const UK_PREVIEW_TARGET = 'if(o&&!Ge(o)){let i=e.state.newElement';
 const UK_PREVIEW_REPLACEMENT = 'if(o&&(!Ge(o)||o.polygon)){let i=e.state.newElement';
 
 const FINALIZE_ARROW_TARGET = 't.state.isBindingEnabled&&Rse(n)&&(n=this.maybeUpgradeLineToArrow(n)??n)';
 const FINALIZE_ARROW_REPLACEMENT = 't.state.isBindingEnabled&&Rse(n)&&!n.polygon&&(n=this.maybeUpgradeLineToArrow(n)??n)';
+
+const MS_TRIGGER_TARGET = 'Gm(A1.Trigger,{asChild:!0,children:Gm(ee,{className:n9({fillable:a.fillable}),type:"toggle",icon:a.icon,checked:p,disabled:t.every(u=>st(e,u.type)),title:qm(a.title),"aria-label":qm(a.title),"data-testid":n,onSelect:()=>{l(u=>!u),i(r)}})})';
+const MS_TRIGGER_REPLACEMENT = 'Gm(A1.Trigger,{asChild:!0,children:Gm(ee,{className:n9("dumbpad-tool-group-trigger",{fillable:a.fillable}),type:"toggle",icon:a.icon,checked:p,disabled:t.every(u=>st(e,u.type)),title:qm(a.title),"aria-label":qm(a.title),"data-testid":n,onSelect:()=>{let __dp=typeof globalThis<"u"&&typeof globalThis.__DUMBPAD_ON_TOOL_GROUP_TRIGGER__==="function"?globalThis.__DUMBPAD_ON_TOOL_GROUP_TRIGGER__({activeToolType:c,groupTypes:t.map(u=>u.type),defaultOption:r,isSubPopoverOpen:s}):null;if(__dp){l(Boolean(__dp.nextSubPopoverOpen));__dp.shouldCallToolChange&&i(r)}else{l(u=>!u),i(r)}}})})';
+
+const MS_OPTION_TARGET = 'onSelect:()=>{e.state.activeTool.type!==u&&(fe("toolbar",u,"ui"),e.setActiveTool({type:u}),i?.(u))}},u))})]})};';
+const MS_OPTION_REPLACEMENT = 'onSelect:()=>{e.state.activeTool.type!==u&&(fe("toolbar",u,"ui"),e.setActiveTool({type:u}),i?.(u));if(typeof globalThis<"u"&&typeof globalThis.__DUMBPAD_ON_TOOL_GROUP_OPTION__==="function"){let __dp=globalThis.__DUMBPAD_ON_TOOL_GROUP_OPTION__({optionType:u,groupTypes:t.map(x=>x.type)});__dp&&__dp.closeSubPopover&&l(!1)}}},u))})]})};';
 
 function assertSingleReplace(source, target, replacement, label, counter) {
   const count = source.split(target).length - 1;
@@ -185,6 +191,20 @@ function createExcalidrawProdPatchPlugin(patchCounters) {
             'Patch C (Hf.finalize !n.polygon)',
             patchCounters.finalizeGuard
           );
+          source = assertSingleReplace(
+            source,
+            MS_TRIGGER_TARGET,
+            MS_TRIGGER_REPLACEMENT,
+            'Patch D (ms group trigger hook)',
+            patchCounters.msTrigger
+          );
+          source = assertSingleReplace(
+            source,
+            MS_OPTION_TARGET,
+            MS_OPTION_REPLACEMENT,
+            'Patch E (ms group option hook)',
+            patchCounters.msOption
+          );
           changed = true;
         }
 
@@ -222,6 +242,8 @@ async function build() {
     r0Hook: { value: 0 },
     ukPreview: { value: 0 },
     finalizeGuard: { value: 0 },
+    msTrigger: { value: 0 },
+    msOption: { value: 0 },
   };
 
   fs.mkdirSync(OUT_DIR, { recursive: true });

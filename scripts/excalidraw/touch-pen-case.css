@@ -1,0 +1,466 @@
+/* DumbPad Stage 0 移动端 / 平板端拟真文具笔盒工具栏样式：仅作用域在 phone / tablet，桌面端保持 100% 官网原生 */
+
+.dp-excalidraw-shell {
+  width: 100%;
+  height: 100%;
+}
+
+.dp-excalidraw-shell[data-dp-touch-surface="phone"],
+.dp-excalidraw-shell[data-dp-touch-surface="tablet"] {
+  --dp-dock-bg: rgba(255, 255, 255, 0.92);
+  --dp-dock-border: rgba(15, 23, 42, 0.1);
+  --dp-dock-shadow: 0 10px 28px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --dp-dock-cradle: rgba(105, 101, 219, 0.12);
+  --dp-dock-cradle-ring: rgba(105, 101, 219, 0.28);
+  --dp-dock-dot: rgba(100, 116, 139, 0.55);
+  --dp-dock-dot-active: #5b57d1;
+}
+
+.dp-excalidraw-shell[data-dp-touch-surface="phone"][data-dp-theme="dark"],
+.dp-excalidraw-shell[data-dp-touch-surface="tablet"][data-dp-theme="dark"] {
+  --dp-dock-bg: rgba(34, 35, 43, 0.92);
+  --dp-dock-border: rgba(255, 255, 255, 0.11);
+  --dp-dock-shadow: 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --dp-dock-cradle: rgba(168, 165, 255, 0.18);
+  --dp-dock-cradle-ring: rgba(168, 165, 255, 0.36);
+  --dp-dock-dot: rgba(161, 163, 178, 0.55);
+  --dp-dock-dot-active: #a8a5ff;
+}
+
+/* ========================= 手机端底部拟真笔盒 Dock ========================= */
+.dp-excalidraw-shell[data-dp-touch-surface="phone"] .excalidraw .App-bottom-bar > .Island:not(.mobile-shape-actions) {
+  position: relative;
+  z-index: 10;
+  border-radius: 22px;
+  padding: 4px 6px 5px;
+  background: var(--dp-dock-bg);
+  border: 1px solid var(--dp-dock-border);
+  box-shadow: var(--dp-dock-shadow);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.dp-excalidraw-shell[data-dp-touch-surface="phone"] .excalidraw .mobile-toolbar {
+  height: 50px;
+  align-items: flex-end;
+  gap: 3px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0 1px;
+}
+
+@media (max-width: 360px) {
+  .dp-excalidraw-shell[data-dp-touch-surface="phone"] .excalidraw .App-bottom-bar > .Island:not(.mobile-shape-actions) {
+    padding: 3px 4px 4px;
+  }
+
+  .dp-excalidraw-shell[data-dp-touch-surface="phone"] .excalidraw .mobile-toolbar {
+    gap: 1px;
+  }
+}
+
+@media (max-height: 500px) {
+  .dp-excalidraw-shell[data-dp-touch-surface="phone"] .excalidraw .mobile-toolbar {
+    height: 42px;
+  }
+}
+
+.dp-excalidraw-shell[data-dp-touch-surface="phone"] .excalidraw .mobile-toolbar .ToolIcon {
+  position: relative;
+  height: 48px;
+  border-radius: 13px;
+}
+
+@media (max-height: 500px) {
+  .dp-excalidraw-shell[data-dp-touch-surface="phone"] .excalidraw .mobile-toolbar .ToolIcon {
+    height: 40px;
+  }
+}
+
+.dp-excalidraw-shell[data-dp-touch-surface="phone"] .excalidraw .mobile-toolbar .ToolIcon__icon {
+  position: relative;
+  width: 2.2rem;
+  height: 46px;
+  border-radius: 13px;
+  background: transparent;
+  overflow: visible;
+  transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+
+@media (max-height: 500px) {
+  .dp-excalidraw-shell[data-dp-touch-surface="phone"] .excalidraw .mobile-toolbar .ToolIcon__icon {
+    height: 38px;
+  }
+
+  .dp-excalidraw-shell[data-dp-touch-surface="phone"]
+    :where(.mobile-toolbar, .tool-popover-content)
+    .ToolIcon
+    .ToolIcon__icon::before,
+  .dp-excalidraw-shell[data-dp-touch-surface="phone"]
+    :where(.mobile-toolbar, .tool-popover-content)
+    .ToolIcon
+    .ToolIcon__icon::after {
+    width: 28px;
+    height: 34px;
+  }
+}
+
+/* 保持 ⋮ 扩展菜单图标原生可见与协调质感 */
+.dp-excalidraw-shell[data-dp-touch-surface="phone"] .excalidraw .App-toolbar__extra-tools-trigger--mobile {
+  width: 34px;
+  height: 42px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  color: var(--dp-text, var(--icon-fill-color));
+  transition: background-color 150ms ease, transform 120ms ease;
+}
+
+.dp-excalidraw-shell[data-dp-touch-surface="phone"] .excalidraw .App-toolbar__extra-tools-trigger--mobile:active {
+  transform: scale(0.92);
+}
+
+.dp-excalidraw-shell[data-dp-touch-surface="phone"] .excalidraw .mobile-shape-actions .compact-action-item .ToolIcon__icon {
+  border-radius: 10px;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+}
+
+.dp-excalidraw-shell[data-dp-touch-surface="phone"][data-dp-theme="dark"] .excalidraw .mobile-shape-actions .compact-action-item .ToolIcon__icon {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.34);
+}
+
+/* ========================= 平板端顶部拟真笔盒 Dock ========================= */
+.dp-excalidraw-shell[data-dp-touch-surface="tablet"] .excalidraw .App-toolbar {
+  border-radius: 16px;
+  padding: 3px 6px;
+  background: var(--dp-dock-bg);
+  border: 1px solid var(--dp-dock-border);
+  box-shadow: var(--dp-dock-shadow);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.dp-excalidraw-shell[data-dp-touch-surface="tablet"] .excalidraw .App-toolbar .ToolIcon__icon {
+  position: relative;
+  width: 34px;
+  height: 38px;
+  border-radius: 10px;
+  overflow: visible;
+  transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.dp-excalidraw-shell[data-dp-touch-surface="tablet"] .excalidraw .App-toolbar [data-testid="toolbar-lock"] .ToolIcon__icon svg {
+  opacity: 1;
+}
+
+/* ========================= 15 种映射文具图标统一视觉层 ========================= */
+:is(
+  .dp-excalidraw-shell[data-dp-touch-surface="phone"],
+  .dp-excalidraw-shell[data-dp-touch-surface="tablet"]
+)
+  :where(.mobile-toolbar, .App-toolbar, .tool-popover-content)
+  .ToolIcon:where(
+    [data-testid="toolbar-hand"],
+    [data-testid="toolbar-selection"],
+    [data-testid="toolbar-lasso"],
+    [data-testid="toolbar-freedraw"],
+    [data-testid="toolbar-autoshape"],
+    [data-testid="toolbar-eraser"],
+    [data-testid="toolbar-rectangle"],
+    [data-testid="toolbar-diamond"],
+    [data-testid="toolbar-ellipse"],
+    [data-testid="toolbar-arrow"],
+    [data-testid="toolbar-line"],
+    [data-testid="toolbar-text"],
+    [data-testid="toolbar-stickynote"],
+    [data-testid="toolbar-image"],
+    [data-testid="toolbar-frame"]
+  )
+  .ToolIcon__icon > svg {
+  opacity: 0;
+  pointer-events: none;
+}
+
+:is(
+  .dp-excalidraw-shell[data-dp-touch-surface="phone"],
+  .dp-excalidraw-shell[data-dp-touch-surface="tablet"]
+)
+  :where(.mobile-toolbar, .App-toolbar, .tool-popover-content)
+  .ToolIcon:where(
+    [data-testid="toolbar-hand"],
+    [data-testid="toolbar-selection"],
+    [data-testid="toolbar-lasso"],
+    [data-testid="toolbar-freedraw"],
+    [data-testid="toolbar-autoshape"],
+    [data-testid="toolbar-eraser"],
+    [data-testid="toolbar-rectangle"],
+    [data-testid="toolbar-diamond"],
+    [data-testid="toolbar-ellipse"],
+    [data-testid="toolbar-arrow"],
+    [data-testid="toolbar-line"],
+    [data-testid="toolbar-text"],
+    [data-testid="toolbar-stickynote"],
+    [data-testid="toolbar-image"],
+    [data-testid="toolbar-frame"]
+  )
+  .ToolIcon__icon::before,
+:is(
+  .dp-excalidraw-shell[data-dp-touch-surface="phone"],
+  .dp-excalidraw-shell[data-dp-touch-surface="tablet"]
+)
+  :where(.mobile-toolbar, .App-toolbar, .tool-popover-content)
+  .ToolIcon:where(
+    [data-testid="toolbar-hand"],
+    [data-testid="toolbar-selection"],
+    [data-testid="toolbar-lasso"],
+    [data-testid="toolbar-freedraw"],
+    [data-testid="toolbar-autoshape"],
+    [data-testid="toolbar-eraser"],
+    [data-testid="toolbar-rectangle"],
+    [data-testid="toolbar-diamond"],
+    [data-testid="toolbar-ellipse"],
+    [data-testid="toolbar-arrow"],
+    [data-testid="toolbar-line"],
+    [data-testid="toolbar-text"],
+    [data-testid="toolbar-stickynote"],
+    [data-testid="toolbar-image"],
+    [data-testid="toolbar-frame"]
+  )
+  .ToolIcon__icon::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 32px;
+  height: 42px;
+  margin: auto;
+  pointer-events: none;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  transform: translateY(5px) scale(0.94);
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.14));
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), filter 180ms ease;
+}
+
+.dp-excalidraw-shell[data-dp-touch-surface="tablet"]
+  :where(.App-toolbar, .tool-popover-content)
+  .ToolIcon:where(
+    [data-testid="toolbar-hand"],
+    [data-testid="toolbar-selection"],
+    [data-testid="toolbar-lasso"],
+    [data-testid="toolbar-freedraw"],
+    [data-testid="toolbar-autoshape"],
+    [data-testid="toolbar-eraser"],
+    [data-testid="toolbar-rectangle"],
+    [data-testid="toolbar-diamond"],
+    [data-testid="toolbar-ellipse"],
+    [data-testid="toolbar-arrow"],
+    [data-testid="toolbar-line"],
+    [data-testid="toolbar-text"],
+    [data-testid="toolbar-stickynote"],
+    [data-testid="toolbar-image"],
+    [data-testid="toolbar-frame"]
+  )
+  .ToolIcon__icon::before,
+.dp-excalidraw-shell[data-dp-touch-surface="tablet"]
+  :where(.App-toolbar, .tool-popover-content)
+  .ToolIcon:where(
+    [data-testid="toolbar-hand"],
+    [data-testid="toolbar-selection"],
+    [data-testid="toolbar-lasso"],
+    [data-testid="toolbar-freedraw"],
+    [data-testid="toolbar-autoshape"],
+    [data-testid="toolbar-eraser"],
+    [data-testid="toolbar-rectangle"],
+    [data-testid="toolbar-diamond"],
+    [data-testid="toolbar-ellipse"],
+    [data-testid="toolbar-arrow"],
+    [data-testid="toolbar-line"],
+    [data-testid="toolbar-text"],
+    [data-testid="toolbar-stickynote"],
+    [data-testid="toolbar-image"],
+    [data-testid="toolbar-frame"]
+  )
+  .ToolIcon__icon::after {
+  width: 28px;
+  height: 36px;
+  transform: translateY(2px) scale(0.95);
+}
+
+/* 激活态微浮起：取出笔袋质感 + 轻量柔光托底 */
+:is(
+  .dp-excalidraw-shell[data-dp-touch-surface="phone"],
+  .dp-excalidraw-shell[data-dp-touch-surface="tablet"]
+)
+  :where(.mobile-toolbar, .App-toolbar, .tool-popover-content)
+  .ToolIcon.ToolIcon--checked:where(
+    [data-testid="toolbar-hand"],
+    [data-testid="toolbar-selection"],
+    [data-testid="toolbar-lasso"],
+    [data-testid="toolbar-freedraw"],
+    [data-testid="toolbar-autoshape"],
+    [data-testid="toolbar-eraser"],
+    [data-testid="toolbar-rectangle"],
+    [data-testid="toolbar-diamond"],
+    [data-testid="toolbar-ellipse"],
+    [data-testid="toolbar-arrow"],
+    [data-testid="toolbar-line"],
+    [data-testid="toolbar-text"],
+    [data-testid="toolbar-stickynote"],
+    [data-testid="toolbar-image"],
+    [data-testid="toolbar-frame"]
+  )
+  .ToolIcon__icon {
+  background: var(--dp-dock-cradle);
+  box-shadow: inset 0 0 0 1px var(--dp-dock-cradle-ring);
+}
+
+:is(
+  .dp-excalidraw-shell[data-dp-touch-surface="phone"],
+  .dp-excalidraw-shell[data-dp-touch-surface="tablet"]
+)
+  :where(.mobile-toolbar, .App-toolbar, .tool-popover-content)
+  .ToolIcon.ToolIcon--checked:where(
+    [data-testid="toolbar-hand"],
+    [data-testid="toolbar-selection"],
+    [data-testid="toolbar-lasso"],
+    [data-testid="toolbar-freedraw"],
+    [data-testid="toolbar-autoshape"],
+    [data-testid="toolbar-eraser"],
+    [data-testid="toolbar-rectangle"],
+    [data-testid="toolbar-diamond"],
+    [data-testid="toolbar-ellipse"],
+    [data-testid="toolbar-arrow"],
+    [data-testid="toolbar-line"],
+    [data-testid="toolbar-text"],
+    [data-testid="toolbar-stickynote"],
+    [data-testid="toolbar-image"],
+    [data-testid="toolbar-frame"]
+  )
+  .ToolIcon__icon::before,
+:is(
+  .dp-excalidraw-shell[data-dp-touch-surface="phone"],
+  .dp-excalidraw-shell[data-dp-touch-surface="tablet"]
+)
+  :where(.mobile-toolbar, .App-toolbar, .tool-popover-content)
+  .ToolIcon.ToolIcon--checked:where(
+    [data-testid="toolbar-hand"],
+    [data-testid="toolbar-selection"],
+    [data-testid="toolbar-lasso"],
+    [data-testid="toolbar-freedraw"],
+    [data-testid="toolbar-autoshape"],
+    [data-testid="toolbar-eraser"],
+    [data-testid="toolbar-rectangle"],
+    [data-testid="toolbar-diamond"],
+    [data-testid="toolbar-ellipse"],
+    [data-testid="toolbar-arrow"],
+    [data-testid="toolbar-line"],
+    [data-testid="toolbar-text"],
+    [data-testid="toolbar-stickynote"],
+    [data-testid="toolbar-image"],
+    [data-testid="toolbar-frame"]
+  )
+  .ToolIcon__icon::after {
+  transform: translateY(-2px) scale(1.04);
+  filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.24));
+}
+
+:is(
+  .dp-excalidraw-shell[data-dp-touch-surface="phone"],
+  .dp-excalidraw-shell[data-dp-touch-surface="tablet"]
+)
+  :where(.mobile-toolbar, .App-toolbar, .tool-popover-content)
+  .ToolIcon:active
+  .ToolIcon__icon::before,
+:is(
+  .dp-excalidraw-shell[data-dp-touch-surface="phone"],
+  .dp-excalidraw-shell[data-dp-touch-surface="tablet"]
+)
+  :where(.mobile-toolbar, .App-toolbar, .tool-popover-content)
+  .ToolIcon:active
+  .ToolIcon__icon::after {
+  transform: translateY(1px) scale(0.95);
+}
+
+/* 多子工具分组微点指示 */
+:is(
+  .dp-excalidraw-shell[data-dp-touch-surface="phone"],
+  .dp-excalidraw-shell[data-dp-touch-surface="tablet"]
+)
+  .dumbpad-tool-group-trigger::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--dp-dock-dot);
+  pointer-events: none;
+}
+
+:is(
+  .dp-excalidraw-shell[data-dp-touch-surface="phone"],
+  .dp-excalidraw-shell[data-dp-touch-surface="tablet"]
+)
+  .dumbpad-tool-group-trigger.ToolIcon--checked::after {
+  background: var(--dp-dock-dot-active);
+}
+
+/* ========================= 二级子工具气泡统一拟真托盘 ========================= */
+:is(
+  .dp-excalidraw-shell[data-dp-touch-surface="phone"],
+  .dp-excalidraw-shell[data-dp-touch-surface="tablet"]
+)
+  .excalidraw
+  .tool-popover-content {
+  position: relative;
+  z-index: 1200;
+  border-radius: 16px;
+  padding: 6px 8px;
+  gap: 6px;
+  background: var(--dp-dock-bg);
+  border: 1px solid var(--dp-dock-border);
+  box-shadow: var(--dp-dock-shadow);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.dp-excalidraw-shell[data-dp-touch-surface="tablet"]
+  .excalidraw
+  .tool-popover-content
+  .ToolIcon__icon,
+.dp-excalidraw-shell[data-dp-touch-surface="phone"]
+  .excalidraw
+  .tool-popover-content
+  .ToolIcon__icon {
+  position: relative;
+  width: 38px;
+  height: 42px;
+  border-radius: 11px;
+  overflow: visible;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(
+    .dp-excalidraw-shell[data-dp-touch-surface="phone"],
+    .dp-excalidraw-shell[data-dp-touch-surface="tablet"]
+  )
+    :where(.mobile-toolbar, .App-toolbar, .tool-popover-content)
+    .ToolIcon
+    .ToolIcon__icon::before,
+  :is(
+    .dp-excalidraw-shell[data-dp-touch-surface="phone"],
+    .dp-excalidraw-shell[data-dp-touch-surface="tablet"]
+  )
+    :where(.mobile-toolbar, .App-toolbar, .tool-popover-content)
+    .ToolIcon
+    .ToolIcon__icon::after {
+    transition-duration: 0.01ms;
+  }
+}

@@ -482,6 +482,238 @@ function pathLength(pts, closed = false) {
   return total;
 }
 
+function completeMissingCorner(effPoints, rdpPts, effBBox, effDiag, effGap) {
+  if (!Array.isArray(rdpPts) || rdpPts.length < 4 || effGap < 6) return null;
+  const start = rdpPts[0];
+  let nextStart = null;
+  for (let i = 1; i < rdpPts.length; i += 1) {
+    if (Math.hypot(rdpPts[i][0] - start[0], rdpPts[i][1] - start[1]) >= 0.08 * effDiag) {
+      nextStart = rdpPts[i];
+      break;
+    }
+  }
+  const end = rdpPts[rdpPts.length - 1];
+  let prevEnd = null;
+  for (let i = rdpPts.length - 2; i >= 0; i -= 1) {
+    if (Math.hypot(rdpPts[i][0] - end[0], rdpPts[i][1] - end[1]) >= 0.08 * effDiag) {
+      prevEnd = rdpPts[i];
+      break;
+    }
+  }
+  if (!nextStart || !prevEnd) return null;
+
+  const firstLegLen = Math.hypot(nextStart[0] - start[0], nextStart[1] - start[1]);
+  const lastLegLen = Math.hypot(end[0] - prevEnd[0], end[1] - prevEnd[1]);
+  // Require straightish opening/closing legs so smooth arcs (circles) are left rounded
+  if (firstLegLen < 0.10 * effDiag || lastLegLen < 0.10 * effDiag) return null;
+
+  const bx = (start[0] - nextStart[0]) / firstLegLen;
+  const by = (start[1] - nextStart[1]) / firstLegLen;
+  const fx = (end[0] - prevEnd[0]) / lastLegLen;
+  const fy = (end[1] - prevEnd[1]) / lastLegLen;
+
+  const cosAng = Math.max(-1, Math.min(1, (-fx) * (-bx) + (-fy) * (-by)));
+  const intDeg = (Math.acos(cosAng) * 180) / Math.PI;
+  if (intDeg < 28 || intDeg > 148) return null;
+
+  const denom = fx * by - fy * bx;
+  if (Math.abs(denom) <= 1e-6) return null;
+  const rx = start[0] - end[0];
+  const ry = start[1] - end[1];
+  const tEnd = (rx * by - ry * bx) / denom;
+  const tStart = (rx * fy - ry * fx) / denom;
+  if (tEnd <= 0 || tStart <= 0) return null;
+  if (tEnd > 0.45 * effDiag || tStart > 0.45 * effDiag) return null;
+  const maxCornerSum = Math.min(2.65, 1.15 / Math.max(0.25, Math.sin((intDeg * Math.PI) / 360))) * effGap;
+  if (tEnd + tStart > maxCornerSum) return null;
+
+  const cx = end[0] + tEnd * fx;
+  const cy = end[1] + tEnd * fy;
+  const [bMinX, bMinY, bMaxX, bMaxY] = effBBox;
+  const dxOut = Math.max(0, bMinX - cx, cx - bMaxX);
+  const dyOut = Math.max(0, bMinY - cy, cy - bMaxY);
+  if (dxOut > 0.25 * effDiag || dyOut > 0.25 * effDiag) return null;
+
+  return [...effPoints, [cx, cy]];
+}
+
+function computeLoopTrimAndClosure(rawPoints, diag, totalLen, gapRatio) {
+  let startClosestDist = Infinity;
+  let cutStart = 0;
+  let cutEnd = rawPoints.length - 1;
+  let seamPt = null;
+  const maxStartIdx = Math.floor((rawPoints.length - 1) * 0.30);
+  const minEndIdx = Math.ceil((rawPoints.length - 1) * 0.66);
+
+  if (maxStartIdx >= 1 && minEndIdx < rawPoints.length - 1 && minEndIdx > maxStartIdx + 2) {
+    // 1. Prefer exact segment crossing between early prefix and late suffix (overshot tail)
+    outer:
+    for (let i = maxStartIdx; i >= 0; i -= 1) {
+      for (let j = minEndIdx; j < rawPoints.length - 1; j += 1) {
+        const a = rawPoints[i];
+        const b = rawPoints[i + 1];
+        const c = rawPoints[j];
+        const d = rawPoints[j + 1];
+        const denom = (b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0]);
+        if (Math.abs(denom) <= 1e-9) continue;
+        const rx = c[0] - a[0];
+        const ry = c[1] - a[1];
+        const t = (rx * (d[1] - c[1]) - ry * (d[0] - c[0])) / denom;
+        const u = (rx * (b[1] - a[1]) - ry * (b[0] - a[0])) / denom;
+        if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
+          const ix = a[0] + t * (b[0] - a[0]);
+          const iy = a[1] + t * (b[1] - a[1]);
+          const innerLen = pathLength([[ix, iy], ...rawPoints.slice(i + 1, j + 1), [ix, iy]], false);
+          if (innerLen >= 0.70 * totalLen) {
+            cutStart = i;
+            cutEnd = j + 1;
+            seamPt = [ix, iy];
+            break outer;
+          }
+        }
+      }
+    }
+
+    // 2. Fallback: closest vertex approach between prefix & suffix tails (small overshoot seam without exact crossing)
+    if (!seamPt && gapRatio <= 0.22) {
+      for (let i = 0; i <= maxStartIdx; i += 1) {
+        for (let j = minEndIdx; j < rawPoints.length; j += 1) {
+          const d = Math.hypot(rawPoints[i][0] - rawPoints[j][0], rawPoints[i][1] - rawPoints[j][1]);
+          if (d < startClosestDist) {
+            const innerLen = pathLength(rawPoints.slice(i, j + 1), false);
+            if (innerLen >= 0.70 * totalLen && totalLen - innerLen <= 0.24 * totalLen) {
+              startClosestDist = d;
+              if (d <= 0.10 * diag && !(i === 0 && j === rawPoints.length - 1)) {
+                cutStart = i;
+                cutEnd = j;
+                seamPt = [(rawPoints[i][0] + rawPoints[j][0]) / 2, (rawPoints[i][1] + rawPoints[j][1]) / 2];
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  let effPoints = rawPoints.slice();
+  let wasTrimmed = false;
+  if (seamPt) {
+    const middle = rawPoints.slice(cutStart + 1, cutEnd);
+    const tailLen = totalLen - pathLength([seamPt, ...middle, seamPt], false);
+    if (middle.length >= 4 && tailLen >= 0 && tailLen <= 0.24 * totalLen) {
+      effPoints = [seamPt, ...middle, seamPt];
+      wasTrimmed = true;
+    }
+  }
+
+  let effBBox = computeBBox(effPoints);
+  const effW = Math.max(1, effBBox[2] - effBBox[0]);
+  const effH = Math.max(1, effBBox[3] - effBBox[1]);
+  const effDiag = Math.hypot(effW, effH);
+  const effLen = pathLength(effPoints, false);
+  const effGap = effPoints.length >= 2
+    ? Math.hypot(effPoints[effPoints.length - 1][0] - effPoints[0][0], effPoints[effPoints.length - 1][1] - effPoints[0][1])
+    : 0;
+  const effGapRatio = effLen > 0 ? effGap / effLen : 1;
+
+  const rdpPts = rdpOpen(effPoints, Math.max(2, 0.028 * effDiag));
+  let netTurnDeg = 0;
+  let absTurnDeg = 0;
+  for (let i = 1; i < rdpPts.length - 1; i += 1) {
+    const a = rdpPts[i - 1];
+    const b = rdpPts[i];
+    const c = rdpPts[i + 1];
+    const v1x = b[0] - a[0];
+    const v1y = b[1] - a[1];
+    const v2x = c[0] - b[0];
+    const v2y = c[1] - b[1];
+    if (Math.hypot(v1x, v1y) < 1e-4 || Math.hypot(v2x, v2y) < 1e-4) continue;
+    const ang = (Math.atan2(v1x * v2y - v1y * v2x, v1x * v2x + v1y * v2y) * 180) / Math.PI;
+    netTurnDeg += ang;
+    absTurnDeg += Math.abs(ang);
+  }
+  const hullArea = rdpPts.length >= 3 ? Math.abs(signedPolygonArea(rdpPts)) : 0;
+  const isNearClosed = effGapRatio <= 0.22 && (
+    effGapRatio <= 0.12
+    || (
+      absTurnDeg >= 225
+      && Math.abs(netTurnDeg) >= 215
+      && effGap / Math.max(1, effDiag) <= 0.45
+      && hullArea >= 0.14 * effW * effH
+    )
+  );
+
+  let cornerCompleted = false;
+  if (isNearClosed && effGap >= 6 && effGapRatio <= 0.22) {
+    const cx = effBBox[0] + effW / 2;
+    const cy = effBBox[1] + effH / 2;
+    const rx = Math.max(1e-6, effW / 2);
+    const ry = Math.max(1e-6, effH / 2);
+    let sumEllipseSq = 0;
+    for (const p of effPoints) {
+      const err = Math.hypot((p[0] - cx) / rx, (p[1] - cy) / ry) - 1;
+      sumEllipseSq += err * err;
+    }
+    const rawEllipseRms = effPoints.length ? Math.sqrt(sumEllipseSq / effPoints.length) : 0;
+    const rdpStrict = rdpOpen(effPoints, Math.max(4, 0.048 * effDiag));
+    let maxSharpTurn = 0;
+    for (let i = 1; i + 1 < rdpStrict.length; i += 1) {
+      const turn = Math.abs(exteriorTurnAngleDeg(rdpStrict[i - 1], rdpStrict[i], rdpStrict[i + 1]));
+      if (turn > maxSharpTurn) maxSharpTurn = turn;
+    }
+    if (rawEllipseRms > 0.048 && rdpStrict.length >= 4 && rdpStrict.length <= 7 && maxSharpTurn >= 52) {
+      const completed = completeMissingCorner(effPoints, rdpStrict, effBBox, effDiag, effGap);
+      if (completed) {
+        effPoints = completed;
+        effBBox = computeBBox(effPoints);
+        cornerCompleted = true;
+      }
+    }
+  }
+
+  return {
+    points: effPoints,
+    wasTrimmed,
+    cornerCompleted,
+    isNearClosed,
+    gapRatio: effGapRatio,
+    absTurnDeg,
+    netTurnDeg,
+    bbox: effBBox,
+  };
+}
+
+export function normalizeAutoshapeLoop(rawPoints) {
+  if (!Array.isArray(rawPoints) || rawPoints.length < 6) {
+    return {
+      points: Array.isArray(rawPoints) ? rawPoints.slice() : [],
+      wasTrimmed: false,
+      isNearClosed: false,
+      gapRatio: 1,
+      absTurnDeg: 0,
+      netTurnDeg: 0,
+      bbox: rawPoints?.length ? computeBBox(rawPoints) : [0, 0, 0, 0],
+    };
+  }
+  const [minX, minY, maxX, maxY] = computeBBox(rawPoints);
+  const diag = Math.hypot(maxX - minX, maxY - minY);
+  const totalLen = pathLength(rawPoints, false);
+  const gap = Math.hypot(rawPoints[rawPoints.length - 1][0] - rawPoints[0][0], rawPoints[rawPoints.length - 1][1] - rawPoints[0][1]);
+  const gapRatio = totalLen > 0 ? gap / totalLen : 1;
+  if (totalLen <= 1e-6 || diag < 12) {
+    return {
+      points: rawPoints.slice(),
+      wasTrimmed: false,
+      isNearClosed: false,
+      gapRatio,
+      absTurnDeg: 0,
+      netTurnDeg: 0,
+      bbox: [minX, minY, maxX, maxY],
+    };
+  }
+  return computeLoopTrimAndClosure(rawPoints, diag, totalLen, gapRatio);
+}
+
 function pointToSegmentDistance(p, a, b) {
   const vx = b[0] - a[0];
   const vy = b[1] - a[1];
@@ -953,6 +1185,74 @@ function classifyQuadExtended(ccw, minX, minY, w, h) {
   return null;
 }
 
+function refinePolygonCorners(loop, corners) {
+  if (!Array.isArray(loop) || loop.length < 12 || !Array.isArray(corners) || corners.length < 3) {
+    return corners;
+  }
+  const L = loop.length;
+  const kTurn = 3;
+  const idxForCorner = corners.map((c) => {
+    let bestI = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < L; i += 1) {
+      const d = Math.hypot(loop[i][0] - c[0], loop[i][1] - c[1]);
+      if (d < bestD) {
+        bestD = d;
+        bestI = i;
+      }
+    }
+    return bestI;
+  });
+
+  const refined = corners.map((c, ci) => {
+    const baseIdx = idxForCorner[ci];
+    const turnAt = (j) => exteriorTurnAngleDeg(
+      loop[(j - kTurn + L) % L],
+      loop[(j + L) % L],
+      loop[(j + kTurn) % L],
+    );
+    let bestIdx = baseIdx;
+    let bestTurn = turnAt(baseIdx);
+    for (let off = -3; off <= 3; off += 1) {
+      const cand = (baseIdx + off + L) % L;
+      const t = turnAt(cand);
+      if (t > bestTurn + 4) {
+        bestTurn = t;
+        bestIdx = cand;
+      }
+    }
+    return bestIdx === baseIdx ? c : loop[bestIdx];
+  });
+  return refined;
+}
+
+function estimatePolygonStartAngle(ccw, minX, minY, w, h, sides, canonicalAngles) {
+  const cx = minX + w / 2;
+  const cy = minY + h / 2;
+  const rx = Math.max(1e-6, w / 2);
+  const ry = Math.max(1e-6, h / 2);
+  const period = (2 * Math.PI) / sides;
+  let sinSum = 0;
+  let cosSum = 0;
+  for (const [px, py] of ccw) {
+    const a = Math.atan2((py - cy) / ry, (px - cx) / rx);
+    const folded = ((a * sides) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+    sinSum += Math.sin(folded);
+    cosSum += Math.cos(folded);
+  }
+  const baseAngle = Math.atan2(sinSum, cosSum) / sides;
+  const deg = (180 / Math.PI);
+  for (const canon of canonicalAngles) {
+    let diff = baseAngle - canon;
+    while (diff > period / 2) diff -= period;
+    while (diff < -period / 2) diff += period;
+    if (Math.abs(diff * deg) <= 16) {
+      return canon;
+    }
+  }
+  return baseAngle;
+}
+
 function classifyByCorners(corners, rawPoints, minX, minY, w, h, diag, loop) {
   const n = corners.length;
   if (n < 3 || n > 6) return null;
@@ -962,6 +1262,7 @@ function classifyByCorners(corners, rawPoints, minX, minY, w, h, diag, loop) {
 
   const fit = polygonFitMetrics(rawPoints, ccw, minX, minY, w, h, diag);
   if (fit.polyMaxRatio > 0.15) return null;
+  if (fit.ellipseRms < 0.042 && fit.polyRmsRatio > 0.036) return null;
 
   if (n === 3) {
     if (!isConvexAndRegularish(ccw, 0.28, 22, 138)) return null;
@@ -1002,74 +1303,194 @@ function classifyByCorners(corners, rawPoints, minX, minY, w, h, diag, loop) {
 
   if (n === 5) {
     if (!isConvexAndRegularish(ccw, 0.34, 65, 150)) return null;
-    const sortedY = ccw.slice().sort((a, b) => a[1] - b[1]);
-    const inverted = (sortedY[4][1] - (minY + h / 2)) > (minY + h / 2 - sortedY[0][1]) + 0.08 * h;
+    const startAngle = estimatePolygonStartAngle(ccw, minX, minY, w, h, 5, [-Math.PI / 2, Math.PI / 2]);
     return {
       kind: 'pentagon',
-      absPoints: regularPolygonPoints(minX + w / 2, minY + h / 2, w / 2, h / 2, 5, inverted ? Math.PI / 2 : -Math.PI / 2),
+      absPoints: regularPolygonPoints(minX + w / 2, minY + h / 2, w / 2, h / 2, 5, startAngle),
     };
   }
 
   if (n === 6) {
     if (!isConvexAndRegularish(ccw, 0.34, 75, 152)) return null;
-    const sortedY = ccw.slice().sort((a, b) => a[1] - b[1]);
-    const topDiff = Math.abs(sortedY[1][1] - sortedY[0][1]);
-    const flatTop = topDiff <= 0.14 * h;
+    const startAngle = estimatePolygonStartAngle(ccw, minX, minY, w, h, 6, [0, -Math.PI / 2]);
     return {
       kind: 'hexagon',
-      absPoints: regularPolygonPoints(minX + w / 2, minY + h / 2, w / 2, h / 2, 6, flatTop ? 0 : -Math.PI / 2),
+      absPoints: regularPolygonPoints(minX + w / 2, minY + h / 2, w / 2, h / 2, 6, startAngle),
     };
   }
 
   return null;
 }
 
+function classifyNativeRecovery(effPoints, corners, minX, minY, w, h, diag, loop) {
+  let sharpPolyFit = null;
+  if (corners && corners.length >= 3 && corners.length <= 6) {
+    const ccwAny = ensureCounterClockwise(corners);
+    sharpPolyFit = polygonFitMetrics(effPoints, ccwAny, minX, minY, w, h, diag);
+  }
+
+  if (corners && corners.length === 4) {
+    const ccw = ensureCounterClockwise(corners);
+    if (isConvexAndRegularish(ccw, 0.24, 30, 155)) {
+      const fit = sharpPolyFit;
+      const areaRatio = Math.abs(signedPolygonArea(ccw)) / Math.max(1, w * h);
+      let maxRightAngleDiff = 0;
+      let maxAxisEdgeDiff = 0;
+      for (let i = 0; i < 4; i += 1) {
+        const prev = ccw[(i + 3) % 4];
+        const curr = ccw[i];
+        const next = ccw[(i + 1) % 4];
+        const intDeg = 180 - exteriorTurnAngleDeg(prev, curr, next);
+        maxRightAngleDiff = Math.max(maxRightAngleDiff, Math.abs(intDeg - 90));
+        const dx = Math.abs(next[0] - curr[0]);
+        const dy = Math.abs(next[1] - curr[1]);
+        const edgeAxisDeg = (Math.atan2(Math.min(dx, dy), Math.max(dx, dy)) * 180) / Math.PI;
+        maxAxisEdgeDiff = Math.max(maxAxisEdgeDiff, edgeAxisDeg);
+      }
+      if (
+        !(fit.ellipseRms < 0.042 && fit.polyRmsRatio > 0.036)
+        && fit.polyRmsRatio <= 0.06
+        && maxRightAngleDiff <= 20
+        && maxAxisEdgeDiff <= 16
+        && areaRatio >= 0.72
+      ) {
+        let rx = minX;
+        let ry = minY;
+        let rw = w;
+        let rh = h;
+        if (Math.abs(w - h) / Math.max(w, h) <= 0.10) {
+          const side = (w + h) / 2;
+          rx = minX + (w - side) / 2;
+          ry = minY + (h - side) / 2;
+          rw = side;
+          rh = side;
+        }
+        return {
+          kind: 'native-rectangle',
+          nativeType: 'rectangle',
+          x: round2(rx),
+          y: round2(ry),
+          width: Math.max(1, round2(rw)),
+          height: Math.max(1, round2(rh)),
+        };
+      }
+      const sortedY = ccw.slice().sort((a, b) => a[1] - b[1]);
+      const topBottomSpreadY = Math.abs(sortedY[1][1] - sortedY[0][1]) + Math.abs(sortedY[3][1] - sortedY[2][1]);
+      if (
+        !(fit.ellipseRms < 0.042 && fit.polyRmsRatio > 0.036)
+        && fit.polyRmsRatio <= 0.065
+        && topBottomSpreadY > 0.35 * h
+        && areaRatio >= 0.36
+        && areaRatio <= 0.66
+      ) {
+        return {
+          kind: 'native-diamond',
+          nativeType: 'diamond',
+          x: round2(minX),
+          y: round2(minY),
+          width: Math.max(1, round2(w)),
+          height: Math.max(1, round2(h)),
+        };
+      }
+    }
+  }
+
+  const loopMetrics = polygonFitMetrics(effPoints, loop, minX, minY, w, h, diag);
+  const hullFillRatio = Math.abs(signedPolygonArea(loop)) / Math.max(1, w * h);
+  if (
+    sharpPolyFit
+    && sharpPolyFit.polyRmsRatio <= 0.038
+    && sharpPolyFit.polyRmsRatio * 1.4 < loopMetrics.ellipseRms
+  ) {
+    return null;
+  }
+  if (loopMetrics.ellipseRms <= 0.056 && hullFillRatio >= 0.68 && hullFillRatio <= 0.87) {
+    let ex = minX;
+    let ey = minY;
+    let ew = w;
+    let eh = h;
+    if (Math.abs(w - h) / Math.max(w, h) <= 0.10) {
+      const side = (w + h) / 2;
+      ex = minX + (w - side) / 2;
+      ey = minY + (h - side) / 2;
+      ew = side;
+      eh = side;
+    }
+    return {
+      kind: 'native-ellipse',
+      nativeType: 'ellipse',
+      x: round2(ex),
+      y: round2(ey),
+      width: Math.max(1, round2(ew)),
+      height: Math.max(1, round2(eh)),
+    };
+  }
+  return null;
+}
+
 /**
- * 在原生 autoshape 预览/落笔链路中识别扩展多边形（三角形/五边形/六边形/五角星/平行四边形/梯形）。
- * 命中时返回已归一化的 line(polygon:true) 几何信息 { kind, x, y, width, height, points }；
- * 非闭环或属于原生矩形/菱形/椭圆/线段/箭头时返回 null，交回 Excalidraw 原生识别。
+ * 在原生 autoshape 预览/落笔链路中识别扩展多边形（三角形/五边形/六边形/五角星/平行四边形/梯形），
+ * 并对略有缺口或收笔过冲导致原生退回 freedraw 的闭合手绘补充矩形/菱形/椭圆自闭合恢复。
  */
 export function recognizeExtendedPolygon(rawPoints, zoom = 1, nativePreliminary = null) {
   if (!Array.isArray(rawPoints) || rawPoints.length < 6) return null;
   if (nativePreliminary?.type === 'arrow' || nativePreliminary?.type === 'line') return null;
 
-  const [minX, minY, maxX, maxY] = computeBBox(rawPoints);
+  const [rawMinX, rawMinY, rawMaxX, rawMaxY] = computeBBox(rawPoints);
+  const rawW = rawMaxX - rawMinX;
+  const rawH = rawMaxY - rawMinY;
+  const rawDiag = Math.hypot(rawW, rawH);
+  if (Math.max(rawW, rawH) * (zoom || 1) < 28 || rawW < 12 || rawH < 12 || rawDiag < 18) return null;
+
+  const rawLen = pathLength(rawPoints, false);
+  const rawGap = Math.hypot(rawPoints[rawPoints.length - 1][0] - rawPoints[0][0], rawPoints[rawPoints.length - 1][1] - rawPoints[0][1]);
+  if (rawLen <= 0) return null;
+
+  if (rawGap / rawLen <= 0.22) {
+    const starMatch = detectStarPolygon(rawPoints, rawLen, rawMinX, rawMinY, rawW, rawH, rawDiag);
+    if (starMatch) {
+      const skel = buildClosedPolygonSkeleton(starMatch.absPoints);
+      return { kind: starMatch.kind, x: skel.x, y: skel.y, width: skel.width, height: skel.height, points: skel.points };
+    }
+  }
+
+  const norm = normalizeAutoshapeLoop(rawPoints);
+  if (!norm.isNearClosed) return null;
+
+  const effPoints = norm.points;
+  const [minX, minY, maxX, maxY] = norm.bbox;
   const w = maxX - minX;
   const h = maxY - minY;
   const diag = Math.hypot(w, h);
   if (Math.max(w, h) * (zoom || 1) < 28 || w < 12 || h < 12 || diag < 18) return null;
 
-  const totalLen = pathLength(rawPoints, false);
-  const gap = Math.hypot(rawPoints[rawPoints.length - 1][0] - rawPoints[0][0], rawPoints[rawPoints.length - 1][1] - rawPoints[0][1]);
-  if (totalLen <= 0 || gap / totalLen > 0.24) return null;
-
-  const starMatch = detectStarPolygon(rawPoints, totalLen, minX, minY, w, h, diag);
-  if (starMatch) {
-    const skel = buildClosedPolygonSkeleton(starMatch.absPoints);
-    return { kind: starMatch.kind, x: skel.x, y: skel.y, width: skel.width, height: skel.height, points: skel.points };
-  }
-
-  const loop = resampleClosedLoop(rawPoints, 72);
+  const loop = resampleClosedLoop(effPoints, 72);
   const epsPrimary = Math.max(4, Math.min(18, 0.052 * diag));
-  const cornersPrimary = simplifyClosedCorners(loop, epsPrimary, 0.13 * diag, 25);
-  let matched = classifyByCorners(cornersPrimary, rawPoints, minX, minY, w, h, diag, loop);
+  const cornersPrimary = refinePolygonCorners(loop, simplifyClosedCorners(loop, epsPrimary, 0.13 * diag, 25));
+  let matched = classifyByCorners(cornersPrimary, effPoints, minX, minY, w, h, diag, loop);
 
   if (!matched && cornersPrimary.length >= 4) {
     const epsTight = Math.max(3, Math.min(14, 0.036 * diag));
-    const cornersTight = simplifyClosedCorners(loop, epsTight, 0.11 * diag, 24);
+    const cornersTight = refinePolygonCorners(loop, simplifyClosedCorners(loop, epsTight, 0.11 * diag, 24));
     if (cornersTight.length === 5 || cornersTight.length === 6) {
-      matched = classifyByCorners(cornersTight, rawPoints, minX, minY, w, h, diag, loop);
+      matched = classifyByCorners(cornersTight, effPoints, minX, minY, w, h, diag, loop);
     }
   }
 
-  if (!matched) return null;
-  const skel = buildClosedPolygonSkeleton(matched.absPoints);
-  return {
-    kind: matched.kind,
-    x: skel.x,
-    y: skel.y,
-    width: skel.width,
-    height: skel.height,
-    points: skel.points,
-  };
+  if (matched) {
+    const skel = buildClosedPolygonSkeleton(matched.absPoints);
+    return {
+      kind: matched.kind,
+      x: skel.x,
+      y: skel.y,
+      width: skel.width,
+      height: skel.height,
+      points: skel.points,
+    };
+  }
+
+  if (nativePreliminary?.type === 'freedraw') {
+    return classifyNativeRecovery(effPoints, cornersPrimary, minX, minY, w, h, diag, loop);
+  }
+  return null;
 }

@@ -92,6 +92,19 @@
       overscroll-behavior: contain;
     }
 
+    /* 手机/平板工具两段式展开：点 1 下选工具（防与 .tool-popover-content 遮挡），点 2 下才展开具体配置，保留 flex:1 占位稳住右侧撤销重做 */
+    body[data-touch-ui="phone"] .excalidraw .mobile-shape-actions > div:first-child {
+      transition: opacity 120ms ease;
+    }
+    body[data-touch-ui="phone"][data-touch-style-open="false"] .excalidraw .mobile-shape-actions > div:first-child {
+      visibility: hidden;
+      opacity: 0;
+      pointer-events: none;
+    }
+    body[data-touch-ui="tablet"][data-touch-style-open="false"] .excalidraw .compact-shape-actions-island {
+      display: none;
+    }
+
     .dp-touch-pill {
       position: fixed;
       z-index: 2495;
@@ -100,9 +113,11 @@
       align-items: center;
       gap: 2px;
       padding: 2px;
-      border-radius: 10px;
+      border-radius: 11px;
       border: 1px solid var(--dp-border);
-      background: var(--dp-island-bg);
+      background: color-mix(in srgb, var(--dp-island-bg) 92%, transparent);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
       color: var(--dp-text);
       box-shadow: var(--dp-shadow);
       font: 500 12px/1.2 system-ui, -apple-system, sans-serif;
@@ -112,14 +127,15 @@
     }
     #touch-studio-bar {
       height: 40px;
-      padding: 0;
-      gap: 0;
+      padding: 0 2px;
+      gap: 1px;
     }
     body[data-touch-ui="tablet"] #touch-fit-btn {
       display: none;
     }
 
     .dp-icon-btn {
+      position: relative;
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -143,12 +159,24 @@
       height: 38px;
       border-radius: 9px;
     }
+    #touch-outline-btn.has-mindmap::after {
+      content: '';
+      position: absolute;
+      top: 7px;
+      right: 7px;
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--dp-active-fg);
+      box-shadow: 0 0 0 1.5px var(--dp-island-bg);
+    }
     #touch-fit-btn {
       width: auto;
-      min-width: 44px;
-      padding: 0 8px;
+      min-width: 40px;
+      padding: 0 6px;
       font-variant-numeric: tabular-nums;
-      font-size: 11.5px;
+      font-size: 11px;
+      font-weight: 600;
       color: var(--dp-muted);
     }
     #touch-selection-bar {
@@ -205,14 +233,16 @@
       position: fixed;
       z-index: 2500;
       box-sizing: border-box;
-      width: min(264px, calc(100vw - 16px));
+      width: min(272px, calc(100vw - 16px));
       max-height: calc(100dvh - 120px);
       overflow-y: auto;
       overscroll-behavior: contain;
       padding: 10px;
-      border-radius: 12px;
+      border-radius: 14px;
       border: 1px solid var(--dp-border);
-      background: var(--dp-island-bg);
+      background: color-mix(in srgb, var(--dp-island-bg) 96%, transparent);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
       color: var(--dp-text);
       box-shadow: var(--dp-shadow);
       font: 12px/1.4 system-ui, -apple-system, sans-serif;
@@ -235,6 +265,82 @@
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 6px;
+    }
+    .dp-pop-diagram-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .dp-pop-diagram-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      width: 100%;
+      box-sizing: border-box;
+      min-height: 54px;
+      padding: 6px 6px 5px;
+      border: 1px solid transparent;
+      border-radius: 9px;
+      background: var(--dp-surface-subtle);
+      color: var(--dp-text);
+      font: 500 11.5px/1.15 system-ui, -apple-system, sans-serif;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .dp-pop-diagram-btn:hover { background: var(--dp-hover-bg); }
+    .dp-pop-diagram-btn:active { transform: scale(0.97); }
+    .dp-pop-diagram-btn.is-active {
+      background: var(--dp-active-bg);
+      color: var(--dp-active-fg);
+      border-color: color-mix(in srgb, var(--dp-active-fg) 35%, transparent);
+    }
+    .dp-pop-diagram-thumb {
+      display: block;
+      width: 48px;
+      height: 28px;
+    }
+    .dp-pop-diagram-thumb svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .dp-pop-theme-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 5px;
+    }
+    .dp-pop-theme-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 4px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: var(--dp-surface-subtle);
+      color: var(--dp-text);
+      font: 500 11px/1.1 system-ui, -apple-system, sans-serif;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .dp-pop-theme-btn:hover { background: var(--dp-hover-bg); }
+    .dp-pop-theme-btn.is-active {
+      background: var(--dp-active-bg);
+      color: var(--dp-active-fg);
+      border-color: color-mix(in srgb, var(--dp-active-fg) 35%, transparent);
+    }
+    .dp-theme-swatches {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .dp-theme-swatches i {
+      display: block;
+      width: 9px;
+      height: 9px;
+      border-radius: 999px;
     }
     .dp-pop-shape-grid {
       display: grid;
@@ -303,19 +409,36 @@
       height: 34px;
       padding: 0;
       border-radius: 999px;
-      border: 1.5px solid var(--dp-active-fg);
-      background: var(--dp-island-bg);
-      color: var(--dp-active-fg);
-      font: 600 18px/1 system-ui, sans-serif;
+      border: 1.5px solid #2563eb;
+      background: #2563eb;
+      color: #ffffff;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      box-shadow: var(--dp-shadow);
+      box-shadow: 0 3px 10px rgba(37, 99, 235, 0.28), 0 0 0 2px color-mix(in srgb, var(--dp-island-bg) 92%, transparent);
       pointer-events: auto;
       cursor: pointer;
       touch-action: manipulation;
+      transition: transform 0.1s ease, background-color 0.12s ease;
     }
-    .dp-connect-dot:active { transform: scale(0.9); }
+    .dp-connect-dot svg {
+      width: 15px;
+      height: 15px;
+      display: block;
+    }
+    .dp-connect-dot[data-action="sibling"] {
+      border-color: #0284c7;
+      background: #0284c7;
+    }
+    body[data-touch-ui="phone"] .dp-connect-dot {
+      width: 30px;
+      height: 30px;
+    }
+    body[data-touch-ui="phone"] .dp-connect-dot svg {
+      width: 13px;
+      height: 13px;
+    }
+    .dp-connect-dot:active { transform: scale(0.88); }
 
     @media (max-height: 500px) {
       #touch-studio-bar {
@@ -369,45 +492,76 @@
     }
   </style>
 </head>
-<body data-touch-ui="none">
+<body data-touch-ui="none" data-touch-style-open="false">
   <div id="canvas-host" aria-label="Excalidraw 画布"></div>
 
   <!-- 手机/平板融合原生顶栏的图标优先快捷组：桌面端始终 hidden -->
   <div id="touch-studio-bar" class="dp-touch-pill" hidden role="toolbar" aria-label="触屏快捷工具">
-    <button id="touch-templates-btn" class="dp-icon-btn" type="button" aria-label="模板与样式" title="模板与样式" aria-expanded="false" aria-controls="touch-templates-popover">
-      <svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <rect x="3" y="3" width="7" height="7" rx="1.5"/>
-        <rect x="14" y="3" width="7" height="7" rx="1.5"/>
-        <rect x="14" y="14" width="7" height="7" rx="1.5"/>
-        <path d="M6.5 10v7.5H14"/>
+    <button id="touch-templates-btn" class="dp-icon-btn" type="button" aria-label="导图结构与样式" title="导图结构与样式" aria-expanded="false" aria-controls="touch-templates-popover">
+      <svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="2.5" y="9" width="6.5" height="6" rx="1.6"/>
+        <rect x="14.5" y="3.5" width="7" height="5" rx="1.5"/>
+        <rect x="14.5" y="15.5" width="7" height="5" rx="1.5"/>
+        <path d="M9 12c2.8 0 2.7-6 5.5-6"/>
+        <path d="M9 12c2.8 0 2.7 6 5.5 6"/>
+      </svg>
+    </button>
+    <button id="touch-outline-btn" class="dp-icon-btn" type="button" aria-label="导图大纲视图" title="切换导图大纲编辑" aria-pressed="false">
+      <svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="4.5" cy="6.5" r="1.4" fill="currentColor" stroke="none"/>
+        <path d="M9 6.5h11"/>
+        <circle cx="7.5" cy="12" r="1.3" fill="currentColor" stroke="none"/>
+        <path d="M11.5 12h8.5"/>
+        <circle cx="7.5" cy="17.5" r="1.3" fill="currentColor" stroke="none"/>
+        <path d="M11.5 17.5h8.5"/>
       </svg>
     </button>
     <button id="touch-fit-btn" class="dp-icon-btn" type="button" aria-label="适屏缩放，双击重置 100%" title="单点适屏，双击 100%">100%</button>
     <button id="touch-pen-only-btn" class="dp-icon-btn" type="button" aria-label="仅笔绘模式" title="仅笔绘模式（开启后手指仅缩放平移）" aria-pressed="false">
-      <svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L8 18l-4 1 1-4Z"/>
-        <path d="m14 6 3 3"/>
-        <path d="M15 19h5"/>
+      <svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="m14.5 5.5 4 4L7.8 20.2l-4.6.8.8-4.6Z"/>
+        <path d="m12.5 7.5 4 4"/>
+        <path d="M13 20h7.5"/>
       </svg>
     </button>
   </div>
 
   <div id="touch-popover-backdrop" hidden aria-hidden="true"></div>
 
-  <!-- 模板/绘风/插图轻量弹窗 -->
+  <!-- 结构图模板 / 配色 / 形状 / 绘风轻量弹窗 -->
   <div id="touch-templates-popover" hidden role="dialog" aria-label="模板与样式">
     <div class="dp-pop-section">
-      <div class="dp-pop-title">起步模板</div>
-      <div class="dp-pop-grid">
-        <button id="tpl-flowchart" class="dp-pop-btn" type="button">
-          <svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="3" width="10" height="5" rx="1.5"/><path d="M12 8v4"/><path d="m12 12 4 4-4 4-4-4Z"/></svg>
-          <span>流程图</span>
-        </button>
-        <button id="tpl-mindmap" class="dp-pop-btn" type="button">
-          <svg class="dp-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="9" width="6" height="6" rx="1.5"/><rect x="15" y="4" width="7" height="5" rx="1.5"/><rect x="15" y="15" width="7" height="5" rx="1.5"/><path d="M8 12c3.5 0 3.5-5.5 7-5.5"/><path d="M8 12c3.5 0 3.5 5.5 7 5.5"/></svg>
+      <div class="dp-pop-title">思维导图与结构图</div>
+      <div id="touch-diagrams-grid" class="dp-pop-diagram-grid">
+        <button id="tpl-mindmap" class="dp-pop-diagram-btn" type="button" data-layout="mindmap">
+          <span class="dp-pop-diagram-thumb"><svg viewBox="0 0 64 40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="22" y="15" width="20" height="10" rx="3" fill="currentColor" fill-opacity="0.14"/><rect x="47" y="5" width="14" height="7" rx="2"/><rect x="47" y="28" width="14" height="7" rx="2"/><rect x="3" y="5" width="14" height="7" rx="2"/><rect x="3" y="28" width="14" height="7" rx="2"/><path d="M42 20c3 0 2-11.5 5-11.5M42 20c3 0 2 11.5 5 11.5M22 20c-3 0-2-11.5-5-11.5M22 20c-3 0-2 11.5-5 11.5"/></svg></span>
           <span>思维导图</span>
         </button>
+        <button id="tpl-logic" class="dp-pop-diagram-btn" type="button" data-layout="logic">
+          <span class="dp-pop-diagram-thumb"><svg viewBox="0 0 64 40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3" y="14" width="18" height="12" rx="3" fill="currentColor" fill-opacity="0.14"/><rect x="31" y="4" width="13" height="7" rx="2"/><rect x="31" y="16.5" width="13" height="7" rx="2"/><rect x="31" y="29" width="13" height="7" rx="2"/><path d="M21 20c5 0 5-12.5 10-12.5M21 20h10M21 20c5 0 5 12.5 10 12.5"/></svg></span>
+          <span>逻辑图</span>
+        </button>
+        <button id="tpl-org" class="dp-pop-diagram-btn" type="button" data-layout="org">
+          <span class="dp-pop-diagram-thumb"><svg viewBox="0 0 64 40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="22" y="3" width="20" height="9" rx="2.5" fill="currentColor" fill-opacity="0.14"/><rect x="4" y="25" width="15" height="9" rx="2"/><rect x="24.5" y="25" width="15" height="9" rx="2"/><rect x="45" y="25" width="15" height="9" rx="2"/><path d="M32 12v6M11.5 18h41M11.5 18v7M32 18v7M52.5 18v7"/></svg></span>
+          <span>组织架构图</span>
+        </button>
+        <button id="tpl-tree" class="dp-pop-diagram-btn" type="button" data-layout="tree">
+          <span class="dp-pop-diagram-thumb"><svg viewBox="0 0 64 40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="22" y="3" width="20" height="8" rx="2.5" fill="currentColor" fill-opacity="0.14"/><rect x="38" y="15" width="20" height="7" rx="2"/><rect x="6" y="24" width="20" height="7" rx="2"/><rect x="38" y="31" width="20" height="7" rx="2"/><path d="M32 11v23.5M32 18.5h6M32 27.5h-6M32 34.5h6"/></svg></span>
+          <span>树形图</span>
+        </button>
+        <button id="tpl-timeline" class="dp-pop-diagram-btn" type="button" data-layout="timeline">
+          <span class="dp-pop-diagram-thumb"><svg viewBox="0 0 64 40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><ellipse cx="10" cy="20" rx="7" ry="6" fill="currentColor" fill-opacity="0.14"/><path d="M17 20h43"/><rect x="21" y="5" width="14" height="7" rx="2"/><rect x="33" y="28" width="14" height="7" rx="2"/><rect x="46" y="5" width="14" height="7" rx="2"/><path d="M28 12v8M40 20v8M53 12v8"/></svg></span>
+          <span>时间轴</span>
+        </button>
+        <button id="tpl-flowchart" class="dp-pop-diagram-btn" type="button">
+          <span class="dp-pop-diagram-thumb"><svg viewBox="0 0 64 40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="20" y="3" width="24" height="8" rx="4" fill="currentColor" fill-opacity="0.14"/><rect x="19" y="16" width="26" height="8" rx="2"/><path d="M32 28l11 5-11 5-11-5Z"/><path d="M32 11v5M32 24v4"/></svg></span>
+          <span>流程图</span>
+        </button>
       </div>
+    </div>
+    <div class="dp-pop-section">
+      <div class="dp-pop-title">配色模板</div>
+      <div id="touch-themes-grid" class="dp-pop-theme-grid" role="group" aria-label="导图配色模板"></div>
     </div>
     <div class="dp-pop-section">
       <div class="dp-pop-title">更多形状</div>
@@ -468,10 +622,12 @@
     const hud = document.getElementById('stage0-hud');
     const studioBar = document.getElementById('touch-studio-bar');
     const templatesBtn = document.getElementById('touch-templates-btn');
+    const outlineBtn = document.getElementById('touch-outline-btn');
     const fitBtn = document.getElementById('touch-fit-btn');
     const penOnlyBtn = document.getElementById('touch-pen-only-btn');
     const popoverBackdrop = document.getElementById('touch-popover-backdrop');
     const templatesPopover = document.getElementById('touch-templates-popover');
+    const themesGrid = document.getElementById('touch-themes-grid');
     const shapesGrid = document.getElementById('touch-shapes-grid');
     const selectionBar = document.getElementById('touch-selection-bar');
     const connectHandles = document.getElementById('touch-connect-handles');
@@ -485,9 +641,10 @@
     let currentApi = null;
     let primaryShape = null;
     let selectionInfo = { selectedIds: [], selectedElements: [], primaryShape: null, isPolygonShape: false, canEditExtendedText: false, canGroup: false, canUngroup: false, appState: null };
-    let uiInfo = { formFactor: 'desktop', isTouchScreen: false, isLandscape: true, penMode: false, zoomPercent: 100, editingText: false, isDragging: false, openOverlay: false, viewModeEnabled: false, roughness: 0 };
+    let uiInfo = { formFactor: 'desktop', isTouchScreen: false, isLandscape: true, penMode: false, zoomPercent: 100, editingText: false, isDragging: false, openOverlay: false, outlineOpen: false, hasMindmap: false, mindmapLayout: 'mindmap', mindmapTheme: 'vibrant', viewModeEnabled: false, roughness: 0 };
     let currentTouchMode = 'none';
     let currentStylePreset = 'standard';
+    let currentMindmapTheme = 'vibrant';
     let popoverOpen = false;
     let lastFitTapAt = 0;
     let layoutRaf = 0;
@@ -701,6 +858,9 @@
 
     function setPopoverOpen(nextOpen) {
       popoverOpen = Boolean(nextOpen) && currentTouchMode !== 'none';
+      if (popoverOpen) {
+        currentHost?.closeToolConfig?.();
+      }
       popoverBackdrop.hidden = !popoverOpen;
       templatesPopover.hidden = !popoverOpen;
       templatesBtn.setAttribute('aria-expanded', String(popoverOpen));
@@ -981,76 +1141,128 @@
         templatesPopover.hidden = true;
       }
 
-      // 3. 上下文选中操作栏
+      // 3 & 4. 计算 directional ⊕ 手柄候选位置 + 防遮挡上下文选中操作栏
       const showSelection = !hiddenAll && !popoverOpen && (selectionInfo.selectedElements?.length || 0) >= 1;
       const selBounds = showSelection ? getSelectionViewportBounds() : null;
+      connectHandles.replaceChildren();
+      const handleCandidates = [];
+      let hasTopHandle = false;
+      let hasBottomHandle = false;
+      if (showSelection && selectionInfo.primaryShape && selBounds) {
+        const shape = selectionInfo.primaryShape;
+        const isMindmap = shape.customData?.dumbpad?.role === 'mindmap-node';
+        const dotSize = currentTouchMode === 'phone' ? 30 : 34;
+        const offset = currentTouchMode === 'phone' ? 20 : 24;
+        const mmInfo = isMindmap ? currentHost?.getMindmapInfo?.() : null;
+        let rawHandles = [];
+        if (isMindmap && mmInfo?.tree) {
+          rawHandles = getMindmapDirectionalHandles(shape, mmInfo.tree, mmInfo.layout).map((item) => ({
+            ...item,
+            cx: item.dir === 'right' ? selBounds.right + offset : (item.dir === 'left' ? selBounds.left - offset : selBounds.cx),
+            cy: item.dir === 'down' ? selBounds.bottom + offset : (item.dir === 'up' ? selBounds.top - offset : selBounds.cy),
+          }));
+        } else if (currentTouchMode === 'tablet') {
+          rawHandles = [
+            { dir: 'up', action: 'flow', label: '向上连接节点', cx: selBounds.cx, cy: selBounds.top - offset },
+            { dir: 'right', action: 'flow', label: isMindmap ? '向右添加分支主题' : '向右分支节点', cx: selBounds.right + offset, cy: selBounds.cy },
+            { dir: 'down', action: 'flow', label: '向下一步节点', cx: selBounds.cx, cy: selBounds.bottom + offset },
+            { dir: 'left', action: 'flow', label: '向左连接节点', cx: selBounds.left - offset, cy: selBounds.cy },
+          ];
+        } else if (isMindmap) {
+          rawHandles = [
+            { dir: 'right', action: 'child', side: 'right', label: '向右添加分支主题', cx: selBounds.right + offset, cy: selBounds.cy },
+            { dir: 'down', action: 'sibling', side: 'right', label: '添加同级主题', cx: selBounds.cx, cy: selBounds.bottom + offset },
+          ];
+        } else {
+          rawHandles = [
+            { dir: 'right', action: 'flow', label: '向右分支节点', cx: selBounds.right + offset, cy: selBounds.cy },
+            { dir: 'down', action: 'flow', label: '向下一步节点', cx: selBounds.cx, cy: selBounds.bottom + offset },
+          ];
+        }
+        const shapeVisible = selBounds.right >= 12 && selBounds.left <= vw - 12 && selBounds.bottom >= topSafe && selBounds.top <= bottomSafe;
+        for (const item of rawHandles) {
+          if (!shapeVisible) continue;
+          let left = Math.round(item.cx - dotSize / 2);
+          const top = Math.round(item.cy - dotSize / 2);
+          if (item.dir === 'right') {
+            left = Math.max(Math.round(selBounds.right - 10), Math.min(vw - dotSize - 4, left));
+          } else if (item.dir === 'left') {
+            left = Math.min(Math.round(selBounds.left + 10 - dotSize), Math.max(4, left));
+          }
+          const rect = { left, top, right: left + dotSize, bottom: top + dotSize };
+          const dotCx = left + dotSize / 2;
+          const dotCy = top + dotSize / 2;
+          const coversShapeCenter = Math.abs(dotCx - selBounds.cx) < Math.max(18, (selBounds.right - selBounds.left) * 0.25)
+            && Math.abs(dotCy - selBounds.cy) < Math.max(18, (selBounds.bottom - selBounds.top) * 0.25);
+          if (coversShapeCenter || rect.left < 4 || rect.right > vw - 4 || rect.top < topSafe || rect.bottom > bottomSafe) continue;
+          if (item.dir === 'up') hasTopHandle = true;
+          if (item.dir === 'down') hasBottomHandle = true;
+          handleCandidates.push({ ...item, left, top, rect });
+        }
+      }
+
       let selBarRect = null;
       if (showSelection && selBounds) {
         selectionBar.hidden = false;
         const barW = selectionBar.offsetWidth || 240;
         const barH = selectionBar.offsetHeight || 46;
-        const barLeft = Math.max(8, Math.min(selBounds.cx - barW / 2, vw - barW - 8));
-        const aboveTop = selBounds.top - barH - 12;
-        const belowTop = selBounds.bottom + 12;
-        const minAllowedTop = Math.max(topSafe, 12);
-        const maxAllowedTop = Math.max(minAllowedTop, bottomSafe - barH);
-
-        let barTop = aboveTop;
-        if (aboveTop < minAllowedTop) {
-          barTop = belowTop <= maxAllowedTop ? belowTop : maxAllowedTop;
+        const appState = selectionInfo.appState || currentApi?.getAppState?.();
+        const zoom = appState?.zoom?.value || 1;
+        const scrollX = appState?.scrollX || 0;
+        const scrollY = appState?.scrollY || 0;
+        const selectedSet = new Set(selectionInfo.selectedIds || []);
+        const obstacleRects = [];
+        for (const el of currentApi?.getSceneElements?.() || []) {
+          if (!el || el.isDeleted || selectedSet.has(el.id) || (el.type === 'text' && el.containerId) || el.type === 'arrow' || el.type === 'line') continue;
+          const left = (el.x + scrollX) * zoom + hostEl.getBoundingClientRect().left;
+          const top = (el.y + scrollY) * zoom + hostEl.getBoundingClientRect().top;
+          obstacleRects.push({ left, top, right: left + (el.width || 0) * zoom, bottom: top + (el.height || 0) * zoom });
         }
-        barTop = Math.max(minAllowedTop, Math.min(barTop, maxAllowedTop));
-
-        const candidate = { left: barLeft, top: barTop, right: barLeft + barW, bottom: barTop + barH };
-        if (studioRect && rectsOverlap(candidate, studioRect, 6)) {
-          const pushedDown = studioRect.bottom + 8;
-          if (pushedDown <= maxAllowedTop) {
-            barTop = pushedDown;
-          }
-        }
-        selectionBar.style.left = `${Math.round(barLeft)}px`;
-        selectionBar.style.top = `${Math.round(barTop)}px`;
+        const smartPos = computeSmartSelectionBarPosition({
+          selBounds,
+          barWidth: barW,
+          barHeight: barH,
+          viewport: { width: vw, height: vh },
+          topSafe,
+          bottomSafe,
+          obstacleRects,
+          studioRect,
+          handleRects: handleCandidates.map((h) => h.rect),
+          hasTopHandle,
+          hasBottomHandle,
+        });
+        selectionBar.style.left = `${smartPos.left}px`;
+        selectionBar.style.top = `${smartPos.top}px`;
         selBarRect = selectionBar.getBoundingClientRect();
       } else {
         selectionBar.hidden = true;
       }
 
-      // 4. 平板端四向 + 快连圆点
-      connectHandles.replaceChildren();
-      if (currentTouchMode === 'tablet' && showSelection && selectionInfo.primaryShape && selBounds) {
-        connectHandles.hidden = false;
+      if (handleCandidates.length && showSelection && selectionInfo.primaryShape) {
         const shape = selectionInfo.primaryShape;
         const isMindmap = shape.customData?.dumbpad?.role === 'mindmap-node';
-        const dotSize = 34;
-        const offset = 24;
-        const candidates = [
-          { dir: 'up', label: '向上连接节点', cx: selBounds.cx, cy: selBounds.top - offset },
-          { dir: 'right', label: isMindmap ? '向右添加子节点' : '向右分支节点', cx: selBounds.right + offset, cy: selBounds.cy },
-          { dir: 'down', label: '向下一步节点', cx: selBounds.cx, cy: selBounds.bottom + offset },
-          { dir: 'left', label: '向左连接节点', cx: selBounds.left - offset, cy: selBounds.cy },
-        ];
-        for (const item of candidates) {
-          const left = Math.round(item.cx - dotSize / 2);
-          const top = Math.round(item.cy - dotSize / 2);
-          const rect = { left, top, right: left + dotSize, bottom: top + dotSize };
-          if (rect.left < 8 || rect.right > vw - 8 || rect.top < topSafe || rect.bottom > bottomSafe) continue;
-          if (selBarRect && rectsOverlap(rect, selBarRect, 4)) continue;
-          if (studioRect && rectsOverlap(rect, studioRect, 4)) continue;
+        connectHandles.hidden = false;
+        for (const item of handleCandidates) {
+          if (selBarRect && rectsOverlap(item.rect, selBarRect, 4)) continue;
+          if (studioRect && rectsOverlap(item.rect, studioRect, 4)) continue;
           const dot = document.createElement('button');
           dot.type = 'button';
           dot.className = 'dp-connect-dot';
-          dot.textContent = '+';
+          dot.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
           dot.dataset.dir = item.dir;
+          if (item.action) dot.dataset.action = item.action;
           dot.setAttribute('aria-label', item.label);
-          dot.style.left = `${left}px`;
-          dot.style.top = `${top}px`;
+          dot.title = item.label;
+          dot.style.left = `${item.left}px`;
+          dot.style.top = `${item.top}px`;
           bindTouchAction(dot, () => {
             if (!currentHost) return;
             currentHost.appendConnectedNode(shape.id, {
               direction: item.dir,
               shapeType: 'rectangle',
-              relation: isMindmap && item.dir === 'right' ? 'child' : 'flow',
-              labelText: isMindmap ? '子主题' : '下一步',
+              relation: isMindmap ? (item.action === 'sibling' ? 'sibling' : 'child') : 'flow',
+              side: item.side || null,
+              labelText: isMindmap ? (item.action === 'sibling' ? '同级主题' : '子主题') : '下一步',
               style: currentStylePreset,
             });
           });
@@ -1076,9 +1288,48 @@
       buildStarterTemplateElements,
       exportSceneWebpBase64,
       EXTENDED_SHAPES_CATALOG,
+      MINDMAP_THEMES,
+      getMindmapDirectionalHandles,
+      computeSmartSelectionBarPosition,
     } = runtime;
     document.getElementById('hud-load').textContent = importElapsed + ' ms';
     document.getElementById('hud-build').textContent = runtime.NATIVE_EXCALIDRAW_BUILD.version;
+
+    function syncDiagramAndThemeUI() {
+      const hasMm = Boolean(uiInfo.hasMindmap);
+      const activeLayout = uiInfo.mindmapLayout || 'mindmap';
+      const activeTheme = uiInfo.mindmapTheme || currentMindmapTheme || 'vibrant';
+      for (const btn of document.querySelectorAll('#touch-diagrams-grid [data-layout]')) {
+        btn.classList.toggle('is-active', hasMm && btn.dataset.layout === activeLayout);
+      }
+      if (themesGrid) {
+        for (const btn of themesGrid.querySelectorAll('[data-mindmap-theme]')) {
+          btn.classList.toggle('is-active', btn.dataset.mindmapTheme === activeTheme);
+        }
+      }
+      outlineBtn?.classList.toggle('has-mindmap', hasMm);
+      outlineBtn?.setAttribute('aria-pressed', String(Boolean(uiInfo.outlineOpen)));
+      outlineBtn?.classList.toggle('is-active', Boolean(uiInfo.outlineOpen));
+    }
+
+    if (themesGrid && Array.isArray(MINDMAP_THEMES)) {
+      themesGrid.replaceChildren();
+      for (const item of MINDMAP_THEMES) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'dp-pop-theme-btn';
+        btn.dataset.mindmapTheme = item.key;
+        btn.setAttribute('aria-label', `配色模板 ${item.name}`);
+        btn.innerHTML = `<span class="dp-theme-swatches" aria-hidden="true">${item.swatches.map((hex) => `<i style="background:${hex}"></i>`).join('')}</span><span>${item.name}</span>`;
+        bindTouchAction(btn, () => {
+          currentMindmapTheme = item.key;
+          currentHost?.applyMindmapTheme(item.key);
+          syncDiagramAndThemeUI();
+        });
+        themesGrid.append(btn);
+      }
+      syncDiagramAndThemeUI();
+    }
 
     if (shapesGrid && Array.isArray(EXTENDED_SHAPES_CATALOG)) {
       shapesGrid.replaceChildren();
@@ -1159,10 +1410,15 @@
           },
           onUiStateChange(nextUi) {
             uiInfo = nextUi;
+            if (nextUi.mindmapTheme) currentMindmapTheme = nextUi.mindmapTheme;
+            if (typeof nextUi.touchStyleActionsOpen === 'boolean') {
+              document.body.dataset.touchStyleOpen = String(nextUi.touchStyleActionsOpen);
+            }
             fitBtn.textContent = `${nextUi.zoomPercent}%`;
             penOnlyBtn.setAttribute('aria-pressed', String(Boolean(nextUi.penMode)));
             penOnlyBtn.classList.toggle('is-active', Boolean(nextUi.penMode));
             syncPresetButtons(nextUi.currentItemRoughness === 0 ? 'standard' : 'sketch');
+            syncDiagramAndThemeUI();
             if (nextUi.openOverlay && popoverOpen) {
               popoverOpen = false;
               popoverBackdrop.hidden = true;
@@ -1184,6 +1440,15 @@
             rebuildSelectionBar();
             scheduleTouchLayout();
           },
+          onTouchToolDisclosureChange(snap) {
+            const showNativeStyle = snap && typeof snap.nativeStyleBarVisible === 'boolean'
+              ? snap.nativeStyleBarVisible
+              : Boolean(snap?.styleActionsVisible);
+            document.body.dataset.touchStyleOpen = String(Boolean(showNativeStyle));
+            if (snap?.toolConfigOpen && popoverOpen) {
+              setPopoverOpen(false);
+            }
+          },
         });
       });
     }
@@ -1193,9 +1458,9 @@
     await mountCanvas(initialData);
     if (saveFailed) reportSaveError(new Error('IndexedDB unavailable'));
 
-    function loadTemplate(kind, style = currentStylePreset) {
+    function loadTemplate(kind, style = currentStylePreset, theme = currentMindmapTheme) {
       if (!currentApi || !currentHost) return;
-      const elements = buildStarterTemplateElements(kind, { style });
+      const elements = buildStarterTemplateElements(kind, { style, theme });
       currentHost.applyStylePreset(style, { convertExisting: false });
       currentApi.updateScene({ elements, captureUpdate: 'IMMEDIATELY' });
       currentHost.fitToContent(elements, { fit: 'scale-down', animate: false });
@@ -1209,6 +1474,11 @@
     });
 
     bindTouchAction(templatesBtn, () => setPopoverOpen(!popoverOpen));
+    bindTouchAction(outlineBtn, () => {
+      if (!currentHost) return;
+      setPopoverOpen(false);
+      currentHost.setOutlineOpen(!currentHost.isOutlineOpen());
+    });
     bindTouchAction(fitBtn, () => {
       if (!currentHost) return;
       const now = performance.now();
@@ -1228,10 +1498,17 @@
       loadTemplate('flowchart', currentStylePreset);
       setPopoverOpen(false);
     });
-    bindTouchAction(document.getElementById('tpl-mindmap'), () => {
-      loadTemplate('mindmap', currentStylePreset);
-      setPopoverOpen(false);
-    });
+    for (const layoutBtn of document.querySelectorAll('#touch-diagrams-grid [data-layout]')) {
+      bindTouchAction(layoutBtn, () => {
+        const nextLayout = layoutBtn.dataset.layout;
+        if (uiInfo.hasMindmap) {
+          currentHost?.switchMindmapLayout(nextLayout, { theme: currentMindmapTheme, style: currentStylePreset });
+        } else {
+          loadTemplate(nextLayout, currentStylePreset, currentMindmapTheme);
+        }
+        setPopoverOpen(false);
+      });
+    }
     bindTouchAction(presetStandardBtn, () => {
       syncPresetButtons('standard');
       currentHost?.applyStylePreset('standard', { convertExisting: true });
@@ -1401,11 +1678,19 @@
         diagnostics: diagnostic,
       }),
       getTouchMode: () => currentTouchMode,
+      getTouchToolDisclosureState: () => currentHost?.getTouchToolDisclosureState?.() || null,
+      setSmartSnapEnabled: (nextVal) => currentHost?.setSmartSnapEnabled?.(nextVal) ?? false,
+      getSmartSnapEnabled: () => currentHost?.getSmartSnapEnabled?.() ?? true,
       getSceneElements: () => currentApi?.getSceneElements().filter((element) => !element.isDeleted) || [],
       getAppState: () => currentApi?.getAppState(),
       getHost: () => currentHost,
       loadFlowchartTemplate: (style = 'sketch') => loadTemplate('flowchart', style),
-      loadMindmapTemplate: (style = 'sketch') => loadTemplate('mindmap', style),
+      loadMindmapTemplate: (style = 'sketch', theme = currentMindmapTheme) => loadTemplate('mindmap', style, theme),
+      loadMindmapLayout: (layout = 'mindmap', style = 'standard', theme = currentMindmapTheme) => loadTemplate(layout, style, theme),
+      switchMindmapLayout: (layout, opts) => currentHost?.switchMindmapLayout?.(layout, opts) || null,
+      applyMindmapTheme: (themeKey) => currentHost?.applyMindmapTheme?.(themeKey) || null,
+      setOutlineOpen: (nextVal) => currentHost?.setOutlineOpen?.(nextVal) ?? false,
+      getMindmapInfo: () => currentHost?.getMindmapInfo?.() || null,
       getExtendedShapesCatalog: () => EXTENDED_SHAPES_CATALOG || [],
       insertExtendedShape: (key, opts) => currentHost?.insertExtendedShape(key, opts),
       exportWebpBase64: () => exportSceneWebpBase64(currentApi),

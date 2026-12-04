@@ -13,7 +13,7 @@ For a new AI session, start with `../AGENTS.md` (the AI charter: commands, direc
 
 ## Current Docs
 
-- `canvas-stage0-touch-validation.md` - Stage 0 画布三端工具入口、13 种扩展形状与阴影预览手绘转形状、版本边界、浏览器回归和安卓/鸿蒙真机复测清单。
+- `canvas-stage0-touch-validation.md` - Stage 0 画布三端工具入口、13 种扩展形状与阴影预览手绘转形状、两段式一体化工具配置、几何边界吸附、5 布局导图与双向大纲、15 项拟真文具笔盒、版本边界、浏览器回归和安卓/鸿蒙真机复测清单。
 - `api.md` - current REST API reference, including Instant Draft lifecycle and WebSocket events; `GET /openapi.json` is the complete machine-readable contract.
 - `ops-runbook.md` - 部署发版、附件迁移 / 孤儿 asset 回收脚本的跑法与回滚、2026-11-03 上线记录与遗留项。改部署或跑数据维护脚本前先读它。
 - `SKILL.md` - concise Agent guidance for choosing Articles, Thoughts, or Instant Drafts and using their frequent operations.

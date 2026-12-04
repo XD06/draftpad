@@ -1,0 +1,336 @@
+/* DumbPad Stage 0 触屏工具一体化配置浮窗样式 */
+
+.dp-tool-config-popover {
+  --dp-pop-bg: rgba(255, 255, 255, 0.96);
+  --dp-pop-fg: #1b1b1f;
+  --dp-pop-muted: #6c6f78;
+  --dp-pop-border: #e5e5eb;
+  --dp-pop-surface: #f1f0ff;
+  --dp-pop-hover: #f3f4f8;
+  --dp-pop-control: #f5f5fa;
+  --dp-pop-accent: #6965db;
+  --dp-pop-accent-soft: #e0dfff;
+  --dp-pop-ring: rgba(105, 101, 219, 0.35);
+  --dp-pop-shadow: 0 10px 30px rgba(0, 0, 0, 0.14), 0 1px 4px rgba(0, 0, 0, 0.08);
+
+  position: fixed;
+  z-index: 2500;
+  left: 50%;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 13px 14px;
+  border-radius: 18px;
+  border: 1px solid var(--dp-pop-border);
+  background: var(--dp-pop-bg);
+  color: var(--dp-pop-fg);
+  box-shadow: var(--dp-pop-shadow);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  font: 12px/1.4 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+.dp-tool-config-popover[data-theme="dark"] {
+  --dp-pop-bg: rgba(35, 35, 41, 0.96);
+  --dp-pop-fg: #e8e8f0;
+  --dp-pop-muted: #a1a3b2;
+  --dp-pop-border: #3a3a45;
+  --dp-pop-surface: #2e2d44;
+  --dp-pop-hover: #32323d;
+  --dp-pop-control: #2c2c36;
+  --dp-pop-accent: #a8a5ff;
+  --dp-pop-accent-soft: #403e6a;
+  --dp-pop-ring: rgba(168, 165, 255, 0.4);
+  --dp-pop-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+.dp-tool-config-popover[data-form-factor="phone"] {
+  bottom: 112px;
+  width: min(336px, calc(100vw - 16px));
+  max-height: calc(100dvh - 178px);
+}
+
+@media (max-height: 500px) {
+  .dp-tool-config-popover[data-form-factor="phone"] {
+    bottom: 106px;
+    width: min(380px, calc(100vw - 24px));
+    max-height: calc(100dvh - 164px);
+  }
+}
+
+.dp-tool-config-popover[data-form-factor="tablet"] {
+  top: 72px;
+  width: 344px;
+  max-height: calc(100dvh - 140px);
+}
+
+.dp-tcp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--dp-pop-border);
+}
+
+.dp-tcp-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dp-pop-fg);
+  line-height: 1.25;
+}
+
+.dp-tcp-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.dp-tcp-switch-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: var(--dp-pop-control);
+  color: var(--dp-pop-fg);
+  border-radius: 8px;
+  min-height: 30px;
+  padding: 0 9px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.dp-tcp-switch-btn:hover {
+  background: var(--dp-pop-hover);
+}
+
+.dp-tcp-switch-btn.is-active {
+  background: var(--dp-pop-accent-soft);
+  color: var(--dp-pop-accent);
+  border-color: var(--dp-pop-ring);
+  font-weight: 600;
+}
+
+.dp-tcp-close {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--dp-pop-muted);
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.dp-tcp-close:hover {
+  background: var(--dp-pop-hover);
+  color: var(--dp-pop-fg);
+}
+
+.dp-tcp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dp-tcp-section-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dp-tcp-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--dp-pop-muted);
+  line-height: 1.2;
+}
+
+.dp-tcp-value {
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--dp-pop-fg);
+}
+
+.dp-tcp-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dp-tcp-swatch {
+  appearance: none;
+  position: relative;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(128, 128, 144, 0.32);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 100ms ease, box-shadow 100ms ease;
+}
+
+.dp-tcp-swatch:active {
+  transform: scale(0.92);
+}
+
+.dp-tcp-swatch.is-active {
+  box-shadow: 0 0 0 2px var(--dp-pop-bg), 0 0 0 4px var(--dp-pop-accent);
+  border-color: var(--dp-pop-accent);
+}
+
+.dp-tcp-swatch--transparent {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(45deg, #d7d7e0 25%, transparent 25%),
+    linear-gradient(-45deg, #d7d7e0 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #d7d7e0 75%),
+    linear-gradient(-45deg, transparent 75%, #d7d7e0 75%);
+  background-size: 10px 10px;
+  background-position: 0 0, 0 5px, 5px -5px, -5px 0;
+}
+
+.dp-tcp-swatch-custom {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid var(--dp-pop-border);
+  background: conic-gradient(
+    from 0deg,
+    #ff4d4f,
+    #ffa940,
+    #ffec3d,
+    #73d13d,
+    #36cfc9,
+    #4096ff,
+    #9254de,
+    #ff4d4f
+  );
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.dp-tcp-swatch-custom input[type="color"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+}
+
+.dp-tcp-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dp-tcp-grid-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.dp-tcp-pill {
+  appearance: none;
+  min-width: 38px;
+  height: 34px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--dp-pop-control);
+  color: var(--dp-pop-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.dp-tcp-pill:hover {
+  background: var(--dp-pop-hover);
+}
+
+.dp-tcp-pill.is-active {
+  background: var(--dp-pop-accent-soft);
+  color: var(--dp-pop-accent);
+  border-color: var(--dp-pop-ring);
+}
+
+.dp-tcp-pill svg,
+.dp-tcp-close svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.dp-tcp-slider {
+  width: 100%;
+  height: 24px;
+  accent-color: var(--dp-pop-accent);
+  cursor: pointer;
+  margin: 0;
+}
+
+.dp-tcp-switch {
+  appearance: none;
+  position: relative;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--dp-pop-border);
+  border-radius: 999px;
+  background: var(--dp-pop-control);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.dp-tcp-switch.is-on {
+  background: var(--dp-pop-accent);
+  border-color: var(--dp-pop-accent);
+}
+
+.dp-tcp-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 140ms ease;
+}
+
+.dp-tcp-switch.is-on .dp-tcp-switch-thumb {
+  transform: translateX(16px);
+}

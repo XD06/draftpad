@@ -12,7 +12,15 @@ async function ready(page, url) {
 }
 
 function overlaps(a, b, gap = 1) {
-    return !(a.right + gap <= b.left || a.left - gap >= b.right || a.bottom + gap <= b.top || a.top - gap >= b.bottom);
+    const ax1 = a.left ?? a.x;
+    const ay1 = a.top ?? a.y;
+    const ax2 = a.right ?? (ax1 + a.width);
+    const ay2 = a.bottom ?? (ay1 + a.height);
+    const bx1 = b.left ?? b.x;
+    const by1 = b.top ?? b.y;
+    const bx2 = b.right ?? (bx1 + b.width);
+    const by2 = b.bottom ?? (by1 + b.height);
+    return !(ax2 + gap <= bx1 || ax1 - gap >= bx2 || ay2 + gap <= by1 || ay1 - gap >= by2);
 }
 
 async function assertTouchLayout(page, expected) {
@@ -112,7 +120,218 @@ async function testTouchSurface(browser, url, viewport, expected) {
             assert.equal(await page.getByTestId('toolbar-stickynote').isVisible(), true);
             await page.getByTestId('toolbar-bucketfill').tap();
             await page.waitForFunction(() => __STAGE0_DEBUG__.getAppState().activeTool.type === 'bucketfill');
-            await page.locator('.mobile-toolbar [data-testid="toolbar-selection"]').tap();
+            // Extra-menu-only tool (bucketfill) immediately reveals unified tool config popover without transparent swatch
+            const bucketPop = page.getByTestId('touch-tool-config-popover');
+            await bucketPop.waitFor({ state: 'visible' });
+            assert.equal(await page.getByTestId('tool-config-bg-transparent').count(), 0);
+            const bucketBox = await bucketPop.boundingBox();
+            assert.ok(bucketBox && bucketBox.x >= 0 && bucketBox.y >= 0 && bucketBox.x + bucketBox.width <= viewport.width + 1 && bucketBox.y + bucketBox.height <= viewport.height + 1);
+            await page.getByTestId('tool-config-close').tap();
+            await bucketPop.waitFor({ state: 'hidden' });
+            await page.waitForFunction(() => {
+                const el = document.querySelector('.mobile-shape-actions > div:first-child');
+                return el && getComputedStyle(el).visibility === 'visible';
+            });
+            await page.locator('.mobile-toolbar button[data-testid="toolbar-selection"]:not(.tool-popover-content button)').tap();
+            await page.waitForFunction(() => __STAGE0_DEBUG__.getAppState().activeTool.type === 'selection');
+        }
+
+        // 1d. Phone & Tablet two-stage tool disclosure (Tap 1 = choose tool/sub-tools, Tap 2 = expand unified config popover; zero overlap)
+        if (expected === 'phone' && viewport.width === 412) {
+            const mobileToolBtn = (name) => page.locator(`.mobile-toolbar button[data-testid="toolbar-${name}"]:not(.tool-popover-content button)`);
+            const configPop = page.getByTestId('touch-tool-config-popover');
+            const mobileStyleVis = () => page.evaluate(() => {
+                const row = document.querySelector('.mobile-shape-actions > div:first-child');
+                return row ? getComputedStyle(row).visibility : 'missing';
+            });
+            assert.equal(await mobileStyleVis(), 'hidden', 'selection tool starts with style config collapsed');
+
+            // Tap 1 on freedraw group -> sub-tools popover opens, unified config & native style bar stay closed (Undo remains right-aligned)
+            await mobileToolBtn('freedraw').tap();
+            await page.locator('.tool-popover-content').waitFor({ state: 'visible' });
+            assert.equal(await configPop.count(), 0);
+            await page.waitForFunction(() => getComputedStyle(document.querySelector('.mobile-shape-actions > div:first-child')).visibility === 'hidden');
+            const undoBtn = page.locator('.mobile-shape-actions > div:last-child button[aria-label="撤销"]');
+            assert.equal(await undoBtn.isVisible(), true);
+            const undoBox = await undoBtn.boundingBox();
+            assert.ok(undoBox && undoBox.x > 200, `expected Undo button to remain right-aligned, got ${JSON.stringify(undoBox)}`);
+            await page.screenshot({ path: path.join(artifactDir, '412x850-tap1-subtools.png'), timeout: 5000 });
+
+            // Tap 2 on freedraw group -> sub-tools popover closes, unified config popover opens cleanly without covering toolbar/Undo
+            await mobileToolBtn('freedraw').tap();
+            await page.locator('.tool-popover-content').waitFor({ state: 'hidden' });
+            await configPop.waitFor({ state: 'visible' });
+            assert.equal(await mobileStyleVis(), 'hidden');
+            const popBox1 = await configPop.boundingBox();
+            const toolbarBox1 = await page.locator('.mobile-toolbar').boundingBox();
+            assert.ok(popBox1 && toolbarBox1 && popBox1.y + popBox1.height <= toolbarBox1.y);
+            assert.ok(popBox1.x >= 0 && popBox1.x + popBox1.width <= viewport.width + 1);
+            await page.getByTestId('tool-config-stroke-#e03131').tap();
+            await page.getByTestId('tool-config-width-bold').tap();
+            await page.getByTestId('tool-config-opacity').fill('70');
+            await page.getByTestId('tool-config-opacity').dispatchEvent('change');
+            await page.waitForFunction(() => {
+                const st = __STAGE0_DEBUG__.getAppState();
+                return st.currentItemStrokeColor === '#e03131' && st.currentItemStrokeWidthKey === 'bold' && st.currentItemOpacity === 70;
+            });
+            const penCasePhoneCheck = await page.evaluate(() => {
+                const shell = document.querySelector('.dp-excalidraw-shell');
+                const freedrawIcon = document.querySelector('.mobile-toolbar [data-testid="toolbar-freedraw"] .ToolIcon__icon');
+                const freedrawSvg = freedrawIcon?.querySelector('svg');
+                const eraserIcon = document.querySelector('.mobile-toolbar [data-testid="toolbar-eraser"] .ToolIcon__icon');
+                const eraserSvg = eraserIcon?.querySelector('svg');
+                return {
+                    surface: shell?.dataset?.dpTouchSurface,
+                    hasStyleEl: Boolean(document.getElementById('dp-pen-case-icons')),
+                    inkColor: shell ? getComputedStyle(shell).getPropertyValue('--dp-ink-color').trim().toLowerCase() : '',
+                    freedrawBeforeBg: freedrawIcon ? getComputedStyle(freedrawIcon, '::before').backgroundImage : '',
+                    freedrawSvgOpacity: freedrawSvg ? getComputedStyle(freedrawSvg).opacity : '',
+                    eraserBeforeBg: eraserIcon ? getComputedStyle(eraserIcon, '::before').backgroundImage : '',
+                    eraserSvgOpacity: eraserSvg ? getComputedStyle(eraserSvg).opacity : '',
+                };
+            });
+            assert.equal(penCasePhoneCheck.surface, 'phone');
+            assert.equal(penCasePhoneCheck.hasStyleEl, true);
+            assert.equal(penCasePhoneCheck.inkColor, '#e03131');
+            assert.ok(penCasePhoneCheck.freedrawBeforeBg.startsWith('url("data:image/svg+xml'), penCasePhoneCheck.freedrawBeforeBg);
+            assert.equal(penCasePhoneCheck.freedrawSvgOpacity, '0');
+            assert.ok(penCasePhoneCheck.eraserBeforeBg.startsWith('url("data:image/svg+xml'), penCasePhoneCheck.eraserBeforeBg);
+            assert.equal(penCasePhoneCheck.eraserSvgOpacity, '0');
+            const freedrawBgBefore = penCasePhoneCheck.freedrawBeforeBg;
+            const smartSnapBtn = page.getByTestId('tool-config-smart-snap');
+            await smartSnapBtn.waitFor({ state: 'visible' });
+            assert.equal(await smartSnapBtn.getAttribute('aria-checked'), 'true');
+            await smartSnapBtn.tap();
+            await page.waitForFunction(() => __STAGE0_DEBUG__.getSmartSnapEnabled() === false);
+            assert.equal(await smartSnapBtn.getAttribute('aria-checked'), 'false');
+            await smartSnapBtn.tap();
+            await page.waitForFunction(() => __STAGE0_DEBUG__.getSmartSnapEnabled() === true);
+            assert.equal(await smartSnapBtn.getAttribute('aria-checked'), 'true');
+            await page.waitForTimeout(160);
+            await page.screenshot({ path: path.join(artifactDir, '412x850-tap2-config.png'), timeout: 5000 });
+            // Restore defaults so downstream fixtures stay standard
+            await page.getByTestId('tool-config-stroke-#1e1e1e').tap();
+            await page.getByTestId('tool-config-width-medium').tap();
+            await page.getByTestId('tool-config-opacity').fill('100');
+            await page.getByTestId('tool-config-opacity').dispatchEvent('change');
+
+            // Tap 3 on freedraw group -> unified config collapses back cleanly
+            await mobileToolBtn('freedraw').tap();
+            await configPop.waitFor({ state: 'hidden' });
+
+            // Post-stroke regression (problem 2): draw 2 strokes with freedraw and verify re-tapping ALWAYS opens unified config
+            await touchDrag(cdp, { x: 110, y: 260 }, { x: 240, y: 310 });
+            await page.waitForTimeout(600);
+            await mobileToolBtn('freedraw').tap();
+            await configPop.waitFor({ state: 'visible' });
+
+            await touchDrag(cdp, { x: 120, y: 140 }, { x: 250, y: 190 });
+            await configPop.waitFor({ state: 'hidden' });
+            await page.waitForTimeout(600);
+            await mobileToolBtn('freedraw').tap();
+            await configPop.waitFor({ state: 'visible' });
+
+            // Switch sub-tool directly from unified config panel header (freedraw -> autoshape)
+            await page.getByTestId('tool-config-subtool-autoshape').tap();
+            await page.waitForFunction(() => __STAGE0_DEBUG__.getAppState().activeTool.type === 'autoshape');
+            await configPop.waitFor({ state: 'visible' });
+            assert.equal(await page.getByTestId('tool-config-bg-#ffc9c9').isVisible(), true);
+            const autoshapeIconState = await page.evaluate(() => {
+                const shell = document.querySelector('.dp-excalidraw-shell');
+                const freedrawIcon = document.querySelector('.mobile-toolbar [data-testid="toolbar-freedraw"] .ToolIcon__icon');
+                return {
+                    penSubtool: shell?.dataset?.dpPenSubtool,
+                    beforeBg: freedrawIcon ? getComputedStyle(freedrawIcon, '::before').backgroundImage : '',
+                };
+            });
+            assert.equal(autoshapeIconState.penSubtool, 'autoshape');
+            assert.ok(autoshapeIconState.beforeBg.startsWith('url("data:image/svg+xml'));
+            assert.notEqual(autoshapeIconState.beforeBg, freedrawBgBefore, 'pen-case icon must switch when sub-tool changes to autoshape');
+            await page.getByTestId('tool-config-close').tap();
+            await configPop.waitFor({ state: 'hidden' });
+            await page.waitForTimeout(160);
+            await page.screenshot({ path: path.join(artifactDir, '412x850-pen-case-light.png'), timeout: 5000 });
+            await page.evaluate(() => __STAGE0_DEBUG__.getHost().setTheme('dark'));
+            await page.waitForFunction(() => document.body.dataset.theme === 'dark' && document.querySelector('.dp-excalidraw-shell')?.dataset?.dpTheme === 'dark');
+            await page.waitForTimeout(160);
+            await page.screenshot({ path: path.join(artifactDir, '412x850-pen-case-dark.png'), timeout: 5000 });
+            await page.evaluate(() => __STAGE0_DEBUG__.getHost().setTheme('light'));
+            await page.waitForFunction(() => document.body.dataset.theme === 'light' && document.querySelector('.dp-excalidraw-shell')?.dataset?.dpTheme === 'light');
+
+            // Pick a sub-tool from rectangle group -> popover auto-closes with config closed; next tap on trigger expands config for ellipse directly
+            await mobileToolBtn('rectangle').tap();
+            await page.locator('.tool-popover-content').waitFor({ state: 'visible' });
+            assert.equal(await configPop.count(), 0);
+            await page.locator('.tool-popover-content [data-testid="toolbar-ellipse"]').tap();
+            await page.waitForFunction(() => __STAGE0_DEBUG__.getAppState().activeTool.type === 'ellipse');
+            await page.locator('.tool-popover-content').waitFor({ state: 'hidden' });
+            assert.equal(await configPop.count(), 0);
+            await mobileToolBtn('rectangle').tap();
+            await configPop.waitFor({ state: 'visible' });
+            assert.equal(await configPop.getAttribute('data-tool'), 'ellipse');
+
+            // Clean up strokes so subsequent section 1c starts from empty canvas
+            await page.evaluate(() => __STAGE0_DEBUG__.getHost().updateScene({ elements: [] }));
+            await page.waitForFunction(() => __STAGE0_DEBUG__.getSceneElements().length === 0);
+            await mobileToolBtn('selection').tap();
+            await page.waitForFunction(() => __STAGE0_DEBUG__.getAppState().activeTool.type === 'selection');
+        }
+        if (expected === 'tablet' && viewport.width === 768) {
+            const tabletToolBtn = (name) => page.locator(`.App-toolbar button[data-testid="toolbar-${name}"]:not(.tool-popover-content button)`);
+            const configPop = page.getByTestId('touch-tool-config-popover');
+            const tabletIslandDisplay = () => page.evaluate(() => {
+                const el = document.querySelector('.compact-shape-actions-island');
+                return el ? getComputedStyle(el).display : 'missing';
+            });
+            // Tap 1 on freedraw group -> sub-tools open, unified config & compact island stay hidden
+            await tabletToolBtn('freedraw').tap();
+            await page.locator('.tool-popover-content').waitFor({ state: 'visible' });
+            assert.equal(await configPop.count(), 0);
+            assert.equal(await tabletIslandDisplay(), 'none');
+            // Tap 2 on freedraw group -> sub-tools close, unified config expands below toolbar without overlapping App-toolbar or studio-bar
+            await tabletToolBtn('freedraw').tap();
+            await page.locator('.tool-popover-content').waitFor({ state: 'hidden' });
+            await configPop.waitFor({ state: 'visible' });
+            assert.equal(await tabletIslandDisplay(), 'none');
+            const tabPopBox = await configPop.boundingBox();
+            const tabToolbarBox = await page.locator('.App-toolbar').boundingBox();
+            const tabStudioBox = await page.locator('#touch-studio-bar').boundingBox();
+            assert.ok(tabPopBox && tabToolbarBox && tabPopBox.y >= tabToolbarBox.y + tabToolbarBox.height);
+            assert.equal(overlaps(tabPopBox, tabStudioBox, 2), false, 'tablet config popover must not overlap studio bar');
+            const tabletPenCaseCheck = await page.evaluate(() => {
+                const shell = document.querySelector('.dp-excalidraw-shell');
+                const readIcon = (tid) => {
+                    const icon = document.querySelector(`.App-toolbar [data-testid="${tid}"] .ToolIcon__icon`);
+                    const svg = icon?.querySelector('svg');
+                    return {
+                        bg: icon ? getComputedStyle(icon, '::before').backgroundImage : '',
+                        svgOpacity: svg ? getComputedStyle(svg).opacity : '',
+                    };
+                };
+                return {
+                    surface: shell?.dataset?.dpTouchSurface,
+                    freedraw: readIcon('toolbar-freedraw'),
+                    eraser: readIcon('toolbar-eraser'),
+                    stickynote: readIcon('toolbar-stickynote'),
+                    lock: readIcon('toolbar-lock'),
+                };
+            });
+            assert.equal(tabletPenCaseCheck.surface, 'tablet');
+            for (const tid of ['freedraw', 'eraser', 'stickynote']) {
+                assert.ok(tabletPenCaseCheck[tid].bg.includes('data:image/svg+xml'), `tablet ${tid} missing pen-case data URI`);
+                assert.equal(tabletPenCaseCheck[tid].svgOpacity, '0', `tablet ${tid} native svg must yield to pen-case`);
+            }
+            assert.equal(tabletPenCaseCheck.lock.svgOpacity, '1', 'tablet lock icon must stay native visible');
+            await page.screenshot({ path: path.join(artifactDir, '768x1024-tap2-config.png'), timeout: 5000 });
+            await page.screenshot({ path: path.join(artifactDir, '768x1024-pen-case-tablet.png'), timeout: 5000 });
+            // Single non-grouped button (rectangle on tablet): Tap 1 switches tool (config hidden), Tap 2 expands unified config
+            await tabletToolBtn('rectangle').tap();
+            await page.waitForFunction(() => __STAGE0_DEBUG__.getAppState().activeTool.type === 'rectangle');
+            assert.equal(await configPop.count(), 0);
+            await tabletToolBtn('rectangle').tap();
+            await configPop.waitFor({ state: 'visible' });
+            assert.equal(await configPop.getAttribute('data-tool'), 'rectangle');
+            await tabletToolBtn('selection').tap();
             await page.waitForFunction(() => __STAGE0_DEBUG__.getAppState().activeTool.type === 'selection');
         }
 
@@ -385,6 +604,88 @@ async function testTouchSurface(browser, url, viewport, expected) {
             await page.getByRole('button', { name: '关闭', exact: true }).tap();
             await page.locator('#touch-studio-bar').waitFor({ state: 'visible' });
 
+            // 8b. Module B (phone): 5 diagram templates, directional ⊕ handles on phone, de-overlapped selection bar, theme switch & bidirectional Outline drawer
+            await page.locator('#touch-templates-btn').tap();
+            await page.locator('#touch-templates-popover').waitFor({ state: 'visible' });
+            for (const layoutId of ['tpl-mindmap', 'tpl-logic', 'tpl-org', 'tpl-tree', 'tpl-timeline']) {
+                assert.equal(await page.locator(`#${layoutId}`).isVisible(), true, `${layoutId} missing`);
+            }
+            assert.ok(await page.locator('#touch-themes-grid [data-mindmap-theme]').count() >= 6);
+            await page.locator('#tpl-mindmap').tap();
+            await page.locator('#touch-templates-popover').waitFor({ state: 'hidden' });
+            await page.waitForFunction(() => __STAGE0_DEBUG__.getMindmapInfo()?.layout === 'mindmap');
+
+            // Select branch node 2 (bottom/right child) on phone -> selection bar avoids covering root node & directional ⊕ handle appears
+            const branch2TapPoint = await page.evaluate(() => {
+                const s = __STAGE0_DEBUG__.getAppState();
+                const info = __STAGE0_DEBUG__.getMindmapInfo();
+                const targetId = info.tree.children[info.tree.children.length - 1].id;
+                const r = __STAGE0_DEBUG__.getSceneElements().find((el) => el.id === targetId);
+                const host = document.querySelector('#canvas-host').getBoundingClientRect();
+                return {
+                    id: targetId,
+                    x: Math.round((r.x + r.width / 2 + s.scrollX) * s.zoom.value + host.left),
+                    y: Math.round((r.y + r.height / 2 + s.scrollY) * s.zoom.value + host.top),
+                };
+            });
+            await page.touchscreen.tap(branch2TapPoint.x, branch2TapPoint.y);
+            await page.locator('#touch-selection-bar').waitFor({ state: 'visible' });
+            await page.locator('#touch-connect-handles .dp-connect-dot').first().waitFor({ state: 'visible' });
+            const phoneDeOverlap = await page.evaluate(() => {
+                const s = __STAGE0_DEBUG__.getAppState();
+                const info = __STAGE0_DEBUG__.getMindmapInfo();
+                const root = __STAGE0_DEBUG__.getSceneElements().find((el) => el.id === info.tree.id);
+                const host = document.querySelector('#canvas-host').getBoundingClientRect();
+                const rootRect = {
+                    left: (root.x + s.scrollX) * s.zoom.value + host.left,
+                    top: (root.y + s.scrollY) * s.zoom.value + host.top,
+                    right: (root.x + root.width + s.scrollX) * s.zoom.value + host.left,
+                    bottom: (root.y + root.height + s.scrollY) * s.zoom.value + host.top,
+                };
+                const barRect = document.querySelector('#touch-selection-bar').getBoundingClientRect().toJSON();
+                const dots = [...document.querySelectorAll('#touch-connect-handles .dp-connect-dot')].map((d) => d.getBoundingClientRect().toJSON());
+                return { rootRect, barRect, dots };
+            });
+            assert.equal(overlaps(phoneDeOverlap.barRect, phoneDeOverlap.rootRect, 0), false, 'selection bar must not overlap root mindmap node');
+            for (const d of phoneDeOverlap.dots) {
+                assert.equal(overlaps(phoneDeOverlap.barRect, d, 0), false, 'directional handle must not overlap selection bar');
+            }
+
+            // Tap phone directional ⊕ child handle -> adds child & keeps non-overlapping layout
+            const beforeMindmapNodes = await page.evaluate(() => __STAGE0_DEBUG__.getSceneElements().filter((e) => e.customData?.dumbpad?.role === 'mindmap-node').length);
+            await page.locator('#touch-connect-handles .dp-connect-dot[data-action="child"]').first().tap();
+            await page.waitForFunction((prevNodes) => {
+                const nodes = __STAGE0_DEBUG__.getSceneElements().filter((e) => e.customData?.dumbpad?.role === 'mindmap-node');
+                return nodes.length === prevNodes + 1;
+            }, beforeMindmapNodes);
+
+            // Switch layout to org & timeline + apply forest theme via popover, preserving child additions
+            await page.locator('#touch-templates-btn').tap();
+            await page.locator('#tpl-org').tap();
+            await page.waitForFunction(() => __STAGE0_DEBUG__.getMindmapInfo()?.layout === 'org');
+            await page.locator('#touch-templates-btn').tap();
+            await page.locator('#tpl-timeline').tap();
+            await page.waitForFunction(() => __STAGE0_DEBUG__.getMindmapInfo()?.layout === 'timeline');
+            await page.locator('#touch-templates-btn').tap();
+            await page.locator('#touch-themes-grid [data-mindmap-theme="forest"]').tap();
+            await page.waitForFunction(() => __STAGE0_DEBUG__.getMindmapInfo()?.theme === 'forest');
+            await page.locator('#touch-popover-backdrop').tap({ position: { x: 14, y: 120 } });
+            await page.locator('#touch-templates-popover').waitFor({ state: 'hidden' });
+
+            // Open Outline drawer from #touch-outline-btn, edit root title + add child, verify live canvas sync
+            await page.locator('#touch-outline-btn').tap();
+            await page.getByTestId('mindmap-outline-drawer').waitFor({ state: 'visible' });
+            await page.locator('#touch-studio-bar').waitFor({ state: 'hidden' });
+            const rootInput = page.getByTestId('outline-node-input').first();
+            await rootInput.fill('模块B演进导图');
+            await page.waitForFunction(() => __STAGE0_DEBUG__.getMindmapInfo()?.tree?.text === '模块B演进导图');
+            const nodeCountBeforeOutlineAdd = await page.evaluate(() => __STAGE0_DEBUG__.getSceneElements().filter((e) => e.customData?.dumbpad?.role === 'mindmap-node').length);
+            await page.getByTestId('outline-add-child').tap();
+            await page.waitForFunction((n) => __STAGE0_DEBUG__.getSceneElements().filter((e) => e.customData?.dumbpad?.role === 'mindmap-node').length === n + 1, nodeCountBeforeOutlineAdd);
+            await page.getByTestId('outline-close').tap();
+            await page.getByTestId('mindmap-outline-drawer').waitFor({ state: 'hidden' });
+            await page.locator('#touch-studio-bar').waitFor({ state: 'visible' });
+
             const beforeRotation = await page.evaluate(() => __STAGE0_DEBUG__.getSceneElements().map((el) => el.id));
             await page.locator('#touch-templates-btn').tap();
             await page.setViewportSize({ width: 850, height: 412 });
@@ -441,6 +742,17 @@ async function testDesktop(browser, url) {
         });
         await ready(page, url);
         assert.equal(await page.evaluate(() => __STAGE0_DEBUG__.getTouchMode()), 'none');
+        const desktopNativeCheck = await page.evaluate(() => {
+            const shell = document.querySelector('.dp-excalidraw-shell');
+            const svg = document.querySelector('.App-toolbar [data-testid="toolbar-freedraw"] .ToolIcon__icon svg');
+            return {
+                surface: shell?.dataset?.dpTouchSurface,
+                svgOpacity: svg ? getComputedStyle(svg).opacity : '',
+            };
+        });
+        assert.equal(desktopNativeCheck.surface, 'none');
+        assert.equal(desktopNativeCheck.svgOpacity, '1', 'desktop native toolbar svg must stay 100% untouched');
+        assert.equal(await page.locator('[data-testid="touch-tool-config-popover"]').count(), 0);
         assert.equal(await page.locator('#touch-studio-bar').isVisible(), false);
         assert.equal(await page.locator('#touch-selection-bar').isVisible(), false);
         assert.equal(await page.locator('#touch-connect-handles').isVisible(), false);
@@ -480,6 +792,16 @@ async function testDesktop(browser, url) {
         const exported = JSON.parse(fs.readFileSync(await (await download).path(), 'utf8'));
         assert.equal(exported.type, 'excalidraw');
         assert.ok(exported.elements.length > 3);
+
+        // Desktop Module B: outline drawer reachable cleanly from native MainMenu without polluting idle desktop DOM
+        await page.getByTestId('main-menu-trigger').click();
+        await page.getByTestId('menu-mindmap-outline').click();
+        await page.getByTestId('mindmap-outline-drawer').waitFor({ state: 'visible' });
+        await page.getByTestId('outline-create-logic').click();
+        await page.waitForFunction(() => __STAGE0_DEBUG__.getMindmapInfo()?.layout === 'logic');
+        await page.getByTestId('outline-close').click();
+        await page.getByTestId('mindmap-outline-drawer').waitFor({ state: 'hidden' });
+
         assert.equal(await page.evaluate(() => __STAGE0_DEBUG__.getMetrics().externalCount), 0);
         assert.deepEqual(errors, []);
         console.log('PASS desktop: native 0.18.0 toolbar, minimap, file import, JSON download, theme');
