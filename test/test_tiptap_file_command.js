@@ -159,7 +159,7 @@ async function main() {
     check('/file replaced after upload', !finalValue.includes('：/file'), finalValue);
     // label 不带 📎（图标由 CSS 提供）；图片默认宽度是「窄」档 360。
     check('file reference markdown inserted', finalValue.includes('[报告.pdf') && finalValue.includes('dumbpad-file=1'), finalValue);
-    check('image markdown uses the small default width', finalValue.includes('![截图.png](/api/df/stub-image "dumbpad-width=360")'), finalValue);
+    check('image markdown uses the small default width', finalValue.includes('![截图.png](/api/df/stub-image "dumbpad-width=140")'), finalValue);
     // 顺序：按选择顺序：pdf 在前、图片在后
     check('selection order preserved', finalValue.indexOf('报告.pdf') < finalValue.indexOf('![截图.png]'), finalValue);
     // 插入位置在上传期间编辑的文字之后（位置随事务映射）

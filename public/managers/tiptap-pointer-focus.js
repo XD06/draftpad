@@ -16,6 +16,8 @@ export const pointerFocusGuardKey = new PluginKey('dumbpadPointerFocusGuard');
 // 桌面端装饰性元素：点它们不进入文字编辑，也不该把光标滚进视野。
 const CHROME_SELECTOR = [
     'img',
+    '.dumbpad-image-card',
+    '.dumbpad-image-quick-delete',
     'a.dumbpad-article-file',
     '.dumbpad-article-media',
     '.dumbpad-code-header',

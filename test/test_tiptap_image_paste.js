@@ -116,7 +116,7 @@ async function main() {
     const afterPaste = editor.getValue();
     check('paste is taken over (default prevented)', pasteEvent.defaultPrevented);
     check('pasted image is uploaded, not inlined', uploaded.length === 1 && uploaded[0] === '截图.png', uploaded);
-    check('pasted image renders as asset markdown', afterPaste.includes('![截图.png](/api/assets/stub-1/preview "dumbpad-width=360")'), afterPaste);
+    check('pasted image renders as asset markdown', afterPaste.includes('![截图.png](/api/assets/stub-1/preview "dumbpad-width=140")'), afterPaste);
     check('no base64 survives in the document', !afterPaste.includes('data:image'), afterPaste.slice(0, 200));
     check('surrounding text is kept', afterPaste.includes('前文'), afterPaste);
 
@@ -127,7 +127,7 @@ async function main() {
     await wait(60);
     const afterDrop = editor.getValue();
     check('dropped image is uploaded', uploaded.length === 2 && uploaded[1] === '照片.jpg', uploaded);
-    check('dropped image uses the narrow default width', afterDrop.includes('![照片.jpg](/api/assets/stub-2/preview "dumbpad-width=360")'), afterDrop);
+    check('dropped image uses the compact default width', afterDrop.includes('![照片.jpg](/api/assets/stub-2/preview "dumbpad-width=140")'), afterDrop);
     check('dropped image keeps no base64', !afterDrop.includes('data:image'), afterDrop);
 
     /* ---- 3. 多图粘贴：按选择顺序落文 ---- */
@@ -204,7 +204,7 @@ async function main() {
     resolveUpload?.();
     await wait(60);
     check('card is removed after success', (articleUploadProgressPluginKey.getState(view.state)?.items || []).length === 0);
-    check('successful paste still lands narrow-width markdown', editor.getValue().includes('![进度.png](/api/assets/stub-progress/preview "dumbpad-width=360")'), editor.getValue());
+    check('successful paste still lands compact-width markdown', editor.getValue().includes('![进度.png](/api/assets/stub-progress/preview "dumbpad-width=140")'), editor.getValue());
 
     console.log('');
     if (failures > 0) {

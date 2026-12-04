@@ -211,11 +211,11 @@ async function main() {
     editor.setValue(IMAGE_ONLY, false); // 复位：后续宽度断言按「只有一张图」的文档算字节
     await wait(10);
 
-    /* ---- 2. 尺寸菜单四档宽度 ---- */
+    /* ---- 2. 尺寸菜单五档宽度（小图/窄/中/宽/自适应） ---- */
     const widthButtons = [...sizeMenu().querySelectorAll('[data-image-width]')];
     check(
-        'size menu exposes four width presets',
-        widthButtons.map((button) => button.dataset.imageWidth).join(',') === '360,720,1080,0',
+        'size menu exposes five width presets including compact thumbnail',
+        widthButtons.map((button) => button.dataset.imageWidth).join(',') === '140,360,720,1080,0',
         widthButtons.map((button) => button.dataset.imageWidth).join(',')
     );
     check('size menu has download/fullscreen/delete actions',

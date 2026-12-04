@@ -1,9 +1,10 @@
 export const FILE_COMMAND = '/file';
 export const ARTICLE_FILE_TITLE_PREFIX = 'dumbpad-file=1';
-// 插入图片时的默认显示宽度（px）：与尺寸菜单的「窄」档一致。插入时给一个
-// 小尺寸，避免新图一进来就占满纸面；需要更大时用图片尺寸菜单再调。
-// ≤768px 编辑器另有等比缩略化（styles.css），手机上统一是缩略图形态。
-export const DEFAULT_ARTICLE_IMAGE_WIDTH = 360;
+// 插入图片时的默认显示宽度（px）：与尺寸菜单的「小图」缩略卡档一致。
+// 编辑态为小巧方卡 + 右上角快捷删除，阅读态自动稍放大为精致缩略卡，
+// 连续多图自然横向并排；需要展开大图时点图即可进灯箱或从菜单切窄/中/宽/自适应。
+export const COMPACT_ARTICLE_IMAGE_WIDTH = 140;
+export const DEFAULT_ARTICLE_IMAGE_WIDTH = COMPACT_ARTICLE_IMAGE_WIDTH;
 
 function clampOffset(value, offset) {
     return Math.max(0, Math.min(String(value || '').length, Number(offset) || 0));

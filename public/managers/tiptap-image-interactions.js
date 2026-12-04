@@ -8,6 +8,7 @@
 import { Extension, Image, PM, getMarkRange } from './tiptap-runtime.js';
 import {
     ARTICLE_FILE_TITLE_PREFIX,
+    COMPACT_ARTICLE_IMAGE_WIDTH,
     formatFileSize,
 } from './article-file-command.js';
 import { AssetApiClient } from './asset-api-client.js';
@@ -28,8 +29,16 @@ const { Decoration, DecorationSet } = PM.view;
 const ASSET_URL_RE = /\/api\/assets\/([a-f0-9-]{16,64})\/(?:preview|original)(?:$|[?#])/i;
 const ASSET_DOWNLOAD_URL_RE = /\/api\/assets\/[a-f0-9-]{16,64}\/download(?:$|[?#])/i;
 const IMAGE_WIDTH_RE = /dumbpad-width=(\d{2,4})/;
-const MIN_IMAGE_WIDTH = 160;
+const COMPACT_IMAGE_MAX_WIDTH = 180;
+const MIN_IMAGE_WIDTH = 120;
 const MIN_IMAGE_MAX_WIDTH = 240;
+const IMAGE_QUICK_DELETE_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>';
+const imagePosResolverByEl = new WeakMap();
+
+export function isCompactArticleImageWidth(width) {
+    const value = Number(width) || 0;
+    return value > 0 && value <= COMPACT_IMAGE_MAX_WIDTH;
+}
 const DRAG_THRESHOLD_PX = 6;
 // 拖拽结束后的 click 抑制、触屏点按后的 click 抑制（与旧编辑器同值）。
 const DRAG_CLICK_GUARD_MS = 250;
@@ -156,19 +165,126 @@ function blockRect(element) {
     return rect && typeof rect.top === 'number' ? rect : null;
 }
 
-/** 图片宽度 Decoration：类名与 style.width 都由 PM 渲染，不触碰存储形态。 */
+/** 图片 Decoration：资产图片由 DumbPadImage NodeView 自管卡片结构与尺寸类，避免与外框样式冲突。 */
 export function buildArticleImageDecorations(state) {
-    const decorations = [];
-    state.doc.descendants((node, pos) => {
-        if (node.type.name !== 'image') return true;
-        if (!isArticleAssetImageSource(node.attrs.src)) return true;
-        const attrs = { class: 'dumbpad-article-image' };
-        const width = readImageWidth(node.attrs.title);
-        if (width) attrs.style = `width:${width}px`;
-        decorations.push(Decoration.node(pos, pos + node.nodeSize, attrs));
-        return true;
+    return DecorationSet.empty;
+}
+
+/**
+ * 构建资产图片 NodeView：
+ * - 外层 `.dumbpad-image-card` 在「小图」(<=180px) 时以精致圆角方卡并排呈现；
+ * - 编辑态右上角带轻盈 `×` 快捷删除按钮（阅读态通过 CSS 隐藏）；
+ * - 非资产外链图保留裸 `<img>`，维持既有测试契约。
+ */
+function createArticleImageNodeView({ node, view, getPos }) {
+    if (!isArticleAssetImageSource(node.attrs.src)) {
+        const img = document.createElement('img');
+        const syncExternal = (currentNode) => {
+            if (currentNode.attrs.src) img.setAttribute('src', currentNode.attrs.src);
+            else img.removeAttribute('src');
+            if (currentNode.attrs.alt != null) img.setAttribute('alt', currentNode.attrs.alt);
+            else img.removeAttribute('alt');
+            if (currentNode.attrs.title != null) img.setAttribute('title', currentNode.attrs.title);
+            else img.removeAttribute('title');
+            img.draggable = false;
+        };
+        syncExternal(node);
+        return {
+            dom: img,
+            update(updatedNode) {
+                if (updatedNode.type !== node.type) return false;
+                if (isArticleAssetImageSource(updatedNode.attrs.src)) return false;
+                syncExternal(updatedNode);
+                return true;
+            },
+        };
+    }
+
+    const card = document.createElement('div');
+    card.className = 'dumbpad-image-card';
+
+    const img = document.createElement('img');
+    img.className = 'dumbpad-article-image';
+    img.draggable = false;
+
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'dumbpad-image-quick-delete';
+    deleteBtn.setAttribute('contenteditable', 'false');
+    deleteBtn.setAttribute('aria-label', '删除图片');
+    deleteBtn.setAttribute('title', '删除图片');
+    deleteBtn.innerHTML = IMAGE_QUICK_DELETE_SVG;
+
+    const stopQuickDeleteDown = (event) => {
+        if (event.type === 'pointerdown') {
+            if (event.pointerType === 'mouse') clearTouchPointerActivity();
+            else if (event.pointerType) markTouchPointerActivity();
+        }
+        event.preventDefault();
+        event.stopPropagation();
+    };
+    deleteBtn.addEventListener('pointerdown', stopQuickDeleteDown);
+    deleteBtn.addEventListener('mousedown', stopQuickDeleteDown);
+    deleteBtn.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!view?.editable) return;
+        if (event.pointerType === 'mouse') clearTouchPointerActivity();
+        else if (event.pointerType) markTouchPointerActivity();
+        const pos = typeof getPos === 'function' ? getPos() : null;
+        if (typeof pos !== 'number' || pos < 0) return;
+        const liveNode = view.state.doc.nodeAt(pos);
+        if (!liveNode || liveNode.type.name !== 'image') return;
+        preserveViewportScroll(view, () => {
+            view.dispatch(view.state.tr.delete(pos, pos + liveNode.nodeSize));
+        });
+        settleEditorFocusAfterAction(view, { keepFocusOnDesktop: true, clearDomSelection: true, event });
+        window.toaster?.show?.('已删除图片', 'info', false, 1500);
     });
-    return DecorationSet.create(state.doc, decorations);
+
+    card.append(img, deleteBtn);
+    imagePosResolverByEl.set(card, getPos);
+    imagePosResolverByEl.set(img, getPos);
+
+    const syncAssetImage = (currentNode) => {
+        if (currentNode.attrs.src) img.setAttribute('src', currentNode.attrs.src);
+        else img.removeAttribute('src');
+        img.setAttribute('alt', currentNode.attrs.alt ?? '');
+        if (currentNode.attrs.title != null) img.setAttribute('title', currentNode.attrs.title);
+        else img.removeAttribute('title');
+
+        const width = readImageWidth(currentNode.attrs.title);
+        const compact = isCompactArticleImageWidth(width);
+        card.classList.toggle('is-compact', compact);
+        card.dataset.imageSize = compact ? 'compact' : (width ? 'sized' : 'auto');
+        if (width) {
+            img.style.width = `${width}px`;
+        } else {
+            img.style.removeProperty('width');
+        }
+    };
+
+    syncAssetImage(node);
+
+    return {
+        dom: card,
+        update(updatedNode) {
+            if (updatedNode.type !== node.type) return false;
+            if (!isArticleAssetImageSource(updatedNode.attrs.src)) return false;
+            syncAssetImage(updatedNode);
+            return true;
+        },
+        stopEvent(event) {
+            return Boolean(event?.target?.closest?.('.dumbpad-image-quick-delete'));
+        },
+        ignoreMutation(mutation) {
+            return mutation.target === card || mutation.target === deleteBtn || deleteBtn.contains(mutation.target);
+        },
+        destroy() {
+            imagePosResolverByEl.delete(card);
+            imagePosResolverByEl.delete(img);
+        },
+    };
 }
 
 /**
@@ -184,6 +300,10 @@ export function buildArticleImageDecorations(state) {
  */
 export const DumbPadImage = Image.configure({ allowBase64: true }).extend({
     draggable: false,
+
+    addNodeView() {
+        return ({ node, view, getPos }) => createArticleImageNodeView({ node, view, getPos });
+    },
 
     addStorage() {
         return {
@@ -317,6 +437,9 @@ class ArticleImageInteractionView {
         this.lightboxSvgBox = null;
         this.lightboxZoom = 1;
         this.lightboxOffset = { x: 0, y: 0 };
+        this.lightboxPointers = new Map();
+        this.lightboxPinch = null;
+        this.lightboxLastTap = null;
         // 转屏/改窗口后「适应屏幕」的倍数会变：把当前缩放重新夹进新区间，
         // 否则横屏打开、竖屏看会停在旧倍数上（图要么出框要么缩成一条）。
         this.handleLightboxResize = () => {
@@ -331,6 +454,7 @@ class ArticleImageInteractionView {
         activeArticleLightbox = this;
 
         this.handleClick = (event) => this.onClick(event);
+        this.handleDblClick = (event) => this.onDblClick(event);
         this.handlePointerDown = (event) => this.onPointerDown(event);
         this.handlePointerMove = (event) => this.onPointerMove(event);
         this.handlePointerUp = (event) => this.onPointerUp(event);
@@ -407,6 +531,7 @@ class ArticleImageInteractionView {
         // 事件本身，任何 click 阶段的拦截都追不上，只能通过关掉 openOnClick 解决
         // （见 public/tiptap-editor.js 的 StarterKit 配置）。
         view.dom.addEventListener('click', this.handleClick, true);
+        view.dom.addEventListener('dblclick', this.handleDblClick, true);
         view.dom.addEventListener('pointerdown', this.handlePointerDown);
         view.dom.addEventListener('pointermove', this.handlePointerMove);
         view.dom.addEventListener('pointerup', this.handlePointerUp);
@@ -439,6 +564,7 @@ class ArticleImageInteractionView {
         menu.className = 'article-image-size-menu';
         menu.hidden = true;
         menu.innerHTML = `
+            <button type="button" data-image-width="${COMPACT_ARTICLE_IMAGE_WIDTH}" title="小图">小图</button>
             <button type="button" data-image-width="360" title="窄">窄</button>
             <button type="button" data-image-width="720" title="中">中</button>
             <button type="button" data-image-width="1080" title="宽">宽</button>
@@ -585,13 +711,32 @@ class ArticleImageInteractionView {
 
     /* ---------------- 位置解析 ---------------- */
 
-    /** 渲染元素 → 图片节点位置（posAtDOM 反查，不猜文本）。 */
+    /** 渲染元素 → 图片节点位置（优先 NodeView getPos，兜底 posAtDOM，不猜文本）。 */
     imagePos(element) {
         if (!element?.isConnected) return null;
+        const card = element.closest?.('.dumbpad-image-card') || element;
+        const resolver = imagePosResolverByEl.get(element) || imagePosResolverByEl.get(card);
+        if (typeof resolver === 'function') {
+            try {
+                const pos = resolver();
+                if (typeof pos === 'number' && pos >= 0) {
+                    const node = this.view.state.doc.nodeAt(pos);
+                    if (node && node.type.name === 'image') return pos;
+                }
+            } catch (_error) {
+                // 回退到 posAtDOM
+            }
+        }
         try {
-            const pos = this.view.posAtDOM(element, 0);
-            const node = this.view.state.doc.nodeAt(pos);
-            return node && node.type.name === 'image' ? pos : null;
+            const pos = this.view.posAtDOM(card, 0);
+            const doc = this.view.state.doc;
+            for (const candidate of [pos, pos - 1]) {
+                if (candidate >= 0 && candidate < doc.content.size) {
+                    const node = doc.nodeAt(candidate);
+                    if (node && node.type.name === 'image') return candidate;
+                }
+            }
+            return null;
         } catch (_error) {
             // 无布局环境或元素已被重绘替换：动作放弃，不猜位置。
             return null;
@@ -633,6 +778,13 @@ class ArticleImageInteractionView {
         const hit = this.topLevelBlockElement(event);
         if (hit) {
             const rect = blockRect(hit);
+            if (hit.classList?.contains?.('dumbpad-image-card') && hit.classList?.contains?.('is-compact')) {
+                const after = rect?.width ? event.clientX > rect.left + rect.width / 2 : false;
+                return {
+                    ...this.dropTargetFor(hit, after ? 'after' : 'before'),
+                    inlineTile: true,
+                };
+            }
             // 与旧 getArticleImageDropTarget 一致：拿不到高度时算「插入到块之前」。
             const after = rect?.height ? event.clientY > rect.top + rect.height / 2 : false;
             return this.dropTargetFor(hit, after ? 'after' : 'before');
@@ -705,6 +857,15 @@ class ArticleImageInteractionView {
         const pos = this.imagePos(image);
         if (pos === null) return;
         this.activeImage = image;
+        const node = this.view.state.doc.nodeAt(pos);
+        const currentWidth = readImageWidth(node?.attrs?.title ?? image.getAttribute('title'));
+        this.sizeMenu.querySelectorAll('[data-image-width]').forEach((btn) => {
+            const btnWidth = Number(btn.dataset.imageWidth || 0);
+            const isActive = (btnWidth === COMPACT_ARTICLE_IMAGE_WIDTH && isCompactArticleImageWidth(currentWidth))
+                || (btnWidth === currentWidth);
+            btn.classList.toggle('is-active', isActive);
+            btn.setAttribute('aria-pressed', String(isActive));
+        });
         const assetId = articleAssetIdFromSource(image.getAttribute('src'));
         const download = this.sizeMenu.querySelector('[data-image-download]');
         download.href = assetId
@@ -936,6 +1097,10 @@ class ArticleImageInteractionView {
         canvas.replaceChildren(clone);
         this.lightboxZoom = 1;
         this.lightboxOffset = { x: 0, y: 0 };
+        this.lightboxPointers?.clear?.();
+        this.lightboxDrag = null;
+        this.lightboxPinch = null;
+        this.lightboxLastTap = null;
     }
 
     lightboxViewport() {
@@ -1019,27 +1184,116 @@ class ArticleImageInteractionView {
         this.applyLightboxTransform();
     }
 
+    /** 以视口内某一点为锚点缩放（双指捏合 / 滚轮 / 双击均走同一公式，锚点下内容不飘移）。 */
+    setLightboxZoomAt(zoom, anchorX, anchorY) {
+        const { min, max } = this.lightboxZoomRange();
+        const prevZoom = this.lightboxZoom || 1;
+        const nextZoom = Math.min(max, Math.max(min, zoom));
+        const contentX = (anchorX - this.lightboxOffset.x) / prevZoom;
+        const contentY = (anchorY - this.lightboxOffset.y) / prevZoom;
+        this.lightboxZoom = nextZoom;
+        this.lightboxOffset = {
+            x: anchorX - contentX * nextZoom,
+            y: anchorY - contentY * nextZoom,
+        };
+        this.applyLightboxTransform();
+    }
+
     /**
-     * 拖动平移 + 滚轮缩放。
-     * pointerdown 用 setPointerCapture 抓住指针，手指滑出视口也不会丢；
-     * 触屏的浏览器缩放手势由 CSS 的 touch-action: none 关掉。
+     * 单指拖动平移 + 双指捏合缩放（含锚点跟手与抬一指平滑接管）+ 双击切换放大/适应 + 滚轮缩放。
+     * pointerdown 用 setPointerCapture 抓住多根指针，防止手指滑出视口丢失；
+     * 拦截多指 touchmove 与 iOS Safari gesture* 事件，防止 PWA 误触发整页缩放。
      */
     bindLightboxGestures(lightbox) {
         const viewport = lightbox.querySelector('.article-image-lightbox-svg');
         this.lightboxDrag = null;
+        this.lightboxPinch = null;
+        this.lightboxPointers = new Map();
+
+        const getPinchMetrics = () => {
+            const pts = Array.from(this.lightboxPointers.values());
+            if (pts.length < 2) return null;
+            const [p1, p2] = pts;
+            const rect = viewport.getBoundingClientRect();
+            const dist = Math.max(1, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+            const midX = (p1.x + p2.x) / 2 - rect.left;
+            const midY = (p1.y + p2.y) / 2 - rect.top;
+            return { dist, midX, midY };
+        };
+
+        const startPinch = () => {
+            const metrics = getPinchMetrics();
+            if (!metrics) return;
+            const zoom = this.lightboxZoom || 1;
+            this.lightboxDrag = null;
+            this.lightboxPinch = {
+                startDist: metrics.dist,
+                startZoom: zoom,
+                contentX: (metrics.midX - this.lightboxOffset.x) / zoom,
+                contentY: (metrics.midY - this.lightboxOffset.y) / zoom,
+            };
+        };
 
         this.handleLightboxPointerDown = (event) => {
             if (lightbox.hidden || !this.lightboxSvgBox) return;
-            if (event.button !== undefined && event.button !== 0) return;
+            if (event.pointerType === 'mouse' && event.button !== undefined && event.button !== 0) return;
+            this.lightboxPointers.set(event.pointerId, {
+                x: event.clientX,
+                y: event.clientY,
+                startX: event.clientX,
+                startY: event.clientY,
+                moved: false,
+                pointerType: event.pointerType || 'mouse',
+            });
+            try {
+                viewport.setPointerCapture?.(event.pointerId);
+            } catch (_error) {
+                // 合成事件忽略捕获异常
+            }
+
+            if (this.lightboxPointers.size >= 2) {
+                this.lightboxLastTap = null;
+                startPinch();
+                return;
+            }
+
+            this.lightboxPinch = null;
             this.lightboxDrag = {
                 pointerId: event.pointerId,
                 startX: event.clientX,
                 startY: event.clientY,
                 origin: { ...this.lightboxOffset },
             };
-            viewport.setPointerCapture?.(event.pointerId);
         };
+
         this.handleLightboxPointerMove = (event) => {
+            if (lightbox.hidden || !this.lightboxSvgBox) return;
+            const tracked = this.lightboxPointers.get(event.pointerId);
+            if (tracked) {
+                tracked.x = event.clientX;
+                tracked.y = event.clientY;
+                if (Math.hypot(event.clientX - tracked.startX, event.clientY - tracked.startY) > 6) {
+                    tracked.moved = true;
+                }
+            }
+
+            if (this.lightboxPointers.size >= 2) {
+                event.preventDefault();
+                if (!this.lightboxPinch) startPinch();
+                const pinch = this.lightboxPinch;
+                const metrics = getPinchMetrics();
+                if (!pinch || !metrics) return;
+                const { min, max } = this.lightboxZoomRange();
+                const nextZoom = Math.min(max, Math.max(min, pinch.startZoom * (metrics.dist / pinch.startDist)));
+                this.lightboxZoom = nextZoom;
+                this.lightboxOffset = {
+                    x: metrics.midX - pinch.contentX * nextZoom,
+                    y: metrics.midY - pinch.contentY * nextZoom,
+                };
+                this.applyLightboxTransform();
+                return;
+            }
+
             const drag = this.lightboxDrag;
             if (!drag || drag.pointerId !== event.pointerId) return;
             event.preventDefault();
@@ -1049,16 +1303,74 @@ class ArticleImageInteractionView {
             };
             this.applyLightboxTransform();
         };
+
         this.handleLightboxPointerUp = (event) => {
-            const drag = this.lightboxDrag;
-            if (!drag || drag.pointerId !== event.pointerId) return;
+            const ended = this.lightboxPointers.get(event.pointerId);
+            const wasPinching = Boolean(this.lightboxPinch);
+            this.lightboxPointers.delete(event.pointerId);
+            try {
+                viewport.releasePointerCapture?.(event.pointerId);
+            } catch (_error) {
+                // 忽略释放失败
+            }
+
+            if (this.lightboxPointers.size >= 2) {
+                startPinch();
+                return;
+            }
+            if (this.lightboxPointers.size === 1) {
+                // 双指松开其中一指：平滑交接给剩余手指继续单指平移，不跳位
+                this.lightboxPinch = null;
+                const [[remainingId, remainingPt]] = Array.from(this.lightboxPointers.entries());
+                this.lightboxDrag = {
+                    pointerId: remainingId,
+                    startX: remainingPt.x,
+                    startY: remainingPt.y,
+                    origin: { ...this.lightboxOffset },
+                };
+                return;
+            }
+
+            this.lightboxPinch = null;
             this.lightboxDrag = null;
-            viewport.releasePointerCapture?.(event.pointerId);
+
+            // 触屏双击：在「适应屏幕」与 2× 之间切换（以落点为中心缩放）
+            if (!wasPinching && event.type === 'pointerup' && ended && !ended.moved && ended.pointerType !== 'mouse') {
+                const now = Date.now();
+                const prev = this.lightboxLastTap;
+                if (prev && (now - prev.time) < 320 && Math.hypot(event.clientX - prev.x, event.clientY - prev.y) < 28) {
+                    this.lightboxLastTap = null;
+                    const fit = this.computeLightboxFitZoom();
+                    if ((this.lightboxZoom || fit) > fit * 1.15) {
+                        this.resetLightboxZoom();
+                    } else {
+                        const rect = viewport.getBoundingClientRect();
+                        this.setLightboxZoomAt(Math.max(fit * 2, 1.5), event.clientX - rect.left, event.clientY - rect.top);
+                    }
+                } else {
+                    this.lightboxLastTap = { time: now, x: event.clientX, y: event.clientY };
+                }
+            }
         };
+
         this.handleLightboxWheel = (event) => {
             if (lightbox.hidden || !this.lightboxSvgBox) return;
             event.preventDefault();
-            this.zoomLightboxBy(event.deltaY < 0 ? LIGHTBOX_ZOOM_STEP : 1 / LIGHTBOX_ZOOM_STEP);
+            const rect = viewport.getBoundingClientRect();
+            const factor = event.deltaY < 0 ? LIGHTBOX_ZOOM_STEP : 1 / LIGHTBOX_ZOOM_STEP;
+            this.setLightboxZoomAt((this.lightboxZoom || 1) * factor, event.clientX - rect.left, event.clientY - rect.top);
+        };
+
+        // 防止部分移动端浏览器 / iOS PWA 在双指捏合时把事件劫持为整页缩放
+        this.handleLightboxTouchMove = (event) => {
+            if (lightbox.hidden || !this.lightboxSvgBox) return;
+            if (event.touches && event.touches.length >= 2) {
+                event.preventDefault();
+            }
+        };
+        this.handleLightboxGesturePrevent = (event) => {
+            if (lightbox.hidden || !this.lightboxSvgBox) return;
+            event.preventDefault();
         };
 
         viewport.addEventListener('pointerdown', this.handleLightboxPointerDown);
@@ -1066,6 +1378,9 @@ class ArticleImageInteractionView {
         viewport.addEventListener('pointerup', this.handleLightboxPointerUp);
         viewport.addEventListener('pointercancel', this.handleLightboxPointerUp);
         viewport.addEventListener('wheel', this.handleLightboxWheel, { passive: false });
+        viewport.addEventListener('touchmove', this.handleLightboxTouchMove, { passive: false });
+        viewport.addEventListener('gesturestart', this.handleLightboxGesturePrevent, { passive: false });
+        viewport.addEventListener('gesturechange', this.handleLightboxGesturePrevent, { passive: false });
     }
 
     /** 图表另存为 .svg：把当前 svg 序列化成 blob，关闭时统一回收。 */
@@ -1098,6 +1413,9 @@ class ArticleImageInteractionView {
         this.releaseLightboxBlob();
         this.lightboxSvgBox = null;
         this.lightboxDrag = null;
+        this.lightboxPinch = null;
+        this.lightboxLastTap = null;
+        this.lightboxPointers?.clear?.();
         this.lightbox.querySelector('.article-image-lightbox-canvas').replaceChildren();
         if (!isTouchInteraction(this.view) || !this.view.dom.contains(this.lightboxTrigger)) {
             this.lightboxTrigger?.focus?.({ preventScroll: true });
@@ -1293,7 +1611,18 @@ class ArticleImageInteractionView {
         return true;
     }
 
+    onDblClick(event) {
+        const image = event.target?.closest?.('img');
+        if (!image || !this.view.dom.contains(image)) return;
+        if (!isArticleAssetImageSource(image.getAttribute('src'))) return;
+        event.preventDefault();
+        event.stopPropagation();
+        this.hideSizeMenu();
+        this.openLightbox(image);
+    }
+
     onClick(event) {
+        if (event.target?.closest?.('.dumbpad-image-quick-delete')) return;
         if (Date.now() - this.lastDragAt < DRAG_CLICK_GUARD_MS) return;
         const target = event.target;
         const link = target?.closest?.('a[href]');
@@ -1334,6 +1663,7 @@ class ArticleImageInteractionView {
 
     onPointerDown(event) {
         if (!this.view.editable) return;
+        if (event.target?.closest?.('.dumbpad-image-quick-delete')) return;
         if (event.pointerType === 'mouse') {
             clearTouchPointerActivity();
             if (event.button !== 0) return;
@@ -1392,6 +1722,7 @@ class ArticleImageInteractionView {
             this.hideSizeMenu();
             this.hideFileMenu();
             drag.image.classList.add('is-article-image-dragging');
+            drag.image.closest?.('.dumbpad-image-card')?.classList.add('is-article-image-dragging');
             this.view.dom.classList.add('is-article-image-drop-target');
         }
         if (this.imagePos(drag.image) === null) {
@@ -1435,6 +1766,7 @@ class ArticleImageInteractionView {
         if (drag.pointerId !== event.pointerId) return;
         this.drag = null;
         drag.image.classList.remove('is-article-image-dragging');
+        drag.image.closest?.('.dumbpad-image-card')?.classList.remove('is-article-image-dragging');
         this.view.dom.classList.remove('is-article-image-drop-target');
         this.hideDropCaret();
         drag.image.releasePointerCapture?.(event.pointerId);
@@ -1471,6 +1803,7 @@ class ArticleImageInteractionView {
         if (!drag) return;
         this.drag = null;
         drag.image.classList.remove('is-article-image-dragging');
+        drag.image.closest?.('.dumbpad-image-card')?.classList.remove('is-article-image-dragging');
         this.view.dom.classList.remove('is-article-image-drop-target');
         this.hideDropCaret();
     }
@@ -1506,10 +1839,21 @@ class ArticleImageInteractionView {
         }
         const caret = this.ensureDropCaret();
         const blockRect = drop.element.getBoundingClientRect();
+        if (drop.inlineTile) {
+            caret.classList.remove('is-block-drop-caret');
+            caret.style.left = `${Math.round(drop.placement === 'before' ? blockRect.left - 5 : blockRect.right + 3)}px`;
+            caret.style.top = `${Math.round(blockRect.top + 4)}px`;
+            caret.style.width = '2px';
+            caret.style.height = `${Math.max(24, Math.round(blockRect.height - 8))}px`;
+            caret.hidden = false;
+            return;
+        }
+        caret.classList.add('is-block-drop-caret');
         const rootRect = this.view.dom.getBoundingClientRect();
         caret.style.left = `${Math.round(rootRect.left)}px`;
         caret.style.top = `${Math.round(drop.placement === 'before' ? blockRect.top - 1 : blockRect.bottom - 1)}px`;
         caret.style.width = `${Math.max(24, Math.round(rootRect.width))}px`;
+        caret.style.height = '';
         caret.hidden = false;
     }
 
@@ -1526,6 +1870,7 @@ class ArticleImageInteractionView {
         window.removeEventListener('orientationchange', this.handleLightboxResize);
         if (activeArticleLightbox === this) activeArticleLightbox = null;
         this.view.dom.removeEventListener('click', this.handleClick, true);
+        this.view.dom.removeEventListener('dblclick', this.handleDblClick, true);
         this.view.dom.removeEventListener('dragstart', this.handleDragStart);
         this.view.dom.removeEventListener('pointerdown', this.handlePointerDown);
         this.view.dom.removeEventListener('pointermove', this.handlePointerMove);
