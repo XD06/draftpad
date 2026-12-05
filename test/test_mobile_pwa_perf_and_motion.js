@@ -38,6 +38,7 @@ function testBootCriticalPathAndPreloads() {
         '/managers/confirmation.js',
         '/managers/clipboard-import-coordinator.js',
         '/managers/mobile-drawer-gestures.js',
+        '/managers/note-conflict-diff.js',
         '/managers/thoughts.js',
         '/managers/today-drafts/today-drafts-manager.js',
         '/tiptap-editor.js'

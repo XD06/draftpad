@@ -186,8 +186,28 @@ export default class NoteSyncController {
             : (!previousNote.dirty && typeof previousNote.content === 'string' ? previousNote.content : null);
         const baseContent = dirty ? (explicitBase ?? retainedBase) : nextNote.content;
         if (typeof baseContent === 'string') nextNote.baseContent = baseContent;
-        if (Number.isFinite(options.remoteVersion)) nextNote.remoteVersion = Number(options.remoteVersion);
-        if (options.conflict) nextNote.conflict = true;
+        const preserveExistingConflict = dirty
+            && options.clearConflict !== true
+            && !Number.isFinite(options.version)
+            && previousNote.conflict === true;
+        const effectiveRemoteVersion = Number.isFinite(options.remoteVersion)
+            ? Number(options.remoteVersion)
+            : (preserveExistingConflict && Number.isFinite(previousNote.remoteVersion) ? Number(previousNote.remoteVersion) : null);
+        if (effectiveRemoteVersion !== null) nextNote.remoteVersion = effectiveRemoteVersion;
+        const effectiveRemoteContent = typeof options.remoteContent === 'string'
+            ? options.remoteContent
+            : (preserveExistingConflict && typeof previousNote.remoteContent === 'string' ? previousNote.remoteContent : null);
+        if (typeof effectiveRemoteContent === 'string') nextNote.remoteContent = effectiveRemoteContent;
+        const effectiveConflictReason = typeof options.conflictReason === 'string' && options.conflictReason
+            ? options.conflictReason
+            : (preserveExistingConflict && typeof previousNote.conflictReason === 'string' ? previousNote.conflictReason : null);
+        if (effectiveConflictReason) nextNote.conflictReason = effectiveConflictReason;
+        if (options.conflict || preserveExistingConflict) {
+            nextNote.conflict = true;
+            nextNote.conflictDetectedAt = Number.isFinite(options.conflictDetectedAt)
+                ? Number(options.conflictDetectedAt)
+                : (Number.isFinite(previousNote.conflictDetectedAt) ? Number(previousNote.conflictDetectedAt) : Date.now());
+        }
         return this.saveStartupCache({
             currentNotepadId: notepadId,
             notepads: Array.isArray(notepads) && notepads.length ? notepads : previous.notepads,
@@ -221,11 +241,13 @@ export default class NoteSyncController {
         }, { notepads });
     }
 
-    cacheConflictNote(notepadId, content, { localVersion, remoteVersion, notepads = [] } = {}) {
+    cacheConflictNote(notepadId, content, { localVersion, remoteVersion, remoteContent, conflictReason, notepads = [] } = {}) {
         return this.cacheNote(notepadId, content, {
             version: localVersion,
             dirty: true,
             remoteVersion,
+            remoteContent,
+            conflictReason,
             conflict: true
         }, { notepads });
     }
@@ -234,31 +256,212 @@ export default class NoteSyncController {
         if (typeof local !== 'string' || typeof remote !== 'string') {
             return { ok: false, reason: 'missing_base' };
         }
+        const normLocal = local.replace(/\r\n/g, '\n');
+        const normRemote = remote.replace(/\r\n/g, '\n');
         // Identical contents never conflict, even when the base snapshot is
         // missing (first edit, cleared cache), so check before requiring base.
-        if (local === remote) return { ok: true, content: local, reason: 'identical' };
+        if (normLocal === normRemote) return { ok: true, content: remote, reason: 'identical' };
         if (typeof base !== 'string') {
             return { ok: false, reason: 'missing_base' };
         }
-        if (local === base) return { ok: true, content: remote, reason: 'remote_only' };
-        if (remote === base) return { ok: true, content: local, reason: 'local_only' };
+        const normBase = base.replace(/\r\n/g, '\n');
+        if (normLocal === normBase) return { ok: true, content: remote, reason: 'remote_only' };
+        if (normRemote === normBase) return { ok: true, content: local, reason: 'local_only' };
 
-        const localEdit = this.findSingleEdit(base, local);
-        const remoteEdit = this.findSingleEdit(base, remote);
+        const localEdit = this.findSingleEdit(normBase, normLocal);
+        const remoteEdit = this.findSingleEdit(normBase, normRemote);
         const sameInsertionPoint = localEdit.start === localEdit.end
             && remoteEdit.start === remoteEdit.end
             && localEdit.start === remoteEdit.start;
         const disjoint = !sameInsertionPoint && (
             localEdit.end <= remoteEdit.start || remoteEdit.end <= localEdit.start
         );
-        if (!disjoint) return { ok: false, reason: 'overlap' };
-
-        const edits = [localEdit, remoteEdit].sort((a, b) => b.start - a.start);
-        let content = base;
-        for (const edit of edits) {
-            content = content.slice(0, edit.start) + edit.replacement + content.slice(edit.end);
+        if (disjoint) {
+            const edits = [localEdit, remoteEdit].sort((a, b) => b.start - a.start);
+            let content = normBase;
+            for (const edit of edits) {
+                content = content.slice(0, edit.start) + edit.replacement + content.slice(edit.end);
+            }
+            return { ok: true, content, reason: 'disjoint' };
         }
-        return { ok: true, content, reason: 'disjoint' };
+
+        // Multi-hunk edits across different lines/paragraphs (e.g. PC edited top and
+        // bottom while mobile checked an item in the middle): single-span character
+        // bounds overlap falsely. Perform line-level LCS 3-way merge so all disjoint
+        // line edits merge cleanly without raising a false conflict.
+        return this.mergeByLines(normBase, normLocal, normRemote);
+    }
+
+    computeLineDiffOps(baseLines, targetLines) {
+        let prefix = 0;
+        const minLen = Math.min(baseLines.length, targetLines.length);
+        while (prefix < minLen && baseLines[prefix] === targetLines[prefix]) prefix += 1;
+
+        let baseEnd = baseLines.length;
+        let targetEnd = targetLines.length;
+        while (baseEnd > prefix && targetEnd > prefix && baseLines[baseEnd - 1] === targetLines[targetEnd - 1]) {
+            baseEnd -= 1;
+            targetEnd -= 1;
+        }
+
+        const midBase = baseLines.slice(prefix, baseEnd);
+        const midTarget = targetLines.slice(prefix, targetEnd);
+        if (midBase.length === 0 && midTarget.length === 0) return [];
+
+        const m = midBase.length;
+        const n = midTarget.length;
+        // Guard against pathological O(m*n) memory on massive multi-thousand-line rewrites.
+        if (m * n > 2500000) {
+            return [{ start: prefix, end: baseEnd, lines: midTarget }];
+        }
+
+        const cols = n + 1;
+        const dp = new Int32Array((m + 1) * cols);
+        for (let i = m - 1; i >= 0; i -= 1) {
+            const row = i * cols;
+            const nextRow = (i + 1) * cols;
+            const bLine = midBase[i];
+            const weight = bLine.trim().length > 0 ? 4 : 1;
+            for (let j = n - 1; j >= 0; j -= 1) {
+                if (bLine === midTarget[j]) {
+                    dp[row + j] = dp[nextRow + j + 1] + weight;
+                } else {
+                    const down = dp[nextRow + j];
+                    const right = dp[row + j + 1];
+                    dp[row + j] = down >= right ? down : right;
+                }
+            }
+        }
+
+        const ops = [];
+        let i = 0;
+        let j = 0;
+        while (i < m || j < n) {
+            if (i < m && j < n && midBase[i] === midTarget[j]) {
+                i += 1;
+                j += 1;
+                continue;
+            }
+            const opStart = prefix + i;
+            const replacement = [];
+            while (i < m || j < n) {
+                if (i < m && j < n && midBase[i] === midTarget[j]) {
+                    if (midBase[i].trim().length === 0 && dp[i * cols + (j + 1)] === dp[i * cols + j]) {
+                        replacement.push(midTarget[j]);
+                        j += 1;
+                        continue;
+                    }
+                    break;
+                }
+                const down = i < m ? dp[(i + 1) * cols + j] : -1;
+                const right = j < n ? dp[i * cols + (j + 1)] : -1;
+                const preferInsertBlank = down === right
+                    && i < m && j < n
+                    && midBase[i].trim().length > 0
+                    && midTarget[j].trim().length === 0;
+                if (i < m && (j >= n || (down >= right && !preferInsertBlank))) {
+                    i += 1;
+                } else {
+                    replacement.push(midTarget[j]);
+                    j += 1;
+                }
+            }
+            ops.push({ start: opStart, end: prefix + i, lines: replacement });
+        }
+        return ops;
+    }
+
+    mergeByLines(base, local, remote) {
+        const baseLines = base.split('\n');
+        const localLines = local.split('\n');
+        const remoteLines = remote.split('\n');
+
+        const localOps = this.computeLineDiffOps(baseLines, localLines);
+        const remoteOps = this.computeLineDiffOps(baseLines, remoteLines);
+
+        const merged = [];
+        let cursor = 0;
+        let li = 0;
+        let ri = 0;
+
+        while (li < localOps.length || ri < remoteOps.length) {
+            const lOp = localOps[li] || null;
+            const rOp = remoteOps[ri] || null;
+
+            if (lOp && (!rOp || (lOp.end < rOp.start || (lOp.end === rOp.start && !(lOp.start === lOp.end && rOp.start === rOp.end && lOp.start === rOp.start) && lOp.start < rOp.start)))) {
+                while (cursor < lOp.start) merged.push(baseLines[cursor++]);
+                merged.push(...lOp.lines);
+                cursor = lOp.end;
+                li += 1;
+                continue;
+            }
+            if (rOp && (!lOp || (rOp.end < lOp.start || (rOp.end === lOp.start && !(lOp.start === lOp.end && rOp.start === rOp.end && lOp.start === rOp.start) && rOp.start < lOp.start)))) {
+                while (cursor < rOp.start) merged.push(baseLines[cursor++]);
+                merged.push(...rOp.lines);
+                cursor = rOp.end;
+                ri += 1;
+                continue;
+            }
+
+            // Collect maximal overlapping cluster of local and remote ops on base lines.
+            let clusterStart = Math.min(lOp.start, rOp.start);
+            let clusterEnd = Math.max(lOp.end, rOp.end);
+            const clusterLocal = [];
+            const clusterRemote = [];
+            let grew = true;
+            while (grew) {
+                grew = false;
+                while (li < localOps.length && (
+                    localOps[li].start < clusterEnd
+                    || (localOps[li].start === clusterEnd && (localOps[li].start === localOps[li].end || clusterStart === clusterEnd))
+                )) {
+                    const op = localOps[li++];
+                    clusterLocal.push(op);
+                    if (op.end > clusterEnd) {
+                        clusterEnd = op.end;
+                        grew = true;
+                    }
+                }
+                while (ri < remoteOps.length && (
+                    remoteOps[ri].start < clusterEnd
+                    || (remoteOps[ri].start === clusterEnd && (remoteOps[ri].start === remoteOps[ri].end || clusterStart === clusterEnd))
+                )) {
+                    const op = remoteOps[ri++];
+                    clusterRemote.push(op);
+                    if (op.end > clusterEnd) {
+                        clusterEnd = op.end;
+                        grew = true;
+                    }
+                }
+            }
+
+            const applyCluster = (ops) => {
+                const out = [];
+                let c = clusterStart;
+                for (const op of ops) {
+                    while (c < op.start) out.push(baseLines[c++]);
+                    out.push(...op.lines);
+                    c = op.end;
+                }
+                while (c < clusterEnd) out.push(baseLines[c++]);
+                return out;
+            };
+
+            const localClusterLines = applyCluster(clusterLocal);
+            const remoteClusterLines = applyCluster(clusterRemote);
+            const identicalCluster = localClusterLines.length === remoteClusterLines.length
+                && localClusterLines.every((line, idx) => line === remoteClusterLines[idx]);
+            if (!identicalCluster) {
+                return { ok: false, reason: 'overlap' };
+            }
+
+            while (cursor < clusterStart) merged.push(baseLines[cursor++]);
+            merged.push(...localClusterLines);
+            cursor = clusterEnd;
+        }
+
+        while (cursor < baseLines.length) merged.push(baseLines[cursor++]);
+        return { ok: true, content: merged.join('\n'), reason: 'line_merge' };
     }
 
     findSingleEdit(base, next) {

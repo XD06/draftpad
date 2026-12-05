@@ -49,7 +49,7 @@ export function resolveWorkspace({ hash = '', search = '', storage } = {}) {
  * render only inside their own view and never compete over `main` visibility.
  */
 export class WorkspaceRouter {
-    constructor({ editorView, editorMain = null, thoughtsView, todayView, floatingActions, ensureThoughts, ensureToday, openEditorView, isUnifiedWorkbench = null, onWorkspaceChange = null, storage = globalThis.localStorage }) {
+    constructor({ editorView, editorMain = null, thoughtsView, todayView, floatingActions, ensureThoughts, ensureToday, openEditorView, isUnifiedWorkbench = null, onBeforeWorkspaceChange = null, onWorkspaceChange = null, storage = globalThis.localStorage }) {
         this.editorView = editorView;
         this.editorMain = editorMain;
         this.thoughtsView = thoughtsView;
@@ -59,6 +59,7 @@ export class WorkspaceRouter {
         this.ensureToday = ensureToday;
         this.openEditorView = openEditorView;
         this.isUnifiedWorkbench = isUnifiedWorkbench;
+        this.onBeforeWorkspaceChange = onBeforeWorkspaceChange;
         this.onWorkspaceChange = onWorkspaceChange;
         this.storage = storage;
         this.thoughtsToggle = document.getElementById('toggle-thoughts');
@@ -100,6 +101,9 @@ export class WorkspaceRouter {
 
         const token = ++this._routeSequence;
         const previousWorkspace = this.activeWorkspace;
+        if (previousWorkspace && previousWorkspace !== workspace) {
+            this.onBeforeWorkspaceChange?.(previousWorkspace, workspace);
+        }
         this.activeWorkspace = workspace;
         persistLastWorkspace(this.storage, workspace);
         this.applyShellState(workspace);

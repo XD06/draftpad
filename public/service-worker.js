@@ -77,6 +77,7 @@ const CORE_ASSETS = [
   "/managers/settings-data-panel.js",
   "/managers/storage.js",
   "/managers/note-sync-controller.js",
+  "/managers/note-conflict-diff.js",
   "/managers/editor-performance.js",
   "/managers/caret-trace.js",
   "/managers/heading-index.js",

@@ -607,6 +607,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const settingsConflictSection = document.getElementById('settings-conflict-section');
     const settingsSyncSummary = document.getElementById('settings-sync-summary');
     const settingsConflictMessage = document.getElementById('settings-conflict-message');
+    const settingsConflictResolver = document.getElementById('settings-conflict-resolver');
     const settingsConflictContent = document.getElementById('settings-conflict-content');
     const settingsLocalVersion = document.getElementById('settings-local-version');
     const settingsServerVersion = document.getElementById('settings-server-version');
@@ -724,6 +725,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     const SAVE_INTERVAL = 2000;
     let readingProgressController = null;
     let currentNotepadId = 'default';
+    let hasResolvedInitialNotepad = false;
+    let editorNeedsReconcile = false;
+    let editorNeedsListRefresh = false;
     let currentNoteVersion = null;
     let currentNotepads = []; 
     const remoteNoteStates = new Map();
@@ -841,6 +845,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function saveEditorCaretForNotepad(notepadId, snapshot = null) {
         if (!notepadId || !snapshot) return;
+        // 切去 Thought / 即时草稿后文章容器已隐藏（contentWidth === 0），
+        // 此时绝不允许用归零后的快照覆盖文章真实的阅读与编辑位置。
+        if (workspaceRouter?.activeWorkspace && workspaceRouter.activeWorkspace !== 'editor') return;
+        if (snapshot.contentWidth === 0) return;
         try {
             const positions = loadCaretPositions();
             const entry = {
@@ -896,6 +904,15 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function persistCurrentEditorScroll(notepadId = currentNotepadId) {
         if (!notepadId) return;
+        // 仅在文章工作区真正可见时采写滚动位置：在 #today / #thoughts 下滚动或退出触发
+        // pagehide / visibilitychange 时，文章容器已隐藏（scrollTop=0），不能覆盖已保存的位置。
+        if (workspaceRouter?.activeWorkspace && workspaceRouter.activeWorkspace !== 'editor') return;
+        const editorViewEl = document.querySelector('main.three-column-layout');
+        const editorMainEl = document.getElementById('editor-main');
+        if ((editorViewEl && editorViewEl.style.display === 'none')
+            || (editorMainEl && editorMainEl.style.display === 'none')) {
+            return;
+        }
         if (editorInstance) {
             if (editorInstance.isRestoringScroll?.()) return;
             saveEditorCaretForNotepad(notepadId, editorInstance.getPersistentCaretSnapshot?.());
@@ -1299,10 +1316,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         const isReconnect = wsHasConnectedOnce;
         wsHasConnectedOnce = true;
         // 冷启动首次建连与 initializeApp 并发，此时由 loadNotepads/router.init 负责首屏拉取；
-        // 仅在断线重连后（或非初始态且位于文章工作区时）才主动校验当前文章，
-        // 避免在 #today / #thoughts 启动时误发两次 /api/notepads/default。
+        // 若在 #today / #thoughts 期间发生断线重连，则先打脏标记，切回文章工作区时立刻核对远端版本，
+        // 彻底避免因错过广播停留在旧版本而触发 409 冲突。
         if (!isReconnect && isInitialLoad) return;
-        if ((workspaceRouter?.activeWorkspace ?? 'editor') !== 'editor') return;
+        if ((workspaceRouter?.activeWorkspace ?? 'editor') !== 'editor') {
+            editorNeedsReconcile = true;
+            editorNeedsListRefresh = true;
+            return;
+        }
+        if (isReconnect) {
+            void loadNotepads({ loadCurrentNote: false, silent: true })
+                .then(() => reconcileCurrentNote('ws_connected', { force: true }))
+                .catch(() => {});
+            return;
+        }
         void reconcileCurrentNote('ws_connected', { force: true });
     });
     // 若远端在用户停留文章页、尚未唤醒 Thoughts/Today 管理器前推送了更新，
@@ -1404,10 +1431,22 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }, 0);
                 return;
             }
-            showNoteConflictToast('warning', 5000);
+            dirtyConflictNotepadIds.add(currentNotepadId);
+            cacheConflictNote(currentNotepadId, editor.value, {
+                localVersion: currentNoteVersion,
+                remoteVersion,
+                remoteContent: remoteContent ?? undefined,
+                conflictReason: merge.reason || 'overlap'
+            });
+            setStartupSyncStatus('error', '有远端更新，本地已保留');
+            showNoteConflictToast('warning', 7000);
+            updateConflictIndicators();
             return;
         }
 
+        if ((workspaceRouter?.activeWorkspace ?? 'editor') !== 'editor') {
+            editorNeedsReconcile = true;
+        }
         isApplyingRemoteUpdate = true;
         editor.applyRemoteValue(detail.content || '');
         isApplyingRemoteUpdate = false;
@@ -1416,6 +1455,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         cacheSyncedNote(currentNotepadId, detail.content || '', { version: remoteVersion });
         dirtyConflictNotepadIds.delete(currentNotepadId);
         setStartupSyncStatus('synced', '已同步');
+        updateConflictIndicators();
         debouncedUpdateToC();
     });
 
@@ -2543,6 +2583,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         const selectedId = handleQueryParameterSelection(currentNotepads, cache.currentNotepadId || cache.noteHistory);
         const note = selectedId ? cache.notes?.[selectedId] : null;
         if (!selectedId || !note) return false;
+        hasResolvedInitialNotepad = true;
+        if (note.conflict) {
+            dirtyConflictNotepadIds.add(selectedId);
+        }
         const prehydratedDirty = Boolean(
             bootEditor &&
             bootEditor.dataset.prehydratedNotepadId === selectedId &&
@@ -2550,6 +2594,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         );
         const initialContent = prehydratedDirty ? bootEditor.value : (note.content || '');
         const rendered = renderCachedNotepad(selectedId, initialContent);
+        if (note.conflict) {
+            updateConflictIndicators();
+            showNoteConflictToast('warning', 7000);
+        }
         if (prehydratedDirty) {
             hasUnsavedChanges = true;
             editorRevision += 1;
@@ -2616,9 +2664,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (notepad) notepad.version = nextVersion;
     }
 
-    function showNoteConflictToast(type = 'error', timeoutMs = 6000) {
+    function showNoteConflictToast(type = 'error', timeoutMs = 7000) {
+        if (settingsModal?.classList.contains('visible')) {
+            return null;
+        }
         if (noteConflictToastEl?.parentNode) return noteConflictToastEl;
-        noteConflictToastEl = toaster.show('内容已在其他设备更新，请刷新后再保存或复制当前内容', type, true, timeoutMs);
+        noteConflictToastEl = toaster.show('检测到同步冲突：点此查看差异并解决', type, true, timeoutMs);
+        if (noteConflictToastEl) {
+            noteConflictToastEl.style.cursor = 'pointer';
+            noteConflictToastEl.addEventListener('click', () => {
+                hideNoteConflictToast();
+                openSettingsModal({ focusSyncPanel: true });
+            }, { once: true });
+        }
         return noteConflictToastEl;
     }
 
@@ -2646,7 +2704,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     function handleQueryParameterSelection(notepadsList, defaultId) {
         if (!Array.isArray(notepadsList) || notepadsList.length === 0) return null;
 
-        if (!isInitialLoad) {
+        if (!isInitialLoad && hasResolvedInitialNotepad) {
             return findNotepadByIdOrName(notepadsList, currentNotepadId)?.id
                 || findNotepadByIdOrName(notepadsList, defaultId)?.id
                 || getFallbackNotepadId(notepadsList);
@@ -2711,6 +2769,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             updateArticleMeta();
             
             currentNotepadId = handleQueryParameterSelection(currentNotepads, data['note_history']);
+            if (isValidNotepadId(currentNotepadId)) hasResolvedInitialNotepad = true;
             cacheNotepads(data['note_history']);
             if (loadCurrentNote) {
                 if (findNotepadByIdOrName(currentNotepads, currentNotepadId)) await selectNotepad(currentNotepadId);
@@ -2719,6 +2778,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 updateSidebarSelection(currentNotepadId);
                 renderRecentFiles(currentNotepadId, currentNotepads, selectNotepad, deleteNotepadById, renameNotepadById, toggleNotepadPin);
             }
+            if (typeof updateConflictIndicators === 'function') updateConflictIndicators();
         } catch (err) {
             console.warn('Error loading notepads:', err);
             setStartupSyncStatus('error', '服务器不可用，本地可读');
@@ -2855,15 +2915,20 @@ document.addEventListener('DOMContentLoaded', async () => {
                         }
                         cacheConflictNote(notepadId, cachedNote.content || '', {
                             localVersion: cachedNote.version,
-                            remoteVersion: data.version
+                            remoteVersion: data.version,
+                            remoteContent: data.content || '',
+                            conflictReason: typeof cachedNote.baseContent === 'string' ? 'overlap' : 'missing_base'
                         });
                         dirtyConflictNotepadIds.add(notepadId);
                         setStartupSyncStatus('error', '有远端更新，本地已保留');
+                        if (typeof showNoteConflictToast === 'function') showNoteConflictToast('error', 7000);
+                        if (typeof updateConflictIndicators === 'function') updateConflictIndicators();
                         return true;
                     }
                     dirtyConflictNotepadIds.delete(notepadId);
                     cacheDirtyNote(notepadId, cachedNote.content || '', { version: cachedNote.version });
                     setStartupSyncStatus('cached', '本地未同步');
+                    if (typeof updateConflictIndicators === 'function') updateConflictIndicators();
                     return true;
                 }
 
@@ -2906,6 +2971,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 setCurrentNoteVersion(notepadId, data.version);
                 cacheSyncedNote(notepadId, data.content || '', { version: data.version });
                 setStartupSyncStatus('synced', '已同步');
+                if (typeof updateConflictIndicators === 'function') updateConflictIndicators();
                 const freshReconcileState = reconcileStates.get(notepadId) || { promise: null, lastSuccessAt: 0 };
                 freshReconcileState.lastSuccessAt = Date.now();
                 reconcileStates.set(notepadId, freshReconcileState);
@@ -3666,10 +3732,16 @@ document.addEventListener('DOMContentLoaded', async () => {
                         updateMobileHistoryUi(state);
                     },
                     input: (value) => {
-                        pendingEditorValue = value || '';
+                        const nextValue = value || '';
+                        const prevRendered = renderedEditorContent;
+                        const sameRendered = renderedEditorNotepadId === currentNotepadId;
+                        pendingEditorValue = nextValue;
                         renderedEditorNotepadId = currentNotepadId;
                         renderedEditorContent = pendingEditorValue;
                         if (isApplyingRemoteUpdate) return;
+                        if (!hasUnsavedChanges && sameRendered && nextValue === prevRendered && !getCachedNote(currentNotepadId)?.dirty) {
+                            return;
+                        }
                         hasUnsavedChanges = true;
                         editorRevision += 1;
                         debouncedSave(value);
@@ -4271,12 +4343,15 @@ document.addEventListener('DOMContentLoaded', async () => {
                 setStartupSyncStatus('synced', '已同步');
                 dirtyConflictNotepadIds.delete(targetNotepadId);
                 hideNoteConflictToast();
+                updateConflictIndicators();
             } else if (currentNotepadId === targetNotepadId) {
                 cacheDirtyNote(targetNotepadId, editor.value, {
                     version: result.version,
-                    baseContent: content
+                    baseContent: content,
+                    clearConflict: true
                 });
                 setStartupSyncStatus('cached', '本地已保留');
+                updateConflictIndicators();
             }
             return true;
         } catch (err) {
@@ -4285,6 +4360,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (err?.status === 409) {
                 const remoteVersion = Number(err?.payload?.currentVersion);
                 confirmRemoteNoteVersion(targetNotepadId, remoteVersion);
+                let fetchedRemoteContent = undefined;
+                let fetchedRemoteVersion = Number.isFinite(remoteVersion) ? remoteVersion : undefined;
+                let conflictReason = 'overlap';
                 try {
                     const remoteNote = await fetchNoteData(targetNotepadId, { silent: true });
                     // Read live editor text AFTER the RTT so continuous typing during
@@ -4292,6 +4370,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                     const latestLocal = currentNotepadId === targetNotepadId ? editor.value : content;
                     const latestCached = getCachedNote(targetNotepadId);
                     const remoteText = remoteNote.content || '';
+                    fetchedRemoteContent = remoteText;
+                    if (Number.isFinite(Number(remoteNote.version))) {
+                        fetchedRemoteVersion = Number(remoteNote.version);
+                    }
                     const effectiveBase = typeof latestCached?.baseContent === 'string'
                         ? latestCached.baseContent
                         : (remoteText === '' ? '' : undefined);
@@ -4300,12 +4382,14 @@ document.addEventListener('DOMContentLoaded', async () => {
                         local: latestLocal,
                         remote: remoteText
                     });
+                    if (!merge.ok && merge.reason) conflictReason = merge.reason;
                     if (merge.ok) {
                         const nextVersion = Number(remoteNote.version);
                         setCurrentNoteVersion(targetNotepadId, nextVersion);
                         touchNotepadUpdatedAt(targetNotepadId, remoteNote.updatedAt);
                         dirtyConflictNotepadIds.delete(targetNotepadId);
                         hideNoteConflictToast();
+                        updateConflictIndicators();
 
                         if (merge.content === remoteText) {
                             if (currentNotepadId === targetNotepadId && editor.value !== merge.content) {
@@ -4331,7 +4415,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                         hasUnsavedChanges = currentNotepadId === targetNotepadId;
                         cacheDirtyNote(targetNotepadId, merge.content, {
                             version: nextVersion,
-                            baseContent: remoteText
+                            baseContent: remoteText,
+                            clearConflict: true
                         });
                         setStartupSyncStatus('syncing', '已自动合并，正在同步');
                         setTimeout(() => {
@@ -4347,10 +4432,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                 dirtyConflictNotepadIds.add(targetNotepadId);
                 cacheConflictNote(targetNotepadId, fallbackContent, {
                     localVersion: baseVersion,
-                    remoteVersion: Number.isFinite(remoteVersion) ? remoteVersion : undefined
+                    remoteVersion: fetchedRemoteVersion,
+                    remoteContent: fetchedRemoteContent,
+                    conflictReason
                 });
                 setStartupSyncStatus('error', '有远端更新，本地已保留');
-                showNoteConflictToast('error', 6000);
+                showNoteConflictToast('error', 7000);
+                updateConflictIndicators();
                 return false;
             }
             const canRetryCurrentContent = currentNotepadId === targetNotepadId
@@ -4507,17 +4595,26 @@ document.addEventListener('DOMContentLoaded', async () => {
                 ? remoteVersionLabel
                 : (startupSyncSnapshot.label || '已同步');
             settingsConflictMessage.textContent = `${name} 当前状态：${statusLabel}。没有本地保留内容。`;
+            if (typeof updateConflictIndicators === 'function') updateConflictIndicators();
+            if (typeof scheduleSettingsConflictResolverRender === 'function') {
+                scheduleSettingsConflictResolverRender({ notepadId: currentNotepadId, cachedNote, isConflict: false, remoteVersion });
+            }
             return;
         }
 
         const name = getCurrentNotepadName();
         settingsConflictMessage.textContent = isConflict
-            ? `${name} 有远端更新，本地内容仍保留在浏览器中。请复制本地内容或加载远端版本。`
+            ? `${name} 有远端更新，本地内容仍保留在浏览器中。下方已标出差异段落，可逐块选择后合并保存。`
             : `${name} 有本地未同步内容。`;
         settingsConflictContent.value = cachedNote.content || '';
+        if (typeof updateConflictIndicators === 'function') updateConflictIndicators();
+        if (typeof scheduleSettingsConflictResolverRender === 'function') {
+            scheduleSettingsConflictResolverRender({ notepadId: currentNotepadId, cachedNote, isConflict, remoteVersion });
+        }
     }
 
     function openSettingsModal(options = {}) {
+        hideNoteConflictToast();
         settingsManager.loadSettings();
         switchSettingsTab(options.focusSyncPanel ? 'sync' : (options.tab || currentSettingsTab || 'overview'));
         renderSettingsActivityStats({ initialScroll: true });
@@ -4531,6 +4628,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             ? settingsConflictSection
             : (isMobile || currentSettingsTab !== 'overview' ? null : settingsInputAutoSaveStatusInterval);
         showModal(settingsModal, focusTarget);
+        updateSettingsConflictSection();
         if (options.focusSyncPanel && settingsConflictSection) {
             settingsConflictSection.scrollIntoView({ block: 'nearest' });
         }
@@ -4551,6 +4649,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             pane.classList.toggle('is-active', active);
             pane.hidden = !active;
         });
+        if (nextTab === 'sync') {
+            hideNoteConflictToast();
+            updateSettingsConflictSection();
+        }
         if (nextTab === 'overview') {
             requestAnimationFrame(() => {
                 if (settingsHeatmapScroll) {
@@ -4720,6 +4822,293 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }
 
+    let conflictDiffModPromise = null;
+    const ensureConflictDiffMod = () => {
+        if (!conflictDiffModPromise) {
+            conflictDiffModPromise = import('./managers/note-conflict-diff.js').catch((err) => {
+                conflictDiffModPromise = null;
+                throw err;
+            });
+        }
+        return conflictDiffModPromise;
+    };
+
+    const conflictResolverState = {
+        notepadId: null,
+        analysis: null,
+        choices: {},
+        showRaw: false,
+        showFullLocal: false,
+        remoteVersion: null,
+        remoteContent: null,
+        loadingToken: 0,
+        isApplying: false
+    };
+
+    function updateConflictIndicators() {
+        const dirtyNotes = getDirtyCachedNotes();
+        const conflictedNotes = dirtyNotes.filter(note => note.conflict);
+        const hasAnyConflict = conflictedNotes.length > 0 || dirtyConflictNotepadIds.size > 0;
+
+        const settingsBtnEl = document.getElementById('settings-button');
+        if (settingsBtnEl) {
+            settingsBtnEl.classList.toggle('has-sync-conflict', hasAnyConflict);
+        }
+    }
+
+    function renderInlineDiffHtml(parts = []) {
+        return parts.map(part => {
+            const safe = escapeHtml(part.text || '');
+            if (part.type === 'del') return `<del class="conflict-inline-del">${safe}</del>`;
+            if (part.type === 'ins') return `<ins class="conflict-inline-ins">${safe}</ins>`;
+            return safe;
+        }).join('');
+    }
+
+    function paintSettingsConflictResolver() {
+        if (!settingsConflictResolver || !settingsConflictSection) return;
+        const { analysis, choices, showRaw, showFullLocal, remoteVersion, isApplying } = conflictResolverState;
+        if (!analysis) {
+            settingsConflictResolver.hidden = true;
+            settingsConflictResolver.innerHTML = '';
+            settingsConflictSection.classList.remove('has-visual-resolver');
+            settingsConflictContent?.classList.remove('is-raw-expanded');
+            return;
+        }
+
+        settingsConflictSection.classList.add('has-visual-resolver');
+        settingsConflictContent?.classList.toggle('is-raw-expanded', showFullLocal);
+        settingsConflictResolver.hidden = false;
+
+        const isIdentical = analysis.mode === 'identical' || analysis.conflicts.length === 0;
+        const localVLabel = Number.isFinite(Number(getCachedNote(conflictResolverState.notepadId)?.version))
+            ? `v${getCachedNote(conflictResolverState.notepadId).version}`
+            : '本机';
+        const remoteVLabel = Number.isFinite(Number(remoteVersion)) ? `v${remoteVersion}` : '远端';
+
+        const blocksHtml = analysis.conflicts.map((block, index) => {
+            const choice = choices[block.id] || 'remote';
+            const localSelected = choice === 'local' || choice === 'both';
+            const remoteSelected = choice === 'remote' || choice === 'both';
+            const localBodyHtml = showRaw
+                ? (block.localRaw ? escapeHtml(block.localRaw) : '<span class="conflict-pane-empty">（本机已删除此段）</span>')
+                : (block.localSummary ? renderInlineDiffHtml(block.inlineDiff.localParts) : '<span class="conflict-pane-empty">（本机已删除此段）</span>');
+            const remoteBodyHtml = showRaw
+                ? (block.remoteRaw ? escapeHtml(block.remoteRaw) : '<span class="conflict-pane-empty">（远端已删除此段）</span>')
+                : (block.remoteSummary ? renderInlineDiffHtml(block.inlineDiff.remoteParts) : '<span class="conflict-pane-empty">（远端已删除此段）</span>');
+            return `
+                <div class="conflict-block-card" data-conflict-block-id="${escapeHtml(block.id)}">
+                    <div class="conflict-block-head">
+                        <span class="conflict-block-loc">
+                            <span class="conflict-block-index">冲突 ${index + 1}/${analysis.conflicts.length}</span>
+                            <span>§ ${escapeHtml(block.heading)} · 第 ${block.lineNumber} 行</span>
+                        </span>
+                        <span class="conflict-block-hint">${escapeHtml(block.changeHint)}</span>
+                    </div>
+                    ${block.contextBefore ? `<div class="conflict-context-line is-before">上文：${escapeHtml(block.contextBefore)}</div>` : ''}
+                    <div class="conflict-panes">
+                        <div class="conflict-pane conflict-pane-local ${localSelected ? 'is-selected' : 'is-dimmed'}">
+                            <div class="conflict-pane-label"><span>本机修改 (${escapeHtml(localVLabel)})</span><span>${localSelected ? '✓ 已选' : ''}</span></div>
+                            <div class="conflict-pane-body ${showRaw ? 'is-raw' : ''}">${localBodyHtml}</div>
+                        </div>
+                        <div class="conflict-pane conflict-pane-remote ${remoteSelected ? 'is-selected' : 'is-dimmed'}">
+                            <div class="conflict-pane-label"><span>远端最新 (${escapeHtml(remoteVLabel)})</span><span>${remoteSelected ? '✓ 已选' : ''}</span></div>
+                            <div class="conflict-pane-body ${showRaw ? 'is-raw' : ''}">${remoteBodyHtml}</div>
+                        </div>
+                    </div>
+                    ${block.contextAfter ? `<div class="conflict-context-line is-after">下文：${escapeHtml(block.contextAfter)}</div>` : ''}
+                    <div class="conflict-choice-bar">
+                        <div class="conflict-choice-group" role="group" aria-label="选择保留方案">
+                            <button type="button" class="conflict-choice-btn ${choice === 'local' ? 'is-active' : ''}" data-conflict-pick="local" data-block-id="${escapeHtml(block.id)}">保留本机</button>
+                            <button type="button" class="conflict-choice-btn ${choice === 'remote' ? 'is-active' : ''}" data-conflict-pick="remote" data-block-id="${escapeHtml(block.id)}">采用远端</button>
+                            <button type="button" class="conflict-choice-btn ${choice === 'both' ? 'is-active' : ''}" data-conflict-pick="both" data-block-id="${escapeHtml(block.id)}">两者都保留</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        const applyLabel = isApplying
+            ? '正在合并保存…'
+            : (analysis.mode === 'identical'
+                ? `内容一致，直接同步至 ${remoteVLabel}`
+                : (analysis.conflicts.length === 0
+                    ? `一键自动合并并保存（基于 ${remoteVLabel}）`
+                    : `应用以上 ${analysis.conflicts.length} 处选择并保存`));
+
+        settingsConflictResolver.innerHTML = `
+            <div class="conflict-reason-box ${isIdentical ? 'is-identical' : ''}">${escapeHtml(analysis.reasonText)}</div>
+            <div class="conflict-toolbar">
+                <div class="conflict-toolbar-group">
+                    <button type="button" class="conflict-mini-btn ${!showRaw ? 'is-active' : ''}" data-conflict-view="readable">可读视图</button>
+                    <button type="button" class="conflict-mini-btn ${showRaw ? 'is-active' : ''}" data-conflict-view="raw">Markdown 源码</button>
+                    <button type="button" class="conflict-mini-btn ${showFullLocal ? 'is-active' : ''}" data-conflict-toggle-raw-full="1">${showFullLocal ? '收起完整原文' : '展开完整本地原文'}</button>
+                </div>
+                ${analysis.conflicts.length > 0 ? `
+                <div class="conflict-toolbar-group">
+                    <button type="button" class="conflict-mini-btn" data-conflict-batch="local">全部选本机</button>
+                    <button type="button" class="conflict-mini-btn" data-conflict-batch="remote">全部选远端</button>
+                    <button type="button" class="conflict-mini-btn" data-conflict-batch="both">全部都保留</button>
+                </div>` : ''}
+            </div>
+            ${blocksHtml ? `<div class="conflict-blocks-list">${blocksHtml}</div>` : ''}
+            <div class="conflict-apply-row">
+                <button type="button" class="conflict-apply-btn" data-conflict-apply="1" ${isApplying ? 'disabled' : ''}>${escapeHtml(applyLabel)}</button>
+            </div>
+        `;
+    }
+
+    function scheduleSettingsConflictResolverRender({ notepadId, cachedNote, isConflict, remoteVersion }) {
+        if (!settingsConflictResolver) return;
+        if (!isConflict || !cachedNote?.dirty) {
+            conflictResolverState.notepadId = null;
+            conflictResolverState.analysis = null;
+            conflictResolverState.choices = {};
+            conflictResolverState.showFullLocal = false;
+            paintSettingsConflictResolver();
+            return;
+        }
+        if (!settingsModal?.classList.contains('visible')) return;
+
+        const token = ++conflictResolverState.loadingToken;
+        void (async () => {
+            try {
+                let remoteContent = typeof cachedNote.remoteContent === 'string' ? cachedNote.remoteContent : null;
+                let latestRemoteVersion = Number.isFinite(Number(remoteVersion))
+                    ? Number(remoteVersion)
+                    : (Number.isFinite(Number(cachedNote.remoteVersion)) ? Number(cachedNote.remoteVersion) : null);
+
+                // 若当前冲突来自旧版本缓存（缺少 remoteContent）或远端版本又前进，实时拉取远端正文用于精确对比。
+                const shouldFetchRemote = remoteContent === null
+                    || (Number.isFinite(latestRemoteVersion) && Number.isFinite(Number(cachedNote.remoteVersion)) && latestRemoteVersion > Number(cachedNote.remoteVersion));
+                if (shouldFetchRemote && navigator.onLine) {
+                    if (!settingsConflictResolver.innerHTML) {
+                        settingsConflictResolver.hidden = false;
+                        settingsConflictResolver.innerHTML = '<div class="conflict-reason-box">正在拉取远端最新版本并分析差异段落…</div>';
+                    }
+                    const remoteData = await fetchNoteData(notepadId, { silent: true });
+                    if (token !== conflictResolverState.loadingToken) return;
+                    remoteContent = remoteData.content || '';
+                    if (Number.isFinite(Number(remoteData.version))) {
+                        latestRemoteVersion = Number(remoteData.version);
+                        confirmRemoteNoteVersion(notepadId, latestRemoteVersion);
+                    }
+                    cacheConflictNote(notepadId, cachedNote.content || '', {
+                        localVersion: cachedNote.version,
+                        remoteVersion: latestRemoteVersion ?? undefined,
+                        remoteContent,
+                        conflictReason: cachedNote.conflictReason || (typeof cachedNote.baseContent === 'string' ? 'overlap' : 'missing_base')
+                    });
+                }
+
+                if (remoteContent === null) {
+                    settingsConflictResolver.hidden = false;
+                    settingsConflictResolver.innerHTML = '<div class="conflict-reason-box">当前离线且本地未缓存远端正文，联网后可自动展示逐段差异对比。</div>';
+                    return;
+                }
+
+                const { analyzeNoteConflict } = await ensureConflictDiffMod();
+                if (token !== conflictResolverState.loadingToken) return;
+
+                const latestCached = getCachedNote(notepadId) || cachedNote;
+                const analysis = analyzeNoteConflict({
+                    base: typeof latestCached.baseContent === 'string' ? latestCached.baseContent : null,
+                    local: latestCached.content || '',
+                    remote: remoteContent,
+                    localVersion: latestCached.version,
+                    remoteVersion: latestRemoteVersion,
+                    reason: latestCached.conflictReason || ''
+                });
+
+                const prevChoices = conflictResolverState.notepadId === notepadId ? conflictResolverState.choices : {};
+                const nextChoices = {};
+                for (const block of analysis.conflicts) {
+                    nextChoices[block.id] = prevChoices[block.id] || 'remote';
+                }
+                conflictResolverState.notepadId = notepadId;
+                conflictResolverState.analysis = analysis;
+                conflictResolverState.choices = nextChoices;
+                conflictResolverState.remoteVersion = latestRemoteVersion;
+                conflictResolverState.remoteContent = remoteContent;
+                paintSettingsConflictResolver();
+            } catch (err) {
+                if (token !== conflictResolverState.loadingToken) return;
+                console.warn('Failed to analyze note conflict:', err);
+                settingsConflictResolver.hidden = false;
+                settingsConflictResolver.innerHTML = '<div class="conflict-reason-box">拉取远端差异失败，可先展开完整本地原文或稍后重试。</div>';
+            }
+        })();
+    }
+
+    async function applyConflictResolution() {
+        const { notepadId, analysis, choices, remoteVersion, remoteContent, isApplying } = conflictResolverState;
+        if (isApplying || !notepadId || !analysis) return;
+        if (!navigator.onLine) {
+            toaster.show('当前离线，联网后再应用合并结果', 'error', false, 2600);
+            return;
+        }
+        conflictResolverState.isApplying = true;
+        paintSettingsConflictResolver();
+        try {
+            const { buildResolvedContent } = await ensureConflictDiffMod();
+            const resolved = analysis.mode === 'identical'
+                ? (remoteContent ?? '')
+                : buildResolvedContent(analysis, choices);
+
+            const targetVersion = Number.isFinite(Number(remoteVersion))
+                ? Number(remoteVersion)
+                : Number(getRemoteNoteState(notepadId)?.version);
+
+            if (currentNotepadId === notepadId && editor.value !== resolved) {
+                isApplyingRemoteUpdate = true;
+                editor.applyRemoteValue(resolved);
+                isApplyingRemoteUpdate = false;
+                debouncedUpdateToC();
+            }
+
+            if (resolved === (remoteContent ?? '')) {
+                dirtyConflictNotepadIds.delete(notepadId);
+                setCurrentNoteVersion(notepadId, targetVersion);
+                cacheSyncedNote(notepadId, resolved, { version: targetVersion });
+                hasUnsavedChanges = false;
+                hideNoteConflictToast();
+                setStartupSyncStatus('synced', '已同步');
+                conflictResolverState.analysis = null;
+                conflictResolverState.isApplying = false;
+                updateSettingsConflictSection();
+                updateConflictIndicators();
+                toaster.show('已与远端同步一致', 'success', false, 2000);
+                return;
+            }
+
+            dirtyConflictNotepadIds.delete(notepadId);
+            setCurrentNoteVersion(notepadId, targetVersion);
+            cacheDirtyNote(notepadId, resolved, {
+                version: targetVersion,
+                baseContent: remoteContent ?? '',
+                clearConflict: true
+            });
+            editorRevision += 1;
+            const saved = await saveNotes(resolved, false, false, 0, notepadId, editorRevision);
+            conflictResolverState.isApplying = false;
+            if (saved) {
+                conflictResolverState.analysis = null;
+                hideNoteConflictToast();
+                updateSettingsConflictSection();
+                updateConflictIndicators();
+                toaster.show(`冲突已合并并保存到 v${currentNoteVersion ?? ''}`, 'success', false, 2400);
+            } else {
+                updateSettingsConflictSection();
+                updateConflictIndicators();
+            }
+        } catch (err) {
+            console.warn('Failed to apply conflict resolution:', err);
+            conflictResolverState.isApplying = false;
+            paintSettingsConflictResolver();
+            toaster.show('合并保存失败，请重试', 'error', false, 2600);
+        }
+    }
+
     async function discardCurrentLocalContent() {
         const cachedNote = getCachedNote(currentNotepadId);
         if (!cachedNote?.dirty) return;
@@ -4734,8 +5123,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         cacheSyncedNote(currentNotepadId, cachedNote.content || '', { version: cachedNote.version });
         dirtyConflictNotepadIds.delete(currentNotepadId);
-        await loadNotes(currentNotepadId);
+        hideNoteConflictToast();
+        conflictResolverState.analysis = null;
+        await loadNotes(currentNotepadId, { forceRemote: true });
         updateSettingsConflictSection();
+        updateConflictIndicators();
         setStartupSyncStatus('synced', '已加载远端');
     }
 
@@ -4934,12 +5326,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     let selectionToken = 0;
     let activeNotepadLoaded = false;
     async function openEditorView() {
-        if (currentNotepads.length === 0) {
-            await loadNotepads({ loadCurrentNote: false });
+        const shouldReloadList = currentNotepads.length === 0 || editorNeedsListRefresh;
+        if (shouldReloadList) {
+            editorNeedsListRefresh = false;
+            await loadNotepads({ loadCurrentNote: false, silent: true });
         }
-        const target = findNotepadByIdOrName(currentNotepads, currentNotepadId)?.id || getFallbackNotepadId(currentNotepads);
+        const target = hasResolvedInitialNotepad
+            ? (findNotepadByIdOrName(currentNotepads, currentNotepadId)?.id || getFallbackNotepadId(currentNotepads))
+            : handleQueryParameterSelection(currentNotepads, loadStartupCache()?.noteHistory);
         if (target) {
+            hasResolvedInitialNotepad = true;
+            const alreadyLoadedSame = target === currentNotepadId && activeNotepadLoaded;
             await selectNotepad(target);
+            if (alreadyLoadedSame || editorNeedsReconcile) {
+                editorNeedsReconcile = false;
+                void reconcileCurrentNote('workspace_return', { force: true });
+            }
         } else {
             await ensureEditor();
         }
@@ -4956,6 +5358,17 @@ document.addEventListener('DOMContentLoaded', async () => {
             ensureToday: ensureInstantDraftsManager,
             openEditorView,
             isUnifiedWorkbench: () => Boolean(desktopWorkbench?.isActive()),
+            onBeforeWorkspaceChange: (previousWorkspace, nextWorkspace) => {
+                if (previousWorkspace === 'editor' && nextWorkspace !== 'editor'
+                    && activeNotepadLoaded && isValidNotepadId(currentNotepadId)) {
+                    // 必须在 editorView 被 display:none 隐藏之前读取并落盘滚动位置与当前文章，
+                    // 否则隐藏后 scrollTop 归零，退出重进切回文章时会丢失阅读位置。
+                    flushPendingNoteSave();
+                    persistCurrentEditorScroll(currentNotepadId);
+                    persistCurrentRenderedSnapshot();
+                    noteSyncController.flushPendingCacheWrite();
+                }
+            },
             onWorkspaceChange: (workspace) => {
                 if (workspace === 'editor') {
                     teardownMobileSidebarHost({ immediate: true });
@@ -4963,6 +5376,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 desktopWorkbench?.syncWorkspace(workspace);
                 applyWorkspaceHeaderTitle(workspace);
                 readingProgressController?.syncNow();
+                updateConflictIndicators();
             }
         });
         document.querySelector('#header-title h1')?.addEventListener('click', () => {
@@ -5387,7 +5801,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (printNotepadBtn) printNotepadBtn.addEventListener('click', printNotepad);
         if (settingsButton) {
             settingsButton.addEventListener('click', () => {
-                openSettingsModal();
+                const hasConflict = settingsButton.classList.contains('has-sync-conflict');
+                openSettingsModal(hasConflict ? { focusSyncPanel: true } : {});
             });
         }
         if (startupSyncStatus) {
@@ -5464,6 +5879,45 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         if (settingsCopyLocalContent) settingsCopyLocalContent.addEventListener('click', copyCurrentLocalContent);
         if (settingsDiscardLocalContent) settingsDiscardLocalContent.addEventListener('click', discardCurrentLocalContent);
+        if (settingsConflictResolver) {
+            settingsConflictResolver.addEventListener('click', (event) => {
+                const pickBtn = event.target.closest('[data-conflict-pick]');
+                if (pickBtn) {
+                    const blockId = pickBtn.dataset.blockId;
+                    const pick = pickBtn.dataset.conflictPick;
+                    if (blockId && (pick === 'local' || pick === 'remote' || pick === 'both')) {
+                        conflictResolverState.choices[blockId] = pick;
+                        paintSettingsConflictResolver();
+                    }
+                    return;
+                }
+                const viewBtn = event.target.closest('[data-conflict-view]');
+                if (viewBtn) {
+                    conflictResolverState.showRaw = viewBtn.dataset.conflictView === 'raw';
+                    paintSettingsConflictResolver();
+                    return;
+                }
+                if (event.target.closest('[data-conflict-toggle-raw-full]')) {
+                    conflictResolverState.showFullLocal = !conflictResolverState.showFullLocal;
+                    paintSettingsConflictResolver();
+                    return;
+                }
+                const batchBtn = event.target.closest('[data-conflict-batch]');
+                if (batchBtn && conflictResolverState.analysis) {
+                    const pick = batchBtn.dataset.conflictBatch;
+                    if (pick === 'local' || pick === 'remote' || pick === 'both') {
+                        for (const block of conflictResolverState.analysis.conflicts) {
+                            conflictResolverState.choices[block.id] = pick;
+                        }
+                        paintSettingsConflictResolver();
+                    }
+                    return;
+                }
+                if (event.target.closest('[data-conflict-apply]')) {
+                    void applyConflictResolution();
+                }
+            });
+        }
         if (settingsCloudRefresh) settingsCloudRefresh.addEventListener('click', () => refreshCloudStatus(true));
         if (settingsSpaceList) {
             settingsSpaceList.addEventListener('click', (event) => {
@@ -5687,9 +6141,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
 
         window.addEventListener('pagehide', () => {
-            persistCurrentRenderedSnapshot();
-            if (editorInstance) saveEditorCaretForNotepad(currentNotepadId, editorInstance.getPersistentCaretSnapshot?.());
-            else persistCurrentEditorScroll(currentNotepadId);
+            if ((workspaceRouter?.activeWorkspace ?? 'editor') === 'editor') {
+                persistCurrentRenderedSnapshot();
+                persistCurrentEditorScroll(currentNotepadId);
+            }
             noteSyncController.flushPendingCacheWrite();
             // 防抖加长后，关闭/切后台时把还在窗口内的输入立即送出
             // （keepalive 让请求在页面卸载后仍能完成；失败由本地脏缓存
@@ -5699,21 +6154,31 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'hidden') {
-                persistCurrentRenderedSnapshot();
-                persistCurrentEditorScroll(currentNotepadId);
+                if ((workspaceRouter?.activeWorkspace ?? 'editor') === 'editor') {
+                    persistCurrentRenderedSnapshot();
+                    persistCurrentEditorScroll(currentNotepadId);
+                }
                 noteSyncController.flushPendingCacheWrite();
                 flushPendingNoteSave();
                 return;
             }
             if (document.visibilityState === 'visible') {
-                if ((workspaceRouter?.activeWorkspace ?? 'editor') !== 'editor') return;
+                if ((workspaceRouter?.activeWorkspace ?? 'editor') !== 'editor') {
+                    editorNeedsReconcile = true;
+                    editorNeedsListRefresh = true;
+                    return;
+                }
                 void reconcileCurrentNote('visibilitychange', { force: true });
             }
         });
 
         window.addEventListener('pageshow', (event) => {
             if (!event?.persisted) return;
-            if ((workspaceRouter?.activeWorkspace ?? 'editor') !== 'editor') return;
+            if ((workspaceRouter?.activeWorkspace ?? 'editor') !== 'editor') {
+                editorNeedsReconcile = true;
+                editorNeedsListRefresh = true;
+                return;
+            }
             void reconcileCurrentNote('pageshow', { force: true });
         });
 
@@ -6340,14 +6805,33 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (navigator.onLine) wsClient.connect();
         registerServiceWorker().catch(() => {});
 
+        // 无论首屏落在哪个工作区，先从启动缓存预填上次访问的文章 ID 与冲突标记，
+        // 避免从 Thought/即时草稿冷启动后切回文章时退回固定旧文章 ('default')。
+        const bootCacheSnapshot = loadStartupCache();
+        if (bootCacheSnapshot) {
+            if (isValidNotepadId(bootCacheSnapshot.currentNotepadId)) {
+                currentNotepadId = bootCacheSnapshot.currentNotepadId;
+            }
+            if (Array.isArray(bootCacheSnapshot.notepads) && bootCacheSnapshot.notepads.length > 0 && initialWorkspace !== 'editor') {
+                currentNotepads = bootCacheSnapshot.notepads;
+            }
+            for (const [id, note] of Object.entries(bootCacheSnapshot.notes || {})) {
+                if (note?.conflict) dirtyConflictNotepadIds.add(id);
+            }
+            updateConflictIndicators();
+        }
+
         if (initialWorkspace === 'thoughts') {
             await ensureThoughtsManager();
             await router.init();
             document.documentElement.dataset.appReady = 'true';
             isInitialLoad = false;
+            editorNeedsListRefresh = true;
+            editorNeedsReconcile = true;
             loadAppConfig();
             scheduleIdleTask(() => {
-                if (currentNotepads.length === 0) {
+                if (editorNeedsListRefresh) {
+                    editorNeedsListRefresh = false;
                     void loadNotepads({ loadCurrentNote: false, silent: true });
                 }
             });
@@ -6362,9 +6846,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             await router.init();
             document.documentElement.dataset.appReady = 'true';
             isInitialLoad = false;
+            editorNeedsListRefresh = true;
+            editorNeedsReconcile = true;
             loadAppConfig();
             scheduleIdleTask(() => {
-                if (currentNotepads.length === 0) {
+                if (editorNeedsListRefresh) {
+                    editorNeedsListRefresh = false;
                     void loadNotepads({ loadCurrentNote: false, silent: true });
                 }
             });
