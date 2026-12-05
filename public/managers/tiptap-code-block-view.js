@@ -106,6 +106,126 @@ export function measureCodeBlockRowCounts(code, lineCount) {
     return rowCounts;
 }
 
+const codeBlockLineCoordinators = new WeakMap();
+
+function getCodeBlockLineCoordinator(doc = globalThis.document) {
+    const keyDoc = doc || globalThis.document;
+    if (!keyDoc) return null;
+    const existing = codeBlockLineCoordinators.get(keyDoc);
+    if (existing) return existing;
+
+    const instances = new Map();
+    const pending = new Set();
+    let rafId = 0;
+
+    const flushBatch = (batch) => {
+        const measured = [];
+        for (let i = 0; i < batch.length; i += 1) {
+            const inst = batch[i];
+            if (inst.destroyed || !inst.pre.isConnected || !inst.isVisible) continue;
+            const text = inst.getText();
+            const lineCount = String(text || '').split('\n').length;
+            const digits = lineCount >= 10000 ? '5' : (lineCount >= 1000 ? '4' : '');
+            const lineNumbers = buildLineNumbers(text, inst.code);
+            measured.push({ inst, digits, lineNumbers });
+        }
+        for (let i = 0; i < measured.length; i += 1) {
+            const { inst, digits, lineNumbers } = measured[i];
+            if (inst.destroyed) continue;
+            if (digits) {
+                if (inst.pre.dataset.lineDigits !== digits) inst.pre.dataset.lineDigits = digits;
+            } else if (inst.pre.dataset.lineDigits) {
+                delete inst.pre.dataset.lineDigits;
+            }
+            if (inst.pre.dataset.lineNumbers !== lineNumbers) {
+                inst.pre.dataset.lineNumbers = lineNumbers;
+            }
+        }
+    };
+
+    const enqueue = (inst) => {
+        if (!inst || inst.destroyed) return;
+        if (typeof globalThis.requestAnimationFrame !== 'function') {
+            flushBatch([inst]);
+            return;
+        }
+        pending.add(inst);
+        if (rafId) return;
+        rafId = globalThis.requestAnimationFrame(() => {
+            rafId = 0;
+            const batch = Array.from(pending);
+            pending.clear();
+            flushBatch(batch);
+        });
+    };
+
+    const IOCtor = keyDoc.defaultView?.IntersectionObserver || globalThis.IntersectionObserver;
+    const hasIO = typeof IOCtor === 'function';
+    const io = hasIO
+        ? new IOCtor((entries) => {
+            for (let i = 0; i < entries.length; i += 1) {
+                const entry = entries[i];
+                const inst = instances.get(entry.target);
+                if (!inst || inst.destroyed) continue;
+                const wasVisible = inst.isVisible;
+                inst.isVisible = Boolean(entry.isIntersecting);
+                if (inst.isVisible && !wasVisible) {
+                    enqueue(inst);
+                }
+            }
+        }, { rootMargin: '600px 0px' })
+        : null;
+
+    const ROCtor = keyDoc.defaultView?.ResizeObserver || globalThis.ResizeObserver;
+    const ro = typeof ROCtor === 'function'
+        ? new ROCtor((entries) => {
+            for (let i = 0; i < entries.length; i += 1) {
+                const entry = entries[i];
+                const inst = instances.get(entry.target);
+                if (!inst || inst.destroyed) continue;
+                const width = Math.round(entry.contentRect?.width || inst.pre.clientWidth || 0);
+                if (width > 0 && width !== inst.lastWidth) {
+                    inst.lastWidth = width;
+                    if (inst.isVisible) enqueue(inst);
+                }
+            }
+        })
+        : null;
+
+    keyDoc.fonts?.ready?.then?.(() => {
+        for (const inst of instances.values()) {
+            if (!inst.destroyed && inst.isVisible) enqueue(inst);
+        }
+    });
+
+    keyDoc.addEventListener?.('dumbpad-mermaid-refresh', () => {
+        for (const inst of instances.values()) {
+            if (inst.destroyed) continue;
+            inst.syncBadgeEditable();
+            if (inst.isVisible) enqueue(inst);
+        }
+    });
+
+    const coordinator = {
+        register(inst) {
+            inst.isVisible = !hasIO;
+            instances.set(inst.pre, inst);
+            io?.observe(inst.pre);
+            ro?.observe(inst.pre);
+        },
+        unregister(inst) {
+            inst.destroyed = true;
+            pending.delete(inst);
+            instances.delete(inst.pre);
+            io?.unobserve(inst.pre);
+            ro?.unobserve(inst.pre);
+        },
+        enqueue,
+    };
+    codeBlockLineCoordinators.set(keyDoc, coordinator);
+    return coordinator;
+}
+
 export function buildLineNumbers(codeText, codeEl = null) {
     const lineCount = String(codeText || '').split('\n').length;
     const rowCounts = codeEl ? measureCodeBlockRowCounts(codeEl, lineCount) : null;
@@ -922,10 +1042,6 @@ export function buildCodeBlockNodeView() {
             });
         });
 
-        let lineNumberSyncRaf = 0;
-        let lastObservedPreWidth = 0;
-        let isDestroyed = false;
-
         const syncLineNumberDigits = (codeText) => {
             const lineCount = String(codeText || '').split('\n').length;
             const digits = lineCount >= 10000 ? '5' : (lineCount >= 1000 ? '4' : '');
@@ -936,48 +1052,23 @@ export function buildCodeBlockNodeView() {
             }
         };
 
-        const syncVisualLineNumbers = () => {
-            if (isDestroyed || !pre.isConnected) return;
-            const text = currentCodeNode?.textContent || '';
-            syncLineNumberDigits(text);
-            const lineNumbers = buildLineNumbers(text, code);
-            if (pre.dataset.lineNumbers !== lineNumbers) {
-                pre.dataset.lineNumbers = lineNumbers;
-            }
+        const coordinator = getCodeBlockLineCoordinator(pre.ownerDocument || document);
+        const lineCoordInst = {
+            pre,
+            code,
+            isVisible: true,
+            lastWidth: 0,
+            destroyed: false,
+            getText: () => currentCodeNode?.textContent || '',
+            syncBadgeEditable,
         };
+        coordinator?.register(lineCoordInst);
 
         const scheduleLineNumberSync = () => {
-            if (isDestroyed) return;
-            if (typeof globalThis.requestAnimationFrame !== 'function') {
-                syncVisualLineNumbers();
-                return;
+            if (!lineCoordInst.destroyed && lineCoordInst.isVisible) {
+                coordinator?.enqueue(lineCoordInst);
             }
-            if (lineNumberSyncRaf) globalThis.cancelAnimationFrame?.(lineNumberSyncRaf);
-            lineNumberSyncRaf = globalThis.requestAnimationFrame(() => {
-                lineNumberSyncRaf = 0;
-                syncVisualLineNumbers();
-            });
         };
-
-        const preResizeObserver = typeof ResizeObserver === 'function'
-            ? new ResizeObserver((entries) => {
-                const width = Math.round(entries?.[0]?.contentRect?.width || pre.clientWidth || 0);
-                if (width > 0 && width !== lastObservedPreWidth) {
-                    lastObservedPreWidth = width;
-                    scheduleLineNumberSync();
-                }
-            })
-            : null;
-        preResizeObserver?.observe(pre);
-        document.fonts?.ready?.then?.(() => {
-            if (!isDestroyed) scheduleLineNumberSync();
-        });
-
-        const onEditableRefresh = () => {
-            syncBadgeEditable();
-            scheduleLineNumberSync();
-        };
-        document.addEventListener('dumbpad-mermaid-refresh', onEditableRefresh);
 
         const renderChrome = (updatedNode) => {
             currentCodeNode = updatedNode;
@@ -993,11 +1084,13 @@ export function buildCodeBlockNodeView() {
             pre.classList.add('dumbpad-code-lines');
             const text = updatedNode.textContent || '';
             syncLineNumberDigits(text);
-            const lineNumbers = buildLineNumbers(text, code);
-            if (pre.dataset.lineNumbers !== lineNumbers) {
-                pre.dataset.lineNumbers = lineNumbers;
+            const logical = buildLineNumbers(text, null);
+            if (pre.dataset.lineNumbers !== logical) {
+                pre.dataset.lineNumbers = logical;
             }
-            scheduleLineNumberSync();
+            if (lineCoordInst.isVisible) {
+                coordinator?.enqueue(lineCoordInst);
+            }
         };
 
         renderChrome(node);
@@ -1277,16 +1370,10 @@ export function buildCodeBlockNodeView() {
                 scheduleMermaidDraw(0);
             },
             destroy() {
-                isDestroyed = true;
-                if (lineNumberSyncRaf) {
-                    globalThis.cancelAnimationFrame?.(lineNumberSyncRaf);
-                    lineNumberSyncRaf = 0;
-                }
-                preResizeObserver?.disconnect();
+                coordinator?.unregister(lineCoordInst);
                 mermaidToken += 1;
                 clearTimeout(mermaidTimer);
                 detachMermaidWatchers();
-                document.removeEventListener('dumbpad-mermaid-refresh', onEditableRefresh);
                 languagePicker.closeForBadge(badge);
             },
         };

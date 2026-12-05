@@ -66,7 +66,9 @@ export function buildTableStackDecorations(state) {
     const decorations = [];
 
     state.doc.descendants((node, pos) => {
-        if (node.type.name !== 'table') return true;
+        if (node.type.name !== 'table') {
+            return !node.isTextblock && !node.isAtom && !node.type.spec.code;
+        }
         if (!stacked.has(pos)) return false;
 
         let headerRow = null;
@@ -108,24 +110,15 @@ export function buildTableStackDecorations(state) {
  * 会让克隆体也变成 `display:block` 的卡片流，量出来的「自然宽」等于容器宽，
  * 于是「放得下」→ 取消折卡 → 下一拍又量到 972 → 再折上，整页开始抖动。
  */
-function measureNaturalWidth(table, shell) {
+const MAX_UNCACHED_TABLES_PER_FRAME = 3;
+
+function buildUnstackedTableClone(table) {
     const clone = table.cloneNode(true);
     clone.querySelectorAll('.dumbpad-stacked-cell').forEach((cell) => {
         cell.classList.remove('dumbpad-stacked-cell');
     });
-    clone.style.width = 'max-content';
-    clone.style.minWidth = '0';
-
-    const probe = document.createElement('div');
-    probe.className = 'vditor-reset tiptap';
-    probe.setAttribute('aria-hidden', 'true');
-    probe.style.cssText = 'position:absolute;left:-10000px;top:0;width:max-content;max-width:none;'
-        + 'min-height:0;padding:0;border:0;box-shadow:none;visibility:hidden;pointer-events:none;';
-    probe.appendChild(clone);
-    shell.appendChild(probe);
-    const width = clone.getBoundingClientRect().width;
-    probe.remove();
-    return width;
+    clone.style.cssText = 'display:table;width:max-content;min-width:0;margin:0;';
+    return clone;
 }
 
 function sameSet(a, b) {
@@ -138,6 +131,10 @@ export const DumbPadTableStack = Extension.create({
     name: 'dumbpadTableStack',
 
     addProseMirrorPlugins() {
+        let lastDecoDoc = null;
+        let lastDecoStacked = null;
+        let lastDecoSet = DecorationSet.empty;
+
         return [
             new Plugin({
                 key: tableStackKey,
@@ -151,13 +148,26 @@ export const DumbPadTableStack = Extension.create({
                 },
 
                 props: {
-                    decorations: (state) => buildTableStackDecorations(state),
+                    decorations: (state) => {
+                        const stacked = tableStackKey.getState(state);
+                        if (!stacked || !stacked.size) return DecorationSet.empty;
+                        if (state.doc === lastDecoDoc && stacked === lastDecoStacked) {
+                            return lastDecoSet;
+                        }
+                        const nextSet = buildTableStackDecorations(state);
+                        lastDecoDoc = state.doc;
+                        lastDecoStacked = stacked;
+                        lastDecoSet = nextSet;
+                        return nextSet;
+                    },
                 },
 
                 view: (editorView) => {
                     let frame = 0;
                     let retries = 0;
                     let destroyed = false;
+                    let lastWidth = -1;
+                    let naturalWidthByNode = new WeakMap();
                     const timers = new Set();
                     const defer = (fn, ms) => {
                         const id = setTimeout(() => {
@@ -167,17 +177,44 @@ export const DumbPadTableStack = Extension.create({
                         timers.add(id);
                     };
 
-                    const measure = () => {
-                        frame = 0;
+                    const measure = (opts = null) => {
+                        const isSync = Boolean(opts && typeof opts === 'object' && Number.isFinite(opts.syncMaxBlockIndex));
+                        if (!isSync) frame = 0;
                         if (destroyed) return;
+                        const prevStacked = tableStackKey.getState(editorView.state);
+                        if (lastWidth > STACK_MAX_CONTAINER_PX && (!prevStacked || prevStacked.size === 0)) {
+                            return;
+                        }
+                        if (lastWidth < 0 && typeof window !== 'undefined' && window.innerWidth >= 1200 && (!prevStacked || prevStacked.size === 0)) {
+                            return;
+                        }
                         const shell = editorView.dom.closest('.typora-editor-shell');
                         if (!shell || !editorView.dom.isConnected) return;
+                        if (editorView.dom.clientWidth > STACK_MAX_CONTAINER_PX && (!prevStacked || prevStacked.size === 0)) {
+                            return;
+                        }
+                        const isHydrating = !isSync && Boolean(shell.querySelector('.tiptap-hydrate-spacer'));
+                        const blockCap = isSync
+                            ? opts.syncMaxBlockIndex
+                            : (isHydrating ? 9 : Infinity);
+                        const batchCap = isSync
+                            ? Math.max(1, Math.min(20, Math.floor(opts.syncMaxBlockIndex)))
+                            : MAX_UNCACHED_TABLES_PER_FRAME;
                         const next = new Set();
+                        const toMeasure = [];
                         let unmeasurable = false;
-                        editorView.state.doc.descendants((node, pos) => {
-                            if (node.type.name !== 'table') return true;
+                        let hasDeferredHydration = false;
+                        let blockOrdinal = -1;
+                        editorView.state.doc.descendants((node, pos, parent) => {
+                            if (parent === editorView.state.doc) {
+                                blockOrdinal += 1;
+                            }
+                            if (node.type.name !== 'table') {
+                                return !node.isTextblock && !node.isAtom && !node.type.spec.code;
+                            }
                             // 长表不折：折完纵向翻好几倍，反而更难用。
                             if (node.childCount - 1 > STACK_MAX_BODY_ROWS) return false;
+                            const cachedWidth = naturalWidthByNode.get(node);
                             const dom = editorView.nodeDOM(pos);
                             const table = dom?.tagName === 'TABLE' ? dom : dom?.querySelector?.('table');
                             const wrapper = table?.parentElement;
@@ -190,28 +227,76 @@ export const DumbPadTableStack = Extension.create({
                                 return false;
                             }
                             if (available > STACK_MAX_CONTAINER_PX) return false;
-                            const natural = measureNaturalWidth(table, shell);
-                            if (!natural) {
-                                unmeasurable = true;
-                                return false;
+                            if (typeof cachedWidth === 'number') {
+                                if (cachedWidth > available + STACK_OVERFLOW_SLOP_PX) next.add(pos);
+                            } else if (blockOrdinal > blockCap) {
+                                if (prevStacked?.has(pos)) next.add(pos);
+                                if (isHydrating) hasDeferredHydration = true;
+                            } else {
+                                toMeasure.push({ node, pos, table, available });
                             }
-                            if (natural > available + STACK_OVERFLOW_SLOP_PX) next.add(pos);
                             return false;
                         });
-                        if (sameSet(next, tableStackKey.getState(editorView.state))) {
-                            if (unmeasurable && retries < 20) {
-                                retries += 1;
-                                defer(schedule, 80);
+
+                        let hasMoreBatches = false;
+                        if (toMeasure.length > 0) {
+                            const batch = toMeasure.slice(0, batchCap);
+                            if (toMeasure.length > batchCap) {
+                                hasMoreBatches = true;
+                                for (let i = batchCap; i < toMeasure.length; i += 1) {
+                                    if (prevStacked?.has(toMeasure[i].pos)) {
+                                        next.add(toMeasure[i].pos);
+                                    }
+                                }
                             }
-                            return;
+                            const probe = document.createElement('div');
+                            probe.className = 'vditor-reset tiptap';
+                            probe.setAttribute('aria-hidden', 'true');
+                            probe.style.cssText = 'position:fixed;left:-10000px;top:0;width:max-content;max-width:none;'
+                                + 'min-height:0;padding:0;border:0;box-shadow:none;visibility:hidden;pointer-events:none;contain:layout style;';
+                            const clones = [];
+                            for (let i = 0; i < batch.length; i += 1) {
+                                const clone = buildUnstackedTableClone(batch[i].table);
+                                probe.appendChild(clone);
+                                clones.push(clone);
+                            }
+                            shell.appendChild(probe);
+                            for (let i = 0; i < batch.length; i += 1) {
+                                const natural = clones[i].getBoundingClientRect().width;
+                                if (!natural) {
+                                    unmeasurable = true;
+                                } else {
+                                    naturalWidthByNode.set(batch[i].node, natural);
+                                    if (natural > batch[i].available + STACK_OVERFLOW_SLOP_PX) {
+                                        next.add(batch[i].pos);
+                                    }
+                                }
+                            }
+                            probe.remove();
                         }
-                        retries = 0;
-                        editorView.dispatch(
-                            editorView.state.tr
-                                .setMeta(tableStackKey, next)
-                                // 折卡是显示层的决定，不该占撤销历史
-                                .setMeta('addToHistory', false),
-                        );
+
+                        if (!sameSet(next, prevStacked)) {
+                            retries = 0;
+                            editorView.dispatch(
+                                editorView.state.tr
+                                    .setMeta(tableStackKey, next)
+                                    // 折卡是显示层的决定，不该占撤销历史
+                                    .setMeta('addToHistory', false),
+                            );
+                        } else if (!isSync && unmeasurable && retries < 20) {
+                            retries += 1;
+                            defer(schedule, 80);
+                        }
+                        if (!isSync && hasMoreBatches) {
+                            schedule();
+                        } else if (!isSync && hasDeferredHydration) {
+                            defer(schedule, 120);
+                        }
+                    };
+
+                    editorView.dom.__dumbpadSyncTableStack = (maxBlockIndex = Infinity) => {
+                        const limit = Number.isFinite(Number(maxBlockIndex)) ? Number(maxBlockIndex) : Infinity;
+                        measure({ syncMaxBlockIndex: limit });
                     };
 
                     const schedule = () => {
@@ -227,7 +312,6 @@ export const DumbPadTableStack = Extension.create({
                     // 而之后没有事务就不会再量——表现就是「刷新后表格不折卡，
                     // 点一下编辑器才折」。ResizeObserver 盯宽度变化补上这一拍。
                     // 只比宽度：折卡会改内容高度，按高度触发会反复空跑。
-                    let lastWidth = -1;
                     const observer = typeof ResizeObserver === 'function'
                         ? new ResizeObserver((entries) => {
                             const width = entries[0]?.contentRect?.width ?? 0;
@@ -238,8 +322,12 @@ export const DumbPadTableStack = Extension.create({
                         : null;
                     observer?.observe(editorView.dom);
 
-                    // 字体加载会改变单元格的 min-content 宽度，量完再补一拍。
-                    document.fonts?.ready?.then(() => schedule()).catch(() => {});
+                    // 字体加载会改变单元格的 min-content 宽度，重置节点宽度缓存并重测。
+                    document.fonts?.ready?.then(() => {
+                        if (destroyed) return;
+                        naturalWidthByNode = new WeakMap();
+                        schedule();
+                    }).catch(() => {});
 
                     schedule();
                     // 应用是「先建编辑器、再 setValue、最后把文章区显示出来」的顺序，
@@ -247,9 +335,14 @@ export const DumbPadTableStack = Extension.create({
                     [120, 400, 1200].forEach((ms) => defer(schedule, ms));
 
                     return {
-                        update: () => schedule(),
+                        update: (liveView, prevState) => {
+                            if (liveView.state.doc !== prevState?.doc) {
+                                schedule();
+                            }
+                        },
                         destroy() {
                             destroyed = true;
+                            delete editorView.dom.__dumbpadSyncTableStack;
                             window.removeEventListener('resize', onResize);
                             observer?.disconnect();
                             for (const id of timers) clearTimeout(id);

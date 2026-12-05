@@ -141,21 +141,43 @@ export function buildAnnotationElement(text, comment) {
     return span;
 }
 
+const PRE_CODE_TAGS = new Set(['PRE', 'CODE']);
+const AUTOLINK_SKIP_TAGS = new Set(['A', 'PRE', 'CODE']);
+
+function collectTextNodesSkipping(root, skipTagSet, needle, skipTimeMarker = false) {
+    const targets = [];
+    if (!root) return targets;
+    if (root.parentElement?.closest) {
+        const forbiddenSelector = skipTimeMarker ? 'a, pre, code, [data-time-marker]' : 'pre, code';
+        if (root.parentElement.closest(forbiddenSelector)) return targets;
+    }
+    const stack = [root];
+    while (stack.length > 0) {
+        const node = stack.pop();
+        if (node.nodeType === 3) {
+            if ((node.nodeValue || '').includes(needle)) {
+                targets.push(node);
+            }
+            continue;
+        }
+        if (node.nodeType !== 1) continue;
+        if (skipTagSet.has(node.tagName)) continue;
+        if (skipTimeMarker && node.hasAttribute?.('data-time-marker')) continue;
+        const children = node.childNodes;
+        for (let i = children.length - 1; i >= 0; i -= 1) {
+            stack.push(children[i]);
+        }
+    }
+    return targets;
+}
+
 /**
  * 把 markdown-it 渲染后仍留在文本节点里的 ==高亮== / ==文本=={用户批注: …}
  * 源码 token 替换为渲染元素。跳过 pre/code 内部。
  */
 function replaceHighlightTokens(element) {
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-    const targets = [];
-    let textNode = walker.nextNode();
-    while (textNode) {
-        const value = textNode.nodeValue || '';
-        if (!textNode.parentElement?.closest?.('pre, code') && value.includes('==')) {
-            targets.push(textNode);
-        }
-        textNode = walker.nextNode();
-    }
+    if (!element?.textContent?.includes('==')) return;
+    const targets = collectTextNodesSkipping(element, PRE_CODE_TAGS, '==', false);
     for (const textNode of targets) {
         const value = textNode.nodeValue || '';
         const parts = splitInlineSourceTokens(value);
@@ -212,15 +234,9 @@ export function splitInlineSourceTokens(value) {
 
 /** [[time:*]] 文本节点 → md-time-marker 元素。 */
 export function replaceTimeMarkerTokens(element, { draggable = false } = {}) {
+    if (!element?.textContent?.includes('[[')) return;
     TIME_TOKEN_GLOBAL.lastIndex = 0;
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-    const targets = [];
-    let node = walker.nextNode();
-    while (node) {
-        const value = node.nodeValue || '';
-        if (!node.parentElement?.closest?.('pre, code') && value.includes('[[')) targets.push(node);
-        node = walker.nextNode();
-    }
+    const targets = collectTextNodesSkipping(element, PRE_CODE_TAGS, '[[', false);
     for (const textNode of targets) {
         const value = textNode.nodeValue || '';
         TIME_TOKEN_GLOBAL.lastIndex = 0;
@@ -1569,6 +1585,7 @@ export const DumbPadDoingTaskItem = Extension.create({
                         }
                     },
                     updateDOM: (element) => {
+                        if (!element?.textContent?.includes(DOING_SENTINEL)) return;
                         // 哨兵在 li 的**首个文本**里（紧跟内核复选框之后）；取该 li
                         // 的「自有」文本块判断，父级不会误认子级的哨兵。
                         // 先收集再清理：清理会删掉哨兵本身。
@@ -1810,7 +1827,291 @@ export const TaskListInputShortcut = Extension.create({
  * 会被覆盖、仅在首次 setEditable 后经 setProps 间接生效——所以必须走
  * addNodeView。这里用官方扩展 .extend 注入，未命中节点时回落官方行为。 */
 
+export const dumbpadLowlightPluginKey = new PluginKey('dumbpadLowlight');
+
+const PLAIN_CODE_LANGUAGES = new Set(['', 'plain', 'plaintext', 'text', 'txt', 'mermaid', 'dumbpad-mermaid']);
+const LOWLIGHT_SYNC_BUDGET_LIMIT = 10;
+const LOWLIGHT_INITIAL_SYNC_COUNT = 8;
+const LOWLIGHT_FRAME_BUDGET_MS = 6;
+
+function parseLowlightNodes(nodes, className = [], out = []) {
+    for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i];
+        const nextClasses = node.properties?.className?.length
+            ? (className.length ? [...className, ...node.properties.className] : node.properties.className)
+            : className;
+        if (node.children) {
+            parseLowlightNodes(node.children, nextClasses, out);
+        } else {
+            out.push({ text: node.value || '', classes: nextClasses });
+        }
+    }
+    return out;
+}
+
+function getLowlightChildren(result) {
+    return result?.value || result?.children || [];
+}
+
+function createDumbPadLowlightPlugin({ name, lowlight, defaultLanguage = null }) {
+    const tokenCache = new WeakMap();
+    const rawLanguages = typeof lowlight?.listLanguages === 'function' ? lowlight.listLanguages() : [];
+    const languageSet = new Set(Array.isArray(rawLanguages) ? rawLanguages.map(l => String(l).toLowerCase()) : []);
+
+    const isLanguageSupported = (lang) => {
+        if (!lang || PLAIN_CODE_LANGUAGES.has(lang)) return false;
+        if (!lowlight || typeof lowlight.highlight !== 'function') return false;
+        if (languageSet.has(lang)) return true;
+        if (typeof lowlight.registered === 'function' && lowlight.registered(lang)) {
+            languageSet.add(lang);
+            return true;
+        }
+        return false;
+    };
+
+    const getHighlightSpans = (node) => {
+        const cached = tokenCache.get(node);
+        if (cached) return cached;
+        const lang = String(node.attrs?.language || defaultLanguage || '').trim().toLowerCase();
+        if (!isLanguageSupported(lang)) {
+            tokenCache.set(node, []);
+            return [];
+        }
+        const spans = [];
+        try {
+            const result = lowlight.highlight(lang, node.textContent || '');
+            const items = parseLowlightNodes(getLowlightChildren(result));
+            let offset = 0;
+            for (let i = 0; i < items.length; i += 1) {
+                const item = items[i];
+                const len = item.text.length;
+                if (len > 0 && item.classes.length > 0) {
+                    spans.push({
+                        fromOffset: offset,
+                        toOffset: offset + len,
+                        className: item.classes.join(' '),
+                    });
+                }
+                offset += len;
+            }
+        } catch (_error) {
+            // 高亮异常降级为纯文本展示，不阻塞输入与渲染。
+        }
+        tokenCache.set(node, spans);
+        return spans;
+    };
+
+    const pushDecorations = (pos, spans, out) => {
+        if (!spans.length) return;
+        const base = pos + 1;
+        for (let i = 0; i < spans.length; i += 1) {
+            const span = spans[i];
+            out.push(Decoration.inline(base + span.fromOffset, base + span.toOffset, {
+                class: span.className,
+            }));
+        }
+    };
+
+    const canChunkAsync = () => (
+        typeof globalThis.requestAnimationFrame === 'function'
+        && typeof document !== 'undefined'
+        && typeof document.createRange?.().getClientRects === 'function'
+    );
+
+    const processBlocks = (doc, existingSet, blocks) => {
+        const decorations = [];
+        const workQueue = [];
+        for (let i = 0; i < blocks.length; i += 1) {
+            const { pos, node } = blocks[i];
+            const cached = tokenCache.get(node);
+            if (cached) {
+                pushDecorations(pos, cached, decorations);
+                continue;
+            }
+            const lang = String(node.attrs?.language || defaultLanguage || '').trim().toLowerCase();
+            if (!isLanguageSupported(lang)) {
+                tokenCache.set(node, []);
+                continue;
+            }
+            workQueue.push({ pos, node });
+        }
+
+        const shouldChunk = workQueue.length > LOWLIGHT_SYNC_BUDGET_LIMIT && canChunkAsync();
+        const syncCount = shouldChunk ? LOWLIGHT_INITIAL_SYNC_COUNT : workQueue.length;
+        for (let i = 0; i < syncCount; i += 1) {
+            const { pos, node } = workQueue[i];
+            pushDecorations(pos, getHighlightSpans(node), decorations);
+        }
+        const pending = shouldChunk ? workQueue.slice(syncCount) : [];
+        const nextSet = decorations.length
+            ? (existingSet === DecorationSet.empty ? DecorationSet.create(doc, decorations) : existingSet.add(doc, decorations))
+            : existingSet;
+        return { set: nextSet, pending };
+    };
+
+    return new Plugin({
+        key: dumbpadLowlightPluginKey,
+        state: {
+            init: (_config, instance) => {
+                const blocks = [];
+                instance.doc.descendants((node, pos) => {
+                    if (node.type.name === name) {
+                        blocks.push({ pos, node });
+                        return false;
+                    }
+                    return !node.isTextblock && !node.isAtom;
+                });
+                if (!blocks.length) return { set: DecorationSet.empty, pending: [] };
+                return processBlocks(instance.doc, DecorationSet.empty, blocks);
+            },
+            apply: (tr, value) => {
+                const patch = tr.getMeta(dumbpadLowlightPluginKey);
+                if (patch && !tr.docChanged) {
+                    const nextSet = patch.additions?.length
+                        ? (value.set === DecorationSet.empty ? DecorationSet.create(tr.doc, patch.additions) : value.set.add(tr.doc, patch.additions))
+                        : value.set;
+                    return {
+                        set: nextSet,
+                        pending: Array.isArray(patch.remainingPending) ? patch.remainingPending : [],
+                    };
+                }
+                if (!tr.docChanged) return value;
+
+                let decoSet = value.set.map(tr.mapping, tr.doc);
+                const pendingMap = new Map();
+                if (Array.isArray(value.pending) && value.pending.length) {
+                    for (let i = 0; i < value.pending.length; i += 1) {
+                        const item = value.pending[i];
+                        const mappedPos = tr.mapping.map(item.pos);
+                        if (tr.doc.nodeAt(mappedPos) === item.node && !tokenCache.has(item.node)) {
+                            pendingMap.set(mappedPos, item.node);
+                        }
+                    }
+                }
+
+                const touchedBlocks = new Map();
+                const docSize = tr.doc.content.size;
+                for (let s = 0; s < tr.steps.length; s += 1) {
+                    tr.steps[s].getMap().forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+                        const from = Math.max(0, Math.min(newStart, docSize));
+                        const to = Math.max(from, Math.min(newEnd, docSize));
+                        tr.doc.nodesBetween(from, to, (node, pos) => {
+                            if (node.type.name === name) {
+                                touchedBlocks.set(pos, node);
+                                return false;
+                            }
+                            return !node.isTextblock && !node.isAtom;
+                        });
+                    });
+                }
+
+                if (touchedBlocks.size === 0) {
+                    const pendingList = Array.from(pendingMap.entries(), ([pos, node]) => ({ pos, node }));
+                    return { set: decoSet, pending: pendingList };
+                }
+
+                const blocksToProcess = [];
+                for (const [pos, node] of touchedBlocks.entries()) {
+                    pendingMap.delete(pos);
+                    const stale = decoSet.find(pos, pos + node.nodeSize);
+                    if (stale.length) decoSet = decoSet.remove(stale);
+                    blocksToProcess.push({ pos, node });
+                }
+
+                const processed = processBlocks(tr.doc, decoSet, blocksToProcess);
+                if (pendingMap.size > 0) {
+                    for (const item of processed.pending) {
+                        pendingMap.set(item.pos, item.node);
+                    }
+                    return {
+                        set: processed.set,
+                        pending: Array.from(pendingMap.entries(), ([pos, node]) => ({ pos, node })),
+                    };
+                }
+                return processed;
+            },
+        },
+        props: {
+            decorations: (state) => dumbpadLowlightPluginKey.getState(state)?.set || DecorationSet.empty,
+        },
+        view: (editorView) => {
+            let rafId = 0;
+            let destroyed = false;
+
+            const scheduleDrain = (view) => {
+                if (destroyed || rafId || typeof globalThis.requestAnimationFrame !== 'function') return;
+                const state = dumbpadLowlightPluginKey.getState(view.state);
+                if (!state?.pending?.length) return;
+                rafId = globalThis.requestAnimationFrame(() => {
+                    rafId = 0;
+                    if (destroyed || view.isDestroyed) return;
+                    const liveState = dumbpadLowlightPluginKey.getState(view.state);
+                    const pending = liveState?.pending;
+                    if (!pending?.length) return;
+                    const startMs = typeof globalThis.performance?.now === 'function'
+                        ? globalThis.performance.now()
+                        : Date.now();
+                    const additions = [];
+                    let index = 0;
+                    let completed = 0;
+                    while (index < pending.length) {
+                        const item = pending[index];
+                        index += 1;
+                        if (view.state.doc.nodeAt(item.pos) === item.node) {
+                            pushDecorations(item.pos, getHighlightSpans(item.node), additions);
+                            completed += 1;
+                        }
+                        const nowMs = typeof globalThis.performance?.now === 'function'
+                            ? globalThis.performance.now()
+                            : Date.now();
+                        if (completed > 0 && (nowMs - startMs) >= LOWLIGHT_FRAME_BUDGET_MS) {
+                            break;
+                        }
+                    }
+                    const remainingPending = pending.slice(index);
+                    const patchTr = view.state.tr
+                        .setMeta(dumbpadLowlightPluginKey, { additions, remainingPending })
+                        .setMeta('addToHistory', false);
+                    view.dispatch(patchTr);
+                    if (remainingPending.length > 0) {
+                        scheduleDrain(view);
+                    }
+                });
+            };
+
+            scheduleDrain(editorView);
+
+            return {
+                update: (liveView) => {
+                    scheduleDrain(liveView);
+                },
+                destroy: () => {
+                    destroyed = true;
+                    if (rafId) {
+                        globalThis.cancelAnimationFrame?.(rafId);
+                        rafId = 0;
+                    }
+                },
+            };
+        },
+    });
+}
+
 export const DumbPadCodeBlock = CodeBlockLowlight.extend({
+    addProseMirrorPlugins() {
+        const parentPlugins = (this.parent?.() || []).filter(
+            (plugin) => !String(plugin?.key || '').startsWith('lowlight')
+        );
+        return [
+            ...parentPlugins,
+            createDumbPadLowlightPlugin({
+                name: this.name,
+                lowlight: this.options.lowlight,
+                defaultLanguage: this.options.defaultLanguage,
+            }),
+        ];
+    },
+
     addNodeView() {
         return ({ node, view, editor, getPos }) => buildCodeBlockNodeView()({ node, view, editor, getPos });
     },
@@ -1887,9 +2188,16 @@ export const HeadingAnchor = Extension.create({
                         const ids = tr.getMeta(headingAnchorPluginKey);
                         if (!Array.isArray(ids) && !tr.docChanged) return value;
                         const nextIds = Array.isArray(ids) ? ids : value.ids;
+                        if (!nextIds.length) {
+                            return (value.ids.length || value.map !== DecorationSet.empty)
+                                ? { ids: [], map: DecorationSet.empty }
+                                : value;
+                        }
                         const anchors = [];
                         tr.doc.descendants((node, pos) => {
-                            if (node.type.name !== 'heading') return true;
+                            if (node.type.name !== 'heading') {
+                                return !node.isTextblock && !node.isAtom && !node.type.spec.code;
+                            }
                             anchors.push([pos, pos + node.nodeSize]);
                             return false;
                         });
@@ -2791,7 +3099,9 @@ function buildCalloutDecorationState(doc, selection) {
     const decorations = [];
     let hasCallout = false;
     doc.descendants((node, pos) => {
-        if (node.type.name !== 'blockquote') return true;
+        if (node.type.name !== 'blockquote') {
+            return !node.isTextblock && !node.isAtom;
+        }
         const parsed = parseCalloutBlockquote(node, pos);
         if (!parsed) return true;
         hasCallout = true;
@@ -2909,6 +3219,15 @@ export function unwrapCenteredHeadings(element) {
         if (String(rawAlign).trim().toLowerCase() === 'center') {
             heading.setAttribute('data-align', 'center');
         }
+        if (!heading.firstElementChild) return;
+        let hasCenterChild = false;
+        for (let c = heading.firstElementChild; c; c = c.nextElementSibling) {
+            if (c.tagName === 'CENTER') {
+                hasCenterChild = true;
+                break;
+            }
+        }
+        if (!hasCenterChild) return;
         const nonEmptyNodes = Array.from(heading.childNodes).filter(
             (node) => node.nodeType !== 3 || String(node.textContent || '').trim() !== '',
         );
@@ -3313,7 +3632,7 @@ export function findHttpUrlsInText(text, { skipMarkdownLinkSyntax = false } = {}
 /** 解包旧 autolink 误生成的裸邮箱 mailto: 链接（自定义文案如 [联系我](mailto:...) 保留）。 */
 export function unwrapAutoLinkedEmailAnchors(element) {
     if (!element?.querySelectorAll) return element;
-    element.querySelectorAll('a[href]').forEach((anchor) => {
+    element.querySelectorAll('a[href^="mailto:"], a[href^="MAILTO:"]').forEach((anchor) => {
         const href = String(anchor.getAttribute('href') || '').trim();
         if (!/^mailto:/i.test(href)) return;
         const targetAddr = href.slice(7).split('?')[0].trim().toLowerCase();
@@ -3331,18 +3650,9 @@ export function unwrapAutoLinkedEmailAnchors(element) {
 /** 解析期补全裸 HTTP(S) 链接（跳过已有 <a>、代码块、行内代码、时间标记）。 */
 export function linkifyBareHttpUrlsInDom(element) {
     if (!element?.ownerDocument) return element;
+    if (!element.textContent?.includes('://')) return element;
     const doc = element.ownerDocument;
-    const walker = doc.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-    const targets = [];
-    let textNode = walker.nextNode();
-    while (textNode) {
-        const value = textNode.nodeValue || '';
-        if ((value.includes('://'))
-            && !textNode.parentElement?.closest?.('a, pre, code, [data-time-marker]')) {
-            targets.push(textNode);
-        }
-        textNode = walker.nextNode();
-    }
+    const targets = collectTextNodesSkipping(element, AUTOLINK_SKIP_TAGS, '://', true);
     for (const node of targets) {
         const value = node.nodeValue || '';
         const urls = findHttpUrlsInText(value);
