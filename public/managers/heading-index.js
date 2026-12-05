@@ -1,3 +1,8 @@
+/**
+ * 文章标题索引与目录结构扫描助手。
+ * 提供 Markdown 标题索引解析、侧栏子条目（批注/高亮/划线/列表项）收集，
+ * 以及基于顶层块锚点的滚动位置采集与精确恢复。
+ */
 const HEADING_RE = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 
@@ -125,9 +130,9 @@ export function collectTocSectionEntries(toc, root = document.querySelector('.vd
     const accepted = new Set();
     let currentGroupId = '__preamble__';
     groups.set(currentGroupId, []);
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-    let node;
-    while ((node = walker.nextNode())) {
+    const candidates = root.querySelectorAll('h1, h2, h3, h4, h5, h6, li, mark, .md-mark, u, [data-draw], .has-annotation, [data-note]');
+    for (let i = 0; i < candidates.length; i += 1) {
+        const node = candidates[i];
         if (/^H[1-6]$/.test(node.tagName) && node.dataset.headingId) {
             currentGroupId = node.dataset.headingId;
             if (!groups.has(currentGroupId)) groups.set(currentGroupId, []);
@@ -298,20 +303,27 @@ export function captureScrollAnchor(root, scroller) {
     }
 
     const viewTop = isWholePageScroller(scroller) ? 0 : scroller.getBoundingClientRect().top;
-    const children = Array.from(root.children || []);
+    const rawChildren = Array.from(root.children || []);
+    const blockOffset = Number(root?.dataset?.bootBlockOffset) || 0;
     let targetEl = null;
     let targetIndex = -1;
     let targetRect = null;
+    let visibleIdx = 0;
 
-    for (let i = 0; i < children.length; i += 1) {
-        const child = children[i];
+    for (let i = 0; i < rawChildren.length; i += 1) {
+        const child = rawChildren[i];
         if (!child || typeof child.getBoundingClientRect !== 'function') continue;
+        if (child.hasAttribute?.('data-boot-spacer')) continue;
         const rect = child.getBoundingClientRect();
-        if (rect.height <= 0 && rect.width <= 0) continue;
+        if (rect.height <= 0 && rect.width <= 0) {
+            visibleIdx += 1;
+            continue;
+        }
         targetEl = child;
-        targetIndex = i;
+        targetIndex = visibleIdx + blockOffset;
         targetRect = rect;
         if (rect.bottom > viewTop + 1) break;
+        visibleIdx += 1;
     }
 
     if (!targetEl || !targetRect) {
@@ -389,8 +401,12 @@ export function resolveAnchoredScrollTop(root, scroller, snapshot = {}) {
     const anchor = snapshot.anchor;
     const rootRect = root && typeof root.getBoundingClientRect === 'function' ? root.getBoundingClientRect() : null;
     if (anchor && root && rootRect && rootRect.height > 0 && typeof scroller.getBoundingClientRect === 'function') {
-        const children = Array.from(root.children || []);
-        const matchEl = findMatchingAnchorBlock(children, anchor);
+        const blockOffset = Number(root?.dataset?.bootBlockOffset) || 0;
+        const children = Array.from(root.children || []).filter((el) => !el?.hasAttribute?.('data-boot-spacer'));
+        const localAnchor = blockOffset > 0
+            ? { ...anchor, blockIndex: anchor.blockIndex - blockOffset }
+            : anchor;
+        const matchEl = findMatchingAnchorBlock(children, localAnchor);
         if (matchEl && typeof matchEl.getBoundingClientRect === 'function') {
             const liveRect = matchEl.getBoundingClientRect();
             if (liveRect && liveRect.height > 0) {

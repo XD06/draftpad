@@ -200,15 +200,16 @@ async function testRenderedSnapshotCache() {
     check('loadRenderedSnapshot returns null on 1-char Markdown mismatch',
         loadRenderedSnapshot('n1', '# 标题!', mockStorage) === null);
 
-    saveRenderedSnapshot('n2', '2', root, mockStorage);
-    saveRenderedSnapshot('n3', '3', root, mockStorage);
-    saveRenderedSnapshot('n4', '4', root, mockStorage);
-    check('LRU eviction keeps at most 3 articles (n1 evicted, n4 retained)',
+    for (let i = 2; i <= mod.MAX_CACHED_ARTICLES + 1; i += 1) {
+        saveRenderedSnapshot(`n${i}`, String(i), root, mockStorage);
+    }
+    const lastId = `n${mod.MAX_CACHED_ARTICLES + 1}`;
+    check(`LRU eviction keeps at most ${mod.MAX_CACHED_ARTICLES} articles (n1 evicted, ${lastId} retained)`,
         loadRenderedSnapshot('n1', '# 标题', mockStorage) === null &&
-        Boolean(loadRenderedSnapshot('n4', '4', mockStorage)));
+        Boolean(loadRenderedSnapshot(lastId, String(mod.MAX_CACHED_ARTICLES + 1), mockStorage)));
     check('removeRenderedSnapshot deletes an article entry cleanly',
-        removeRenderedSnapshot('n4', mockStorage) &&
-        loadRenderedSnapshot('n4', '4', mockStorage) === null);
+        removeRenderedSnapshot(lastId, mockStorage) &&
+        loadRenderedSnapshot(lastId, String(mod.MAX_CACHED_ARTICLES + 1), mockStorage) === null);
 
     // Mermaid internal <style> must survive snapshot serialization while raw <style> is stripped
     const mermaidRoot = document.createElement('div');
