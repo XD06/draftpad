@@ -42,6 +42,14 @@ export default class ThoughtOutbox {
         return this.load().length;
     }
 
+    cancelPendingDelete(thoughtId) {
+        const items = this.load();
+        const next = items.filter(existing => !(existing.kind === 'delete' && existing.thoughtId === thoughtId));
+        if (next.length === items.length) return false;
+        this.save(next);
+        return true;
+    }
+
     cloneThought(thought) {
         return {
             ...thought,

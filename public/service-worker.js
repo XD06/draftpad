@@ -62,6 +62,8 @@ const CORE_ASSETS = [
   "/css/@highlightjs/github.min.css",
   "/css/@highlightjs/github-dark.min.css",
   "/managers/confirmation.js",
+  "/managers/list-delete-motion.js",
+  "/managers/undo-snackbar.js",
   "/managers/clipboard-import-coordinator.js",
   "/managers/command-search/command-search-manager.js",
   "/managers/command-search/result-type-registry.js",

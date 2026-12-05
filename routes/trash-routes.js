@@ -68,6 +68,14 @@ function registerTrashRoutes(app, context) {
                         relationsCount: await storage.readRelationCount(thoughtId)
                     });
                 }
+            } else if (restored.type === 'instant_draft') {
+                for (const type of ['instant_drafts_update', 'today_drafts_update']) {
+                    broadcastWebSocketMessage({
+                        type,
+                        action: 'create',
+                        payload: restored.item
+                    });
+                }
             }
 
             res.json({ success: true, restored });

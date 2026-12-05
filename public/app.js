@@ -1150,6 +1150,68 @@ document.addEventListener('DOMContentLoaded', async () => {
             confirmationManagerInstance?.close?.();
         }
     };
+    let undoSnackbarInstance = null;
+    let undoSnackbarLoader = null;
+    let listDeleteMotionMod = null;
+    let listDeleteMotionLoader = null;
+    const ensureUndoSnackbar = () => {
+        if (undoSnackbarInstance) return Promise.resolve(undoSnackbarInstance);
+        undoSnackbarLoader ||= import('./managers/undo-snackbar.js')
+            .then(({ UndoSnackbarManager }) => {
+                undoSnackbarInstance = new UndoSnackbarManager();
+                return undoSnackbarInstance;
+            })
+            .catch((error) => {
+                undoSnackbarLoader = null;
+                throw error;
+            });
+        return undoSnackbarLoader;
+    };
+    const ensureListDeleteMotion = () => {
+        if (listDeleteMotionMod) return Promise.resolve(listDeleteMotionMod);
+        listDeleteMotionLoader ||= import('./managers/list-delete-motion.js')
+            .then((mod) => {
+                listDeleteMotionMod = mod;
+                return mod;
+            })
+            .catch((error) => {
+                listDeleteMotionLoader = null;
+                throw error;
+            });
+        return listDeleteMotionLoader;
+    };
+    const undoSnackbar = {
+        show(options) {
+            if (undoSnackbarInstance) return undoSnackbarInstance.show(options);
+            return ensureUndoSnackbar().then((instance) => instance.show(options));
+        },
+        dismiss(options) {
+            undoSnackbarInstance?.dismiss?.(options);
+        }
+    };
+    const exitingNotepads = new Map();
+    const restoringNotepadIds = new Set();
+    let cachedTrashCount = 0;
+
+    function adjustTrashCount(delta = 0) {
+        cachedTrashCount = Math.max(0, cachedTrashCount + Number(delta || 0));
+        if (settingsNavTrashCount) {
+            settingsNavTrashCount.textContent = String(cachedTrashCount);
+            settingsNavTrashCount.hidden = cachedTrashCount === 0;
+        }
+    }
+
+    async function restoreTrashItemSilently(trashId) {
+        const response = await fetchWithPin(`/api/trash/${encodeURIComponent(trashId)}/restore`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(payload?.error || 'Restore failed');
+        }
+        return payload;
+    }
     let thoughtsManager = null;
     let thoughtsManagerLoader = null;
     let instantDraftsManager = null;
@@ -1171,6 +1233,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                     thoughtsManager = new ThoughtsManager({
                         toaster,
                         confirmationManager,
+                        undoSnackbar,
+                        adjustTrashCount,
+                        restoreTrashItemSilently,
                         navigateWorkspace: workspace => workspaceRouter?.navigate(workspace),
                         openThoughtsInspector: () => desktopWorkbench?.toggleRightSidebar(true),
                         openNotepadCitation: async ({ source } = {}) => {
@@ -1205,6 +1270,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                     instantDraftsManager = new InstantDraftsManager({
                         toaster,
                         confirmationManager,
+                        undoSnackbar,
+                        adjustTrashCount,
+                        restoreTrashItemSilently,
                         onMoveToThought: async draft => {
                             const manager = await ensureThoughtsManager();
                             const moved = manager.createInstantDraftThought(draft.text);
@@ -1459,7 +1527,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         debouncedUpdateToC();
     });
 
-    window.addEventListener('notepad_change', () => {
+    window.addEventListener('notepad_change', (event) => {
+        const detail = event?.detail || {};
+        if (detail.action === 'delete' && detail.notepadId
+            && (exitingNotepads.has(detail.notepadId) || restoringNotepadIds.has(detail.notepadId))) {
+            return;
+        }
         loadNotepads({ loadCurrentNote: false, silent: true })
             .then(() => reconcileCurrentNote('notepad_change', { force: true }))
             .catch(err => console.warn('Error syncing after notepad change:', err));
@@ -1804,6 +1877,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     function renderTrashItems(items = []) {
         if (!settingsTrashList) return;
         const count = Array.isArray(items) ? items.length : 0;
+        cachedTrashCount = count;
         if (settingsNavTrashCount) {
             settingsNavTrashCount.textContent = String(count);
             settingsNavTrashCount.hidden = count === 0;
@@ -1815,8 +1889,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         if (settingsTrashEmpty) settingsTrashEmpty.disabled = false;
         settingsTrashList.innerHTML = items.map(item => {
-            const typeLabel = item.type === 'thought' ? 'Thought' : '文章';
-            const displayTitle = item.type === 'thought' ? compactTrashThoughtTitle(item.title) : item.title || 'Untitled';
+            const typeLabel = item.type === 'instant_draft'
+                ? '即时草稿'
+                : (item.type === 'thought' ? 'Thought' : '文章');
+            const displayTitle = (item.type === 'thought' || item.type === 'instant_draft')
+                ? compactTrashThoughtTitle(item.title)
+                : item.title || 'Untitled';
             const deletedAt = item.deletedAt ? formatCacheTime(item.deletedAt) : '-';
             return `
                 <div class="settings-trash-item" data-trash-id="${escapeHtml(item.trashId)}">
@@ -1860,6 +1938,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         await refreshTrashList(false);
         if (result.restored?.type === 'notepad') {
             await loadNotepads();
+        } else if (result.restored?.type === 'instant_draft') {
+            await instantDraftsManager?.refreshWindowDrafts?.();
         } else if (thoughtsManager?.isActive) {
             await thoughtsManager.fetchThoughts();
         }
@@ -1884,7 +1964,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     async function emptyTrash() {
         const confirmed = await confirmationManager.show({
             title: '清空垃圾桶',
-            message: '垃圾桶中的文章和 Thought 备份都会被永久删除。',
+            message: '垃圾桶中的文章、Thought 和即时草稿备份都会被永久删除。',
             confirmText: '清空',
             cancelText: '取消',
             confirmType: 'danger'
@@ -4615,6 +4695,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function openSettingsModal(options = {}) {
         hideNoteConflictToast();
+        undoSnackbar.dismiss({ commit: true });
         settingsManager.loadSettings();
         switchSettingsTab(options.focusSyncPanel ? 'sync' : (options.tab || currentSettingsTab || 'overview'));
         renderSettingsActivityStats({ initialScroll: true });
@@ -5195,60 +5276,207 @@ document.addEventListener('DOMContentLoaded', async () => {
         await deleteNotepadById(currentNotepadId);
     }
 
+    function findSidebarNotepadRow(id) {
+        const tree = document.getElementById('directory-tree');
+        const btn = tree?.querySelector(`.dir-item[data-id="${CSS.escape(String(id))}"]`);
+        return btn?.closest?.('.sidebar-item-wrapper') || null;
+    }
+
     async function deleteNotepadById(id) {
         const notepad = currentNotepads.find(n => n.id === id);
         if (!notepad) return;
         if (id === 'default') return toaster.show('Cannot delete the default notepad', 'error');
-        
-        notepadIdToDelete = id;
-        
-        // Auto-close sidebar cleanly to prevent overlapping with modal or leaving mobile-sidebar-open stuck
-        closeMobileSidebar();
 
-        const messageEl = deleteModal.querySelector('.modal-message');
-        if (messageEl) messageEl.textContent = `确定将 '${notepad.name}' 移入垃圾桶吗？之后可以在设置里恢复。`;
-        showModal(deleteModal, deleteCancel);
+        const wasActive = currentNotepadId === id;
+        if (wasActive) closeMobileSidebar();
+        const snapshot = { ...notepad };
+        const previousNotepadId = currentNotepadId;
+        const previousContent = wasActive ? editor.value : (getCachedNote(id)?.content || '');
+        const rowEl = findSidebarNotepadRow(id);
+
+        // 业务状态与回收站计数立即提交，不弹确认框、不等退出动画
+        currentNotepads = currentNotepads.filter(note => note.id !== id);
+        const nextNotepadId = wasActive
+            ? (currentNotepads[0]?.id || 'default')
+            : currentNotepadId;
+        currentNotepadId = nextNotepadId;
+        adjustTrashCount(1);
+
+        if (wasActive && findNotepadByIdOrName(currentNotepads, nextNotepadId)) {
+            const cachedNext = getCachedNote(nextNotepadId);
+            if (cachedNext) renderCachedNotepad(nextNotepadId, cachedNext.content || '');
+            else void selectNotepad(nextNotepadId);
+        }
+
+        const entry = {
+            notepad: snapshot,
+            content: previousContent,
+            previousNotepadId,
+            wasActive,
+            rowEl,
+            ctl: null,
+            trashId: null,
+            deletePromise: null
+        };
+
+        // Snackbar 在数据提交瞬间立即弹出
+        void undoSnackbar.show({
+            scope: 'notepads',
+            item: entry,
+            formatMessage: (count, latest) => {
+                if (count > 1) return `已删除 ${count} 篇文章`;
+                const raw = String(latest?.notepad?.name || '文章').trim();
+                const snippet = raw.length > 12 ? `${raw.slice(0, 12)}…` : raw;
+                return `已删除「${snippet}」`;
+            },
+            onUndo: (entries) => restoreDeletedNotepads(entries)
+        });
+
+        // 后台发送移入垃圾桶请求，记录 trashId 供撤销恢复
+        entry.deletePromise = (async () => {
+            try {
+                const response = await fetchWithPin(`/api/notepads/${id}`, { method: 'DELETE' });
+                const payload = await response.json().catch(() => ({}));
+                if (!response.ok) {
+                    throw new Error(payload?.error || 'Error deleting notepad');
+                }
+                entry.trashId = payload?.trashItem?.trashId || null;
+                wsClient.sendUpdate('notepad_change', { action: 'delete', notepadId: id, notepadName: snapshot.name });
+                removeRenderedSnapshot(id);
+            } catch (err) {
+                console.error('Error deleting notepad:', err);
+                adjustTrashCount(-1);
+                if (!currentNotepads.some(n => n.id === id)) {
+                    currentNotepads.push(snapshot);
+                }
+                if (wasActive) {
+                    currentNotepadId = id;
+                    renderCachedNotepad(id, previousContent);
+                }
+                renderNotepadLists(currentNotepadId);
+                toaster.show('Error deleting notepad', 'error', true);
+            }
+        })();
+
+        // 视图层保留 ghost 行并播放模块 C 退出动画（finished 后才卸载并同步侧栏）
+        const motion = listDeleteMotionMod || await ensureListDeleteMotion().catch(() => null);
+        if (rowEl && motion && typeof rowEl.animate === 'function' && !motion.prefersReducedMotion()) {
+            rowEl.classList.remove('show-actions', 'active');
+            if (wasActive) {
+                const nextRow = findSidebarNotepadRow(nextNotepadId);
+                nextRow?.classList.add('active');
+            }
+            const staggerIndex = exitingNotepads.size;
+            const ctl = motion.animateOut(rowEl, {
+                delay: motion.batchDelay(staggerIndex),
+                listContainer: rowEl.parentElement,
+                rowSelector: '.sidebar-item-wrapper'
+            });
+            entry.ctl = ctl;
+            exitingNotepads.set(id, entry);
+            ctl.finished.then(({ cancelled } = {}) => {
+                if (cancelled) return;
+                const current = exitingNotepads.get(id);
+                if (!current || current.ctl !== ctl) return;
+                exitingNotepads.delete(id);
+                if (rowEl.isConnected) rowEl.remove();
+                if (exitingNotepads.size === 0) {
+                    renderNotepadLists(currentNotepadId);
+                }
+            });
+        } else {
+            renderNotepadLists(nextNotepadId);
+        }
+    }
+
+    async function restoreDeletedNotepads(entries = []) {
+        const list = (Array.isArray(entries) ? entries : [entries]).filter(Boolean);
+        if (list.length === 0) return;
+        const motion = listDeleteMotionMod || await ensureListDeleteMotion().catch(() => null);
+        const midExitMap = new Map();
+        const freshIds = [];
+        let activeToRestore = null;
+
+        for (const entry of list) {
+            const id = entry?.notepad?.id;
+            if (!id) continue;
+            restoringNotepadIds.add(id);
+            adjustTrashCount(-1);
+
+            const pending = exitingNotepads.get(id);
+            if (pending) {
+                const fromState = pending.ctl?.captureVisualState?.() || null;
+                pending.ctl?.cancel?.();
+                exitingNotepads.delete(id);
+                midExitMap.set(id, { rowEl: pending.rowEl, fromState });
+            } else {
+                freshIds.push(id);
+            }
+            if (!currentNotepads.some(n => n.id === id)) {
+                currentNotepads.push({ ...entry.notepad });
+            }
+            if (entry.wasActive) {
+                activeToRestore = entry;
+            }
+        }
+
+        if (activeToRestore) {
+            currentNotepadId = activeToRestore.notepad.id;
+            renderCachedNotepad(activeToRestore.notepad.id, activeToRestore.content || '');
+        }
+
+        if (freshIds.length > 0 || exitingNotepads.size === 0 && midExitMap.size === 0) {
+            renderNotepadLists(currentNotepadId);
+        } else if (activeToRestore) {
+            document.querySelectorAll('#directory-tree .sidebar-item-wrapper.active').forEach(el => el.classList.remove('active'));
+            findSidebarNotepadRow(activeToRestore.notepad.id)?.classList.add('active');
+        }
+
+        const scrollContainer = document.getElementById('directory-tree');
+        if (motion) {
+            list.forEach((entry, idx) => {
+                const id = entry?.notepad?.id;
+                if (!id) return;
+                const mid = midExitMap.get(id);
+                const rowEl = (mid?.rowEl?.isConnected ? mid.rowEl : null) || findSidebarNotepadRow(id);
+                if (!rowEl) return;
+                motion.animateIn(rowEl, {
+                    delay: motion.batchDelay(idx),
+                    fromState: mid?.fromState || null,
+                    listContainer: rowEl.parentElement,
+                    rowSelector: '.sidebar-item-wrapper',
+                    scrollContainer
+                });
+            });
+        }
+
+        try {
+            await Promise.all(list.map(async (entry) => {
+                if (entry.deletePromise) {
+                    await entry.deletePromise.catch(() => {});
+                }
+                if (entry.trashId) {
+                    await restoreTrashItemSilently(entry.trashId);
+                }
+            }));
+        } catch (err) {
+            console.error('Failed to restore notepad on undo:', err);
+            toaster.show('撤销恢复失败，可在设置垃圾桶中手动恢复', 'error', false, 2800);
+        } finally {
+            setTimeout(() => {
+                list.forEach(entry => {
+                    if (entry?.notepad?.id) restoringNotepadIds.delete(entry.notepad.id);
+                });
+            }, 1500);
+        }
     }
 
     async function doDeleteNotepad() {
         if (!notepadIdToDelete) return;
         const id = notepadIdToDelete;
-        const previousNotepads = [...currentNotepads];
-        const previousNotepadId = currentNotepadId;
-        const previousContent = currentNotepadId === id ? editor.value : (getCachedNote(id)?.content || '');
-        const notepad = currentNotepads.find(n => n.id === id);
-        currentNotepads = currentNotepads.filter(note => note.id !== id);
-        const nextNotepadId = currentNotepadId === id
-            ? (currentNotepads[0]?.id || 'default')
-            : currentNotepadId;
-        currentNotepadId = nextNotepadId;
         hideModal(deleteModal);
         notepadIdToDelete = null;
-        renderNotepadLists(nextNotepadId);
-        if (previousNotepadId === id && findNotepadByIdOrName(currentNotepads, nextNotepadId)) {
-            const cachedNext = getCachedNote(nextNotepadId);
-            if (cachedNext) renderCachedNotepad(nextNotepadId, cachedNext.content || '');
-            else await selectNotepad(nextNotepadId);
-        }
-
-        try {
-            const response = await fetchWithPin(`/api/notepads/${id}`, { method: 'DELETE' });
-            if (!response.ok) {
-                const payload = await response.json().catch(() => ({}));
-                throw new Error(payload?.error || 'Error deleting notepad');
-            }
-            if (notepad) wsClient.sendUpdate('notepad_change', { action: 'delete', notepadId: id, notepadName: notepad.name });
-            removeRenderedSnapshot(id);
-            toaster.show('已移入垃圾桶', 'success', false, 1600);
-        } catch (err) {
-            console.error('Error deleting notepad:', err);
-            currentNotepads = previousNotepads;
-            renderNotepadLists(previousNotepadId);
-            if (previousNotepadId === id) {
-                renderCachedNotepad(id, previousContent);
-            }
-            toaster.show('Error deleting notepad', 'error', true);
-        }
+        await deleteNotepadById(id);
     }
 
     function downloadNotepad(extension) {
@@ -6820,6 +7048,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             updateConflictIndicators();
         }
+
+        scheduleIdleTask(() => {
+            ensureUndoSnackbar().catch(() => {});
+            ensureListDeleteMotion().catch(() => {});
+        });
 
         if (initialWorkspace === 'thoughts') {
             await ensureThoughtsManager();

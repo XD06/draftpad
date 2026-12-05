@@ -45,6 +45,14 @@ export default class InstantDraftsOutbox {
         return this.load().some(item => item.draftId === id);
     }
 
+    cancelPendingDelete(draftId) {
+        const current = this.load();
+        const next = current.filter(item => !(item.kind === 'delete' && item.draftId === draftId));
+        if (next.length === current.length) return false;
+        this.save(next);
+        return true;
+    }
+
     enqueueUpsert(draft) {
         if (!draft?.id || !String(draft.text || '').trim()) return null;
         const nextDraft = cloneDraft(draft);
@@ -89,6 +97,7 @@ export default class InstantDraftsOutbox {
             text: item.draft.text,
             completed: item.draft.completed,
             day: item.draft.day,
+            createdAt: item.draft.createdAt,
             baseVersion
         });
         const remove = async baseVersion => apiClient.delete(item.draftId, baseVersion);

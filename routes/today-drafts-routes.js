@@ -233,13 +233,20 @@ function registerInstantDraftRoutes(app, { storage, broadcastWebSocketMessage })
                     ? existing.day
                     : (requestedDay && requestedDay >= oldest && requestedDay <= latest ? requestedDay : today);
                 const now = Date.now();
+                const requestedCreatedAt = Number(req.body?.createdAt);
+                const validRequestedCreatedAt = !existing
+                    && Number.isSafeInteger(requestedCreatedAt)
+                    && requestedCreatedAt > 0
+                    && Math.abs(now - requestedCreatedAt) <= 30 * 24 * 60 * 60 * 1000
+                    ? requestedCreatedAt
+                    : null;
                 const draft = {
                     id,
                     text,
                     completed: req.body?.completed === undefined ? (existing?.completed || false) : req.body.completed === true,
                     day,
                     version: existing ? existing.version + 1 : 1,
-                    createdAt: existing?.createdAt || now,
+                    createdAt: existing?.createdAt || validRequestedCreatedAt || now,
                     updatedAt: now
                 };
                 const next = active.filter(item => item.id !== id);
@@ -276,14 +283,18 @@ function registerInstantDraftRoutes(app, { storage, broadcastWebSocketMessage })
                 if (requestedVersion !== existing.version) {
                     return { error: 'Instant draft has been updated', status: 409, currentVersion: existing.version };
                 }
+                const snapshot = normalizeInstantDraft(existing, today);
+                const trashItem = typeof storage.moveInstantDraftToTrash === 'function'
+                    ? await storage.moveInstantDraftToTrash(snapshot)
+                    : null;
                 await archiveExpired(expired, today);
                 await storage.saveInstantDrafts(active.filter(item => item.id !== id));
-                return { draft: normalizeInstantDraft(existing, today) };
+                return { draft: snapshot, trashItem };
             });
 
             if (result.error) return res.status(result.status).json(result);
             broadcast('delete', result.draft);
-            res.json({ success: true, deleted: true, draft: result.draft });
+            res.json({ success: true, deleted: true, draft: result.draft, trashItem: result.trashItem || null });
         } catch (error) {
             console.error('Error deleting instant draft:', error);
             res.status(500).json({ error: 'Error deleting instant draft' });

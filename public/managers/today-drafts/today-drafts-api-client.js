@@ -70,9 +70,12 @@ export default class InstantDraftsApiClient {
         return this.request(this.draftUrl(id));
     }
 
-    put(id, { text, completed, baseVersion, day } = {}) {
+    put(id, { text, completed, baseVersion, day, createdAt } = {}) {
         const body = { text, completed };
         if (/^\d{4}-\d{2}-\d{2}$/.test(String(day || ''))) body.day = String(day);
+        if (Number.isSafeInteger(Number(createdAt)) && Number(createdAt) > 0) {
+            body.createdAt = Number(createdAt);
+        }
         if (Number.isSafeInteger(Number(baseVersion)) && Number(baseVersion) > 0) {
             body.baseVersion = Number(baseVersion);
         }

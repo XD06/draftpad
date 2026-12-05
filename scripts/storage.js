@@ -1524,6 +1524,20 @@ async function moveThoughtToTrash(thought) {
     });
 }
 
+async function moveInstantDraftToTrash(draft) {
+    if (!draft?.id) throw new Error('moveInstantDraftToTrash requires an instant draft');
+    const text = String(draft.text || '');
+    return addTrashItem({
+        type: 'instant_draft',
+        sourceId: draft.id,
+        title: text.split('\n')[0].slice(0, 80) || '即时草稿',
+        preview: text,
+        payload: {
+            draft: { ...draft }
+        }
+    });
+}
+
 function normalizeRestoredRelations(relations, ownerId, validTargetIds, now) {
     const normalized = { ...(relations || {}) };
     const cleanEdges = (items) => (Array.isArray(items) ? items : [])
@@ -1621,7 +1635,34 @@ async function restoreTrashItem(trashId) {
         return withThoughtWriteLock(() => restoreThoughtFromTrash(trash, now));
     }
 
+    if (trash.item.type === 'instant_draft') {
+        return withInstantDraftWriteLock(() => restoreInstantDraftFromTrash(trash, now));
+    }
+
     return null;
+}
+
+async function restoreInstantDraftFromTrash(trash, now) {
+    const trashId = trash.item.trashId;
+    const original = trash.payload.payload?.draft;
+    if (!original?.id) return null;
+    const current = await readInstantDrafts();
+    const list = Array.isArray(current) ? current : [];
+    const existingIds = new Set(list.map(item => item?.id).filter(Boolean));
+    const restored = {
+        ...original,
+        id: uniqueRestoredId(original.id, existingIds),
+        restoredAt: now,
+        updatedAt: now,
+        version: (Number(original.version) || 1) + 1
+    };
+    const next = [...list, restored].sort((left, right) =>
+        (Number(left?.createdAt) || 0) - (Number(right?.createdAt) || 0)
+        || String(left?.id || '').localeCompare(String(right?.id || ''))
+    );
+    await saveInstantDrafts(next);
+    await deleteTrashItem(trashId);
+    return { type: 'instant_draft', item: restored };
 }
 
 async function restoreNotepadFromTrash(trash, now) {
@@ -1856,6 +1897,7 @@ module.exports = {
     renameNoteContent,
     moveNotepadToTrash,
     moveThoughtToTrash,
+    moveInstantDraftToTrash,
     listTrashItems,
     getTrashItem,
     readTrashPayload,

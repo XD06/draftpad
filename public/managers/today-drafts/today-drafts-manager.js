@@ -1,10 +1,11 @@
 import { createInstantDraft, dayWindowKeys, localDayKey, InstantDraftsStore } from './today-drafts-store.js';
-import { escapeInstantDraftHtml, formatInstantDraftTime, renderArchivedDraftItems, renderInstantDrafts } from './today-drafts-renderer.js';
+import { escapeInstantDraftHtml, formatInstantDraftTime, renderArchivedDraftItems, renderInstantDraftItem, renderInstantDrafts } from './today-drafts-renderer.js';
 import { isInstantDraftPagerEdge } from './today-drafts-swipe.js';
 import { INSTANT_DRAFT_LINE_UNIT, findInstantDraftPageByRow, flattenInstantDraftPages, paginateInstantDraftRows } from './today-drafts-paging.js';
 import InstantDraftsApiClient from './today-drafts-api-client.js';
 import InstantDraftsOutbox from './today-drafts-outbox.js';
 import { InstantDraftActionMenu } from './today-draft-action-menu.js';
+import { animateIn, animateOut, batchDelay } from '../list-delete-motion.js';
 
 const DAY_LABELS = ['2d ago', 'yest', 'today'];
 const DAY_TAB_KEYS = ['2d', 'yest', 'today'];
@@ -121,6 +122,9 @@ export class InstantDraftsManager {
         onMoveToThought = async () => false,
         onMoveToArticle = async () => false,
         confirmationManager = null,
+        undoSnackbar = null,
+        adjustTrashCount = null,
+        restoreTrashItemSilently = null,
         toaster = null,
         syncRetryBaseMs = 3000,
         syncRetryMaxMs = 60000
@@ -131,7 +135,13 @@ export class InstantDraftsManager {
         this.onMoveToThought = onMoveToThought;
         this.onMoveToArticle = onMoveToArticle;
         this.confirmationManager = confirmationManager;
+        this.undoSnackbar = undoSnackbar;
+        this.adjustTrashCount = adjustTrashCount;
+        this.restoreTrashItemSilently = restoreTrashItemSilently;
         this.toaster = toaster;
+        this.exitingDrafts = new Map();
+        this._restoringDraftIds = new Set();
+        this._lastDeleteTrashIds = new Map();
         this.view = document.getElementById('today-drafts-view');
         this.writingArea = document.getElementById('today-drafts-writing-area');
         this.list = document.getElementById('today-drafts-list');
@@ -764,35 +774,211 @@ pagerBox() {
         }
     }
 
-    // 删除前二次确认：复用通用 ConfirmationManager，取消则原地不动。
+    // 乐观删除 + 可撤销 Snackbar + 模块 C 退出动画（不弹窗拦截，数据与计数即时提交）。
     async confirmRemoveDraft(id) {
-        const confirmed = this.confirmationManager
-            ? await this.confirmationManager.show({
-                title: '确认删除',
-                message: '确定要删除这条草稿吗？此操作无法撤销。',
-                confirmText: '确定删除',
-                confirmType: 'danger'
-            })
-            : true;
-        if (!confirmed) return false;
-        const row = this.list?.querySelector(`[data-today-draft-id="${CSS.escape(id)}"]`);
+        const draft = this.items.find(item => item.id === id);
+        if (!draft) return false;
+        const snapshot = { ...draft };
+        const row = this.list?.querySelector(`[data-today-draft-id="${CSS.escape(id)}"]`) || null;
+
+        // 业务状态、统计与回收站计数立即提交，不等退出动画完成
+        this.items = this.items.filter(item => item.id !== id);
+        this.persist();
+        this._lastDeleteTrashIds.delete(id);
+        this.outbox.enqueueDelete(snapshot);
+        this.scheduleSync(0);
+        this.adjustTrashCount?.(1);
+
+        const today = localDayKey();
+        const todayItems = this.items.filter(item => (item.day || today) === today);
+        this.writingArea?.classList.toggle('is-empty', todayItems.length === 0);
+        this.setHeaderStats(this.viewDay);
+        this.syncDayTabs(this.viewDay);
+
+        // Snackbar 在数据提交瞬间弹出，不等动画结束
+        if (this.undoSnackbar) {
+            const compactLabel = (raw) => {
+                const s = String(raw || '').replace(/\s+/g, ' ').trim();
+                return s.length > 12 ? `${s.slice(0, 12)}…` : s;
+            };
+            void this.undoSnackbar.show({
+                scope: 'today-drafts',
+                item: snapshot,
+                formatMessage: (count, latest) => {
+                    if (count > 1) return `已删除 ${count} 条草稿`;
+                    const snippet = compactLabel(latest?.text);
+                    return snippet ? `已删除「${snippet}」` : '已删除草稿';
+                },
+                onUndo: (snapshots) => this.restoreDeletedDrafts(snapshots)
+            });
+        } else {
+            this.toaster?.show('已删除草稿', 'success', false, 1600);
+        }
+
+        // 视图层保留 ghost 节点并播退出动画；finished 后才卸载 ghost
         if (row && typeof row.animate === 'function' && !prefersReducedMotion()) {
-            try {
-                const exitAnim = row.animate(
-                    [
-                        { opacity: 1, transform: 'translate3d(0, 0, 0)' },
-                        { opacity: 0, transform: 'translate3d(-8px, 0, 0)' }
-                    ],
-                    { duration: 130, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' }
-                );
-                await exitAnim.finished;
-            } catch {
-                // Cancelled exit animation still proceeds to delete.
+            const staggerIndex = this.exitingDrafts.size;
+            const ctl = animateOut(row, {
+                delay: batchDelay(staggerIndex),
+                listContainer: this.list,
+                rowSelector: '.today-draft-row'
+            });
+            this.exitingDrafts.set(id, { item: snapshot, ctl, rowEl: row });
+            ctl.finished.then(({ cancelled } = {}) => {
+                if (cancelled) return;
+                const current = this.exitingDrafts.get(id);
+                if (!current || current.ctl !== ctl) return;
+                this.exitingDrafts.delete(id);
+                if (row.isConnected) row.remove();
+                if (this.exitingDrafts.size === 0) {
+                    this.render({ force: true });
+                } else {
+                    this.syncPageOverflow();
+                }
+            });
+        } else {
+            this.render({ force: true });
+        }
+        return true;
+    }
+
+    async restoreDeletedDrafts(snapshots = []) {
+        const list = (Array.isArray(snapshots) ? snapshots : [snapshots]).filter(Boolean);
+        if (list.length === 0) return;
+
+        // 按原始时间排序恢复，保证每条落回原索引且 stagger 从上到下自然展开
+        const ordered = [...list].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0) || String(a.id).localeCompare(String(b.id)));
+        this.adjustTrashCount?.(-ordered.length);
+        const midExitRestores = [];
+        const freshRestores = [];
+
+        for (const snapshot of ordered) {
+            this._restoringDraftIds.add(snapshot.id);
+            const pending = this.exitingDrafts.get(snapshot.id);
+            if (pending) {
+                const fromState = pending.ctl?.captureVisualState?.() || null;
+                pending.ctl?.cancel?.();
+                this.exitingDrafts.delete(snapshot.id);
+                midExitRestores.push({ snapshot, rowEl: pending.rowEl, fromState });
+            } else {
+                freshRestores.push({ snapshot });
+            }
+            if (!this.items.some(item => item.id === snapshot.id)) {
+                this.items.push({ ...snapshot });
             }
         }
-        this.remove(id);
-        this.toaster?.show('已删除草稿', 'success', false, 1600);
-        return true;
+
+        this.items.sort((left, right) => (left.createdAt || 0) - (right.createdAt || 0) || String(left.id).localeCompare(String(right.id)));
+        this.persist();
+
+        const today = localDayKey();
+        const targetDay = ordered[0]?.day || today;
+        const needDaySwitch = this.viewDay !== targetDay && dayWindowKeys().includes(targetDay);
+        if (needDaySwitch) {
+            this.viewDay = targetDay;
+            this.viewPageIndex = 0;
+        }
+
+        // 仅当存在已卸载项或需切换日期时更新列表；全为退出中途撤销时保留现存 live DOM 零闪跳
+        if (needDaySwitch || (freshRestores.length > 0 && this.exitingDrafts.size === 0 && midExitRestores.length === 0)) {
+            this.render({ force: true });
+        } else if (freshRestores.length > 0 && this.list) {
+            // 混合批次（部分中途取消、部分已卸载）：按排序原位插回已卸载行，不动正在平滑反转的 live DOM
+            const dayItems = this.itemsForDay(this.viewDay);
+            const readonly = this.viewDay !== today;
+            for (const { snapshot } of freshRestores) {
+                if ((snapshot.day || today) !== this.viewDay) continue;
+                if (this.list.querySelector(`[data-today-draft-id="${CSS.escape(snapshot.id)}"]`)) continue;
+                const holder = document.createElement('ol');
+                holder.innerHTML = renderInstantDraftItem(snapshot, readonly ? { readonly: true } : {});
+                const newRow = holder.firstElementChild;
+                if (!newRow) continue;
+                const targetIdx = dayItems.findIndex(item => item.id === snapshot.id);
+                let beforeNode = null;
+                for (let j = targetIdx + 1; j < dayItems.length; j += 1) {
+                    const candidate = this.list.querySelector(`[data-today-draft-id="${CSS.escape(dayItems[j].id)}"]`);
+                    if (candidate) {
+                        beforeNode = candidate;
+                        break;
+                    }
+                }
+                this.list.insertBefore(newRow, beforeNode);
+            }
+            this.setHeaderStats(this.viewDay);
+            this.syncDayTabs(this.viewDay);
+            this.syncPageOverflow();
+        } else {
+            const todayItems = this.items.filter(item => (item.day || today) === today);
+            this.writingArea?.classList.toggle('is-empty', todayItems.length === 0);
+            this.setHeaderStats(this.viewDay);
+            this.syncDayTabs(this.viewDay);
+            this.syncPageOverflow();
+        }
+
+        const midExitMap = new Map(midExitRestores.map(entry => [entry.snapshot.id, entry]));
+        ordered.forEach((snapshot, idx) => {
+            const mid = midExitMap.get(snapshot.id);
+            const rowEl = (mid?.rowEl?.isConnected ? mid.rowEl : null)
+                || this.list?.querySelector(`[data-today-draft-id="${CSS.escape(snapshot.id)}"]`);
+            if (!rowEl) return;
+            animateIn(rowEl, {
+                delay: batchDelay(idx),
+                fromState: mid?.fromState || null,
+                listContainer: this.list,
+                rowSelector: '.today-draft-row',
+                scrollContainer: this.writingArea
+            });
+        });
+
+        // 服务端无竞态恢复：若删除尚未发出直接取消队列项；若已在途/已落盘则优先从垃圾桶原样还原（同步清理垃圾桶备份）
+        try {
+            const needsServerRestore = [];
+            for (const snapshot of ordered) {
+                const cancelledLocally = typeof this.outbox.cancelPendingDelete === 'function'
+                    && this.outbox.cancelPendingDelete(snapshot.id);
+                if (!cancelledLocally) {
+                    needsServerRestore.push(snapshot);
+                }
+            }
+            if (needsServerRestore.length > 0) {
+                if (this.syncPromise) {
+                    await this.syncPromise.catch(() => {});
+                }
+                const fallbackUpserts = [];
+                for (const snapshot of needsServerRestore) {
+                    const trashId = this._lastDeleteTrashIds.get(snapshot.id);
+                    if (trashId && typeof this.restoreTrashItemSilently === 'function') {
+                        this._lastDeleteTrashIds.delete(snapshot.id);
+                        try {
+                            const res = await this.restoreTrashItemSilently(trashId);
+                            const restoredDraft = res?.restored?.item;
+                            if (restoredDraft?.id) {
+                                const idx = this.items.findIndex(item => item.id === snapshot.id);
+                                if (idx >= 0) this.items[idx] = restoredDraft;
+                                this.persist({ keepMeasurements: true });
+                            }
+                            continue;
+                        } catch (err) {
+                            console.warn('Trash restore fallback to upsert for instant draft:', err);
+                        }
+                    }
+                    fallbackUpserts.push(snapshot);
+                }
+                if (fallbackUpserts.length > 0) {
+                    for (const snapshot of fallbackUpserts) {
+                        const liveItem = this.items.find(item => item.id === snapshot.id);
+                        if (liveItem) {
+                            this.outbox.enqueueUpsert({ ...liveItem, version: 0 });
+                        }
+                    }
+                    this.scheduleSync(0);
+                }
+            }
+        } finally {
+            setTimeout(() => {
+                ordered.forEach(snapshot => this._restoringDraftIds.delete(snapshot.id));
+            }, 1500);
+        }
     }
 
     // ---- 分页：一张纸 = 书写区高度 ÷ 44px 纸纹行 ---------------------------
@@ -1791,14 +1977,15 @@ pagerBox() {
         // request was in flight (the caller's timer had already fired).
         if (this.syncInFlight) {
             this.syncQueued = true;
-            return;
+            return this.syncPromise || Promise.resolve();
         }
         if (this.outbox.load().length === 0) {
             this.syncBackoffMs = this.syncRetryBaseMs;
-            return;
+            return Promise.resolve();
         }
         this.syncInFlight = true;
         this.syncQueued = false;
+        const runSync = (async () => {
         let progressed = false;
         let anyItemUpdated = false;
         let anyVisualChange = false;
@@ -1806,7 +1993,11 @@ pagerBox() {
             const result = await this.outbox.retry(this.apiClient);
             progressed = result.saved.length > 0;
             for (const saved of result.saved) {
-                if (saved.item.kind === 'delete') continue;
+                if (saved.item.kind === 'delete') {
+                    const trashId = saved.result?.trashItem?.trashId;
+                    if (trashId) this._lastDeleteTrashIds.set(saved.item.draftId, trashId);
+                    continue;
+                }
                 const remote = saved.result?.draft;
                 const index = this.items.findIndex(item => item.id === saved.item.draftId);
                 if (!remote || index < 0) continue;
@@ -1830,6 +2021,7 @@ pagerBox() {
             console.info('Instant drafts sync will retry later:', error?.message || error);
         } finally {
             this.syncInFlight = false;
+            this.syncPromise = null;
             const pending = this.outbox.load().length;
             if (pending > 0) {
                 // outbox.retry 把每一项的网络错误吞进 remaining 而非抛出，所以失败的
@@ -1848,11 +2040,14 @@ pagerBox() {
                 this.scheduleSync(0);
             }
         }
+        })();
+        this.syncPromise = runSync;
+        return runSync;
     }
 
     handleSocketUpdate({ action, payload } = {}) {
         const draft = payload && typeof payload === 'object' ? payload : null;
-        if (!draft?.id || this.outbox.hasPending(draft.id)) return;
+        if (!draft?.id || this.outbox.hasPending(draft.id) || this._restoringDraftIds?.has(draft.id)) return;
         if (action === 'delete') {
             const previousLength = this.items.length;
             this.items = this.items.filter(item => item.id !== draft.id);
@@ -1970,6 +2165,11 @@ pagerBox() {
         // 正在编辑草稿行时，异步刷新（网络回填/WebSocket 推送等）不得重排撕扯 DOM，
         // 否则会造成输入中断、虚拟键盘收起或重入报错。记为待渲染，失焦或提交时再刷。
         if (!force && this.hasActiveDraftInput()) {
+            this.pendingRender = true;
+            return;
+        }
+        // 退出动画播放期间避免异步重绘提前卸载 ghost 节点，等退出完成后统一收口。
+        if (!force && this.exitingDrafts?.size > 0) {
             this.pendingRender = true;
             return;
         }

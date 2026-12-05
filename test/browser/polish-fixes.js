@@ -322,10 +322,10 @@ async function main() {
             const shownTransition = getComputedStyle(el).transitionTimingFunction;
             el.click();
             const leavingHasClass = el.classList.contains('toast-leaving') && !el.classList.contains('show');
-            await new Promise((r) => setTimeout(r, 110));
+            await new Promise((r) => setTimeout(r, 75));
             const midOpacity = parseFloat(getComputedStyle(el).opacity);
             const stillMountedAt110ms = el.isConnected;
-            await new Promise((r) => setTimeout(r, 300));
+            await new Promise((r) => setTimeout(r, 340));
             const removedAfterExit = !el.isConnected;
             return { syncHasShow, shownHasClass, enterMidOpacity, settledOpacity, shownTransition, leavingHasClass, midOpacity, stillMountedAt110ms, removedAfterExit };
         });
@@ -560,13 +560,16 @@ async function main() {
             wrapper?.classList.add('show-actions');
         });
         await mobilePage.click('#directory-tree .item-delete-btn[data-id="note-second"]');
-        await mobilePage.waitForSelector('#delete-modal.visible', { timeout: 5000 });
-        await mobilePage.click('#delete-confirm');
         await mobilePage.waitForFunction(
-            () => [...document.querySelectorAll('#toast-container .toast')].some((el) => el.textContent.includes('已移入垃圾桶')),
+            () => [...document.querySelectorAll('.undo-snackbar')].some((el) => el.textContent.includes('已删除')),
             null,
             { timeout: 5000 }
         );
+        const modalShown = await mobilePage.evaluate(() => document.getElementById('delete-modal')?.classList.contains('visible') === true);
+        assert.equal(modalShown, false, 'reversible notepad delete must use Undo Snackbar instead of #delete-modal');
+        if (await mobilePage.evaluate(() => document.body.classList.contains('mobile-sidebar-open'))) {
+            await mobilePage.mouse.click(365, 400);
+        }
         await mobilePage.waitForFunction(() => {
             const fab = document.querySelector('.floating-actions');
             return !document.body.classList.contains('mobile-sidebar-open')

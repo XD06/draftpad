@@ -751,6 +751,7 @@ html[data-initial-workspace="today"] #header-title {
     --muted-text: #697180;
     --primary-color: #2563eb;
     --primary-rgb: 37, 99, 235;
+    --accent-wash: rgba(var(--primary-rgb), 0.14);
     --secondary-color: #dde3ec;
     --header-bg: #ffffff;
     --textarea-bg: #ffffff;
@@ -792,6 +793,7 @@ html[data-initial-workspace="today"] #header-title {
     --muted-text: #9aa3b2;
     --primary-color: #60a5fa;
     --primary-rgb: 96, 165, 250;
+    --accent-wash: rgba(var(--primary-rgb), 0.22);
     --secondary-color: #2d3542;
     --header-bg: #171a21;
     --textarea-bg: #1b1f27;
@@ -1521,6 +1523,171 @@ main {
 
 .toast.error .toast-icon {
     background: var(--danger-color);
+}
+
+/* Reversible delete Undo Snackbar: sleek elongated dark bar hugging the bottom edge */
+.undo-snackbar-host {
+    position: fixed;
+    left: 50%;
+    bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    z-index: 2100;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    pointer-events: none;
+    width: min(460px, calc(100vw - 24px));
+}
+
+.undo-snackbar {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    width: 100%;
+    min-height: 48px;
+    padding: 0 14px 2px 15px;
+    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: linear-gradient(
+        100deg,
+        color-mix(in srgb, #142024 88%, var(--primary-color) 12%) 0%,
+        color-mix(in srgb, #18222e 94%, var(--primary-color) 6%) 100%
+    );
+    color: #f4f7fb;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.35;
+    box-shadow:
+        0 12px 30px rgba(10, 16, 26, 0.24),
+        0 1px 0 rgba(255, 255, 255, 0.08) inset;
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    overflow: hidden;
+    pointer-events: auto;
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.985);
+    will-change: opacity, transform;
+    transition:
+        opacity var(--motion-dur-close) var(--motion-ease-close),
+        transform var(--motion-dur-close) var(--motion-ease-close);
+}
+
+[data-theme="dark"] .undo-snackbar {
+    border-color: rgba(255, 255, 255, 0.12);
+    background: linear-gradient(
+        100deg,
+        color-mix(in srgb, #1f2833 90%, var(--primary-color) 10%) 0%,
+        color-mix(in srgb, #232b38 94%, var(--primary-color) 6%) 100%
+    );
+    box-shadow:
+        0 14px 36px rgba(0, 0, 0, 0.48),
+        0 1px 0 rgba(255, 255, 255, 0.09) inset;
+}
+
+.undo-snackbar.is-visible {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition:
+        opacity var(--motion-dur-open) var(--motion-ease-open),
+        transform var(--motion-dur-open) var(--motion-ease-open);
+}
+
+.undo-snackbar.is-leaving {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.985);
+    pointer-events: none;
+}
+
+.undo-snackbar-icon {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: color-mix(in srgb, var(--primary-color) 42%, #b7f5d8 58%);
+    opacity: 0.92;
+}
+
+.undo-snackbar-text {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    letter-spacing: 0.01em;
+}
+
+.undo-snackbar-action {
+    flex: 0 0 auto;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-right: -4px;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: color-mix(in srgb, var(--primary-color) 38%, #a7f3d0 62%);
+    background: transparent;
+    cursor: pointer;
+    transition: background-color 140ms ease, transform var(--motion-dur-micro) var(--motion-ease-press), opacity 140ms ease;
+}
+
+.undo-snackbar-action:hover {
+    background: rgba(255, 255, 255, 0.09);
+}
+
+.undo-snackbar-action:active {
+    transform: scale(0.94);
+    background: rgba(255, 255, 255, 0.14);
+}
+
+.undo-snackbar-progress-track {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2.5px;
+    background: rgba(255, 255, 255, 0.08);
+    pointer-events: none;
+}
+
+.undo-snackbar-progress {
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--primary-color) 55%, #6ee7b7 45%) 0%,
+        color-mix(in srgb, var(--primary-color) 35%, #fde68a 65%) 100%
+    );
+    transform-origin: left center;
+}
+
+@media (max-width: 720px) {
+    .undo-snackbar-host {
+        bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+        width: calc(100vw - 24px);
+    }
+
+    .undo-snackbar {
+        min-height: 50px;
+        border-radius: 15px;
+        padding: 0 16px 2px 16px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .undo-snackbar,
+    .undo-snackbar.is-visible,
+    .undo-snackbar.is-leaving {
+        transition-duration: 0.01ms;
+    }
+}
+
+/* Native scroll anchoring for smooth delete/restore without viewport jump */
+#directory-tree,
+.today-drafts-writing-area,
+.thoughts-scroll-viewport {
+    overflow-anchor: auto;
 }
 
 .toast.info .toast-icon {

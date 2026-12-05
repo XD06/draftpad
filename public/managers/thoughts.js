@@ -53,6 +53,7 @@ import { getThoughtSwipeState } from './thought-swipe.js';
 import { ensureSelectionMenuSprite } from './selection-menu-icons.js';
 import { applyThoughtTextStyle, escapeHtml as escapeThoughtHtml, formatThoughtText } from './thought-text-formatting.js';
 import { buildQuickAddCreateOutboxItem, createLocalPendingThought, markCreatedThoughtPending } from './thought-quick-add.js';
+import { animateIn, animateOut, batchDelay, captureSiblingTops, prefersReducedMotion } from './list-delete-motion.js';
 import { buildTimeMarker, buildUpdatedTimeMarker, deleteTimeMarker, handleTimeCommandKeydown, replaceTimeMarker } from './time-command.js';
 
 const THOUGHTS_CACHE_KEY = 'dumbpad_thoughts_cache_v1';
@@ -1609,6 +1610,9 @@ export class ThoughtsManager {
                 }
             }
         } else if (action === 'delete') {
+            if (this._restoringThoughtIds?.has(payload.id) || this.exitingThoughts?.has(payload.id)) {
+                return;
+            }
             if (payload.id === this.inspectedThoughtId) {
                 this.closeDesktopInspector({ preserveSidebar: true });
             }
@@ -1881,33 +1885,222 @@ export class ThoughtsManager {
 
     async confirmAndDeleteThought(id, { skipConfirm = false } = {}) {
         if (!this.pendingDeletes) this.pendingDeletes = new Set();
+        if (!this.exitingThoughts) this.exitingThoughts = new Map();
+        if (!this._restoringThoughtIds) this._restoringThoughtIds = new Set();
         if (this.pendingDeletes.has(id)) return;
-        
+
+        const targetThought = this.thoughts.find(t => t.id === id);
+        if (!targetThought) return;
         this.pendingDeletes.add(id);
 
-        const confirmed = skipConfirm ? true : await this.app.confirmationManager.show('确定将这条 Thought 移入垃圾桶吗？');
-        
-        if (!confirmed) {
-            this.pendingDeletes.delete(id);
-            return;
-        }
+        const thoughtSnapshot = this.outbox?.cloneThought
+            ? this.outbox.cloneThought(targetThought)
+            : { ...targetThought };
+        const card = this.timeline?.querySelector(`.thought-card[data-id="${CSS.escape(String(id))}"]`) || null;
 
-        // Optimistic delete: Remove from local array immediately
+        // 业务状态与回收站计数立即提交，不弹拦截式确认框，也不等待退出动画
         if (id === this.inspectedThoughtId) {
             this.closeDesktopInspector({ preserveSidebar: true });
         }
         this.forgetRevealedThought(id);
         this.thoughts = this.thoughts.filter(t => t.id !== id);
-        this.patchRenderedThought();
+        this.renderTagFilters?.();
+        if (this.isDesktopInlineComposerActive?.()) {
+            this.renderQuickAddTags?.();
+        }
+        this.emitThoughtsWorkbenchSummary?.(this.getFilteredThoughts().length);
+        this.app?.adjustTrashCount?.(1);
 
+        const entry = {
+            thought: thoughtSnapshot,
+            ctl: null,
+            cardEl: card,
+            trashId: null,
+            offlineQueued: false,
+            deletePromise: null
+        };
+
+        // 立即启动后端移入垃圾桶请求，保证 Undo 时可通过 deletePromise 串行恢复无竞态
+        entry.deletePromise = (async () => {
+            try {
+                const res = await this.apiClient.delete(id);
+                entry.trashId = res?.trashItem?.trashId || null;
+                if (!this.app?.undoSnackbar) {
+                    this.notifyThoughtAction('已移入垃圾桶');
+                }
+            } catch (err) {
+                console.error('Failed to delete thought:', err);
+                entry.offlineQueued = true;
+                this.handleOutboxResult(this.outbox.enqueueDeleteThought(id));
+            } finally {
+                this.pendingDeletes.delete(id);
+            }
+        })();
+
+        // Snackbar 在数据提交瞬间弹出，不等动画结束
+        if (this.app?.undoSnackbar) {
+            void this.app.undoSnackbar.show({
+                scope: 'thoughts',
+                item: entry,
+                formatMessage: (count, latest) => {
+                    if (count > 1) return `已删除 ${count} 条 Thought`;
+                    const raw = String(latest?.thought?.text || '').replace(/\s+/g, ' ').trim();
+                    const snippet = raw.length > 12 ? `${raw.slice(0, 12)}…` : raw;
+                    return snippet ? `已删除「${snippet}」` : '已移入垃圾桶';
+                },
+                onUndo: (entries) => this.restoreDeletedThoughts(entries)
+            });
+        }
+
+        // 视图层保留 ghost 节点并播模块 C 退出动画；finished 后才卸载 ghost（绝不调用 render()）
+        if (card && typeof card.animate === 'function' && !prefersReducedMotion()) {
+            const staggerIndex = this.exitingThoughts.size;
+            const ctl = animateOut(card, {
+                delay: batchDelay(staggerIndex),
+                listContainer: this.timeline,
+                rowSelector: '.thought-card'
+            });
+            entry.ctl = ctl;
+            this.exitingThoughts.set(id, entry);
+            ctl.finished.then(({ cancelled } = {}) => {
+                if (cancelled) return;
+                const current = this.exitingThoughts.get(id);
+                if (!current || current.ctl !== ctl) return;
+                this.exitingThoughts.delete(id);
+                if (card.isConnected) card.remove();
+                if (this.thoughts.length === 0 && this.exitingThoughts.size === 0) {
+                    this.patchRenderedThought();
+                } else {
+                    const filtered = this.getFilteredThoughts();
+                    this._lastFilteredIds = filtered.map(t => t.id);
+                    this._renderedCount = this.timeline
+                        ? this.timeline.querySelectorAll('.thought-card:not([data-exiting="true"])').length
+                        : 0;
+                    this.updateThoughtLoadMoreControl?.(filtered.length);
+                }
+            });
+        } else {
+            this.patchRenderedThought();
+        }
+        await entry.deletePromise;
+    }
+
+    async restoreDeletedThoughts(entries = []) {
+        const list = (Array.isArray(entries) ? entries : [entries]).filter(Boolean);
+        if (list.length === 0) return;
+        if (!this.exitingThoughts) this.exitingThoughts = new Map();
+        if (!this._restoringThoughtIds) this._restoringThoughtIds = new Set();
+
+        const midExitMap = new Map();
+        const freshIds = [];
+
+        for (const entry of list) {
+            const thought = entry?.thought;
+            if (!thought?.id) continue;
+            const id = thought.id;
+            this._restoringThoughtIds.add(id);
+            this.app?.adjustTrashCount?.(-1);
+
+            const pending = this.exitingThoughts.get(id);
+            if (pending) {
+                const fromState = pending.ctl?.captureVisualState?.() || null;
+                pending.ctl?.cancel?.();
+                this.exitingThoughts.delete(id);
+                if (pending.cardEl) {
+                    pending.cardEl.classList.remove('swipe-ready', 'swipe-deleting');
+                    pending.cardEl.style.removeProperty('--swipe-x');
+                    pending.cardEl.style.removeProperty('--swipe-action-opacity');
+                }
+                midExitMap.set(id, { cardEl: pending.cardEl, fromState });
+            } else {
+                freshIds.push(id);
+            }
+
+            if (!this.thoughts.some(t => t.id === id)) {
+                this.thoughts.push(thought);
+            }
+        }
+
+        const beforeTops = freshIds.length > 0
+            ? captureSiblingTops(this.timeline, '.thought-card')
+            : null;
+
+        if (freshIds.length > 0) {
+            for (const id of freshIds) {
+                this.patchRenderedThought(id);
+            }
+        } else {
+            this.renderTagFilters?.();
+            if (this.isDesktopInlineComposerActive?.()) {
+                this.renderQuickAddTags?.();
+            }
+            const filtered = this.getFilteredThoughts();
+            this._lastFilteredIds = filtered.map(t => t.id);
+            this.emitThoughtsWorkbenchSummary?.(filtered.length);
+        }
+
+        const scrollContainer = this.timeline?.closest?.('.thoughts-scroll-viewport') || null;
+        list.forEach((entry, idx) => {
+            const id = entry?.thought?.id;
+            if (!id) return;
+            const mid = midExitMap.get(id);
+            const cardEl = (mid?.cardEl?.isConnected ? mid.cardEl : null)
+                || this.getThoughtCardEl?.(id)
+                || this.timeline?.querySelector(`.thought-card[data-id="${CSS.escape(String(id))}"]`);
+            if (!cardEl) return;
+            animateIn(cardEl, {
+                delay: batchDelay(idx),
+                fromState: mid?.fromState || null,
+                beforeSiblingTops: mid ? null : beforeTops,
+                listContainer: this.timeline,
+                rowSelector: '.thought-card',
+                scrollContainer
+            });
+        });
+
+        // 服务端无竞态恢复：等 DELETE 落盘后直接从垃圾桶原样还原（保留关联关系与元数据）
         try {
-            await this.apiClient.delete(id);
-            this.notifyThoughtAction('已移入垃圾桶');
+            await Promise.all(list.map(async (entry) => {
+                const id = entry?.thought?.id;
+                if (!id) return;
+                if (entry.deletePromise) {
+                    await entry.deletePromise.catch(() => {});
+                }
+                if (entry.offlineQueued) {
+                    this.outbox?.cancelPendingDelete?.(id);
+                    return;
+                }
+                if (entry.trashId && typeof this.app?.restoreTrashItemSilently === 'function') {
+                    const result = await this.app.restoreTrashItemSilently(entry.trashId);
+                    const restoredThought = result?.restored?.item;
+                    if (restoredThought?.id) {
+                        const idx = this.thoughts.findIndex(t => t.id === restoredThought.id);
+                        if (idx >= 0) this.thoughts[idx] = restoredThought;
+                    }
+                    return;
+                }
+                // 降级兜底（如无 trashId）：用原文本重建
+                const created = await this.apiClient.create({
+                    text: entry.thought.text || '',
+                    subItems: entry.thought.subItems || [],
+                    tags: entry.thought.tags || [],
+                    completed: entry.thought.completed === true
+                });
+                if (created?.id) {
+                    const idx = this.thoughts.findIndex(t => t.id === id);
+                    if (idx >= 0) this.thoughts[idx] = created;
+                    this.patchRenderedThought(created.id, { replaceId: id });
+                }
+            }));
         } catch (err) {
-            console.error('Failed to delete thought:', err);
-            this.handleOutboxResult(this.outbox.enqueueDeleteThought(id));
+            console.error('Failed to restore thought on undo:', err);
+            this.app?.toaster?.show?.('撤销恢复失败，可在设置垃圾桶中手动恢复', 'error', false, 2800);
         } finally {
-            this.pendingDeletes.delete(id);
+            setTimeout(() => {
+                list.forEach(entry => {
+                    if (entry?.thought?.id) this._restoringThoughtIds.delete(entry.thought.id);
+                });
+            }, 1500);
         }
     }
 
@@ -2475,7 +2668,7 @@ export class ThoughtsManager {
         });
 
         cardsById.forEach((card, id) => {
-            if (!visibleIds.has(id)) card.remove();
+            if (!visibleIds.has(id) && !this.exitingThoughts?.has(id)) card.remove();
         });
 
         const control = this.timeline.querySelector('.thoughts-load-more');
@@ -3951,22 +4144,13 @@ export class ThoughtsManager {
                 return;
             }
 
-            card.classList.add('swipe-ready');
-            card.style.setProperty('--swipe-x', `${threshold}px`);
-            card.style.setProperty('--swipe-action-opacity', '1');
-            swipeAction?.style.setProperty('--swipe-x', `${threshold}px`);
-            swipeAction?.style.setProperty('--swipe-action-opacity', '1');
-            const confirmed = await this.app.confirmationManager.show('确认移入垃圾桶吗？');
-            if (!confirmed) {
-                resetSwipe();
-                return;
-            }
-
+            // 取消阻塞式确认弹窗：左滑达到阈值直接松手触发乐观删除 + 撤销 Snackbar + 退出动画
+            card.classList.remove('swipe-ready', 'swipe-deleting');
             card.style.removeProperty('transform');
             card.style.removeProperty('--swipe-x');
+            card.style.removeProperty('--swipe-action-opacity');
             swipeAction?.style.removeProperty('--swipe-x');
-            card.classList.add('swipe-deleting');
-            await new Promise(resolve => setTimeout(resolve, 220));
+            swipeAction?.style.removeProperty('--swipe-action-opacity');
             await this.confirmAndDeleteThought(thought.id, { skipConfirm: true });
         };
 
