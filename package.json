@@ -149,6 +149,8 @@
     "test:pwa-cache": "node test/test_pwa_cache_regression.js",
     "test:cold-start": "node test/test_rendered_snapshot_and_versioning.js",
     "test:cold-start-browser": "node test/browser/pwa-cold-start.js",
+    "test:long-article-perf": "node test/test_long_article_render_perf.js",
+    "test:long-article-perf-browser": "node test/browser/long-article-perf.js",
     "test:workspace-contract": "node test/test_workspace_pipeline_contract.js",
     "test:workspace-lifecycle-browser": "node test/browser/workspace-lifecycle-sync.js",
     "test:undo-snackbar": "node test/test_undo_snackbar_and_list_motion.js",

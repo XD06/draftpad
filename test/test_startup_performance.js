@@ -35,8 +35,15 @@ assert(app.includes("renderCachedNotepad(notepadId, cachedBeforeFetch.content ||
 assert(app.includes('let activeNotepadLoaded = false;'), 'same-note suppression must distinguish an initial selection from an already loaded note');
 assert(app.includes('activeNotepadLoaded && !query'), 'repeated clicks on the active directory item should avoid reloading the editor');
 assert(
-    /requestAnimationFrame\(\(\) => \{\r?\n\s+if \(token === selectionToken && currentNotepadId === selectedNotepad\.id\) updateToC\(\);/.test(app),
-    'table-of-contents work should yield one frame after a note switch'
+    app.includes('const schedulePostLoadWork = () => {') &&
+        app.includes('requestAnimationFrame(schedulePostLoadWork);'),
+    'table-of-contents work should still be deferred to a frame after a note switch'
+);
+assert(
+    /if \(token !== selectionToken \|\| currentNotepadId !== selectedNotepad\.id\) return;/.test(app) &&
+        /if \(isArticleTocVisible\(\)\) \{\r?\n\s+updateToC\(\);/.test(app) &&
+        /tocDirtyWhileHidden = true;\r?\n\s+scheduleIdleTask\(\(\) => \{/.test(app),
+    'note switch should update TOC only when visible and otherwise defer it to an idle task'
 );
 assert(
     indexHtml.includes('rel="modulepreload" href="managers/tiptap-runtime.js"') &&
