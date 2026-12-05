@@ -391,7 +391,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function updateBootEditorOverflow() {
         if (!bootEditor) return;
-        if (bootEditor.scrollHeight > bootEditor.clientHeight) {
+        if (bootEditor.value.length > 4000 || bootEditor.scrollHeight > bootEditor.clientHeight) {
             bootEditor.dataset.overflowing = 'true';
         } else {
             delete bootEditor.dataset.overflowing;
@@ -447,6 +447,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (bootPreviewContent) {
             bootPreviewContent.className = 'boot-preview-content';
             bootPreviewContent.innerHTML = '';
+            delete bootPreviewContent.dataset.bootBlockOffset;
         }
         delete bootPreview.dataset.prehydratedNotepadId;
         delete bootPreview.dataset.prehydratedSig;
@@ -484,6 +485,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         bootPreview.hidden = false;
         bootPreview.dataset.prehydratedNotepadId = notepadId;
         bootPreview.dataset.prehydratedSig = snap.sig;
+        if (Number(snap.blockOffset) > 0) {
+            bootPreviewContent.dataset.bootBlockOffset = String(Number(snap.blockOffset));
+        } else {
+            delete bootPreviewContent.dataset.bootBlockOffset;
+        }
         bootPreviewActive = true;
         deactivateBootEditor();
         const savedCaret = loadCaretPositions()[notepadId];
@@ -510,6 +516,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function persistCurrentRenderedSnapshot() {
         if (!editorInstance || editorInstance.sourceMode) return false;
+        if (editorInstance.hasPendingHydration?.()) return false;
         if (!currentNotepadId || renderedEditorNotepadId !== currentNotepadId) return false;
         const root = editorInstance.editor?.view?.dom;
         if (!root) return false;
@@ -517,7 +524,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         const snapshotSource = typeof renderedEditorContent === 'string'
             ? renderedEditorContent
             : editor.value;
-        return saveRenderedSnapshot(currentNotepadId, snapshotSource, root);
+        const scroller = isMobilePageScrollViewport()
+            ? (document.scrollingElement || document.documentElement)
+            : (editorInstance.scroller || null);
+        return saveRenderedSnapshot(currentNotepadId, snapshotSource, root, undefined, { scroller });
     }
 
     // Reveal the editing area, preferring the isomorphic rendered preview while
@@ -540,7 +550,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         deactivateBootPreview();
         if (hybridEditor) hybridEditor.style.display = 'block';
-        activateBootEditor();
+        const hasLocalContentFallback = Boolean(
+            getCachedNote(currentNotepadId)
+            || pendingEditorValue
+            || bootEditor?.value
+        );
+        if (hasLocalContentFallback) {
+            activateBootEditor();
+        } else {
+            deactivateBootEditor();
+            void ensureEditor().catch(() => {});
+        }
         readingProgressController?.scheduleSync();
     }
 
@@ -913,7 +933,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             || (editorMainEl && editorMainEl.style.display === 'none')) {
             return;
         }
-        if (editorInstance) {
+        if (editorInstance && !bootPreviewActive) {
             if (editorInstance.isRestoringScroll?.()) return;
             saveEditorCaretForNotepad(notepadId, editorInstance.getPersistentCaretSnapshot?.());
             return;
@@ -952,10 +972,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         const snapshot = loadCaretPositions()[notepadId];
         if (!snapshot) {
             pendingCaretRestoreNotepadId = null;
-            resetActiveEditorScroll();
+            if (!bootPreviewActive) resetActiveEditorScroll();
             return false;
         }
-        if (!editorInstance) {
+        if (!editorInstance || bootPreviewActive) {
             pendingCaretRestoreNotepadId = notepadId;
             return false;
         }
@@ -2488,9 +2508,29 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     async function fetchNoteData(notepadId, { silent = false } = {}) {
-        const response = await fetchWithPin('/api/notes/' + encodeURIComponent(notepadId), {
-            cache: 'no-store'
-        }, { silent });
+        let response = null;
+        const earlyFetches = typeof window !== 'undefined' ? window.__dumbpadBootFetches : null;
+        if (earlyFetches) earlyFetches.initialNoteConsumed = true;
+        const earlyNote = earlyFetches?.initialNote;
+        if (earlyNote) {
+            delete earlyFetches.initialNote;
+            if (earlyNote.id === notepadId) {
+                const pre = await earlyNote.promise;
+                if (pre && pre.status === 401) {
+                    const redirect = encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
+                    window.location.href = '/login?redirect=' + redirect;
+                    throw new Error('HTTP 401');
+                }
+                if (pre && pre.ok) response = pre;
+            } else {
+                earlyNote.promise?.then?.(res => res?.body?.cancel?.().catch(() => {})).catch(() => {});
+            }
+        }
+        if (!response) {
+            response = await fetchWithPin('/api/notes/' + encodeURIComponent(notepadId), {
+                cache: 'no-store'
+            }, { silent });
+        }
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
         confirmRemoteNoteVersion(notepadId, data?.version);
@@ -2910,6 +2950,15 @@ document.addEventListener('DOMContentLoaded', async () => {
                     && Number.isFinite(listedVersion) && Number.isFinite(freshCachedVersion)
                     && !(Number.isFinite(knownRemoteVersion) && knownRemoteVersion > freshCachedVersion)
                     && listedVersion === freshCachedVersion) {
+                    const earlyFetches = typeof window !== 'undefined' ? window.__dumbpadBootFetches : null;
+                    if (earlyFetches) {
+                        earlyFetches.initialNoteConsumed = true;
+                        if (earlyFetches.initialNote) {
+                            const unusedNote = earlyFetches.initialNote;
+                            delete earlyFetches.initialNote;
+                            unusedNote.promise?.then?.(res => res?.body?.cancel?.().catch(() => {})).catch(() => {});
+                        }
+                    }
                     await ensureEditor();
                     setStartupSyncStatus('synced', '已同步');
                     return true;
@@ -3459,9 +3508,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         // synced anchor ids; re-apply them from the last generated TOC and
         // fall back to positional matching (rendered headings and TOC entries
         // derive from the same ATX sequence) so scroll tracking survives.
-        const headingEls = Array.from(root.querySelectorAll('h1, h2, h3, h4, h5, h6'));
-        if (headingItems.some(item => !root.querySelector(`#${CSS.escape(item.dataset.headingId)}`))) {
-            editorInstance?.syncRenderedHeadingIds(lastGeneratedToc);
+        const allHeadingTargetsCached = headingItems.length > 0
+            && headingItems.every(item => item.__tocTarget && item.__tocTarget.isConnected);
+        let headingEls = null;
+        if (!allHeadingTargetsCached) {
+            if (headingItems.some(item => !root.querySelector(`#${CSS.escape(item.dataset.headingId)}`))) {
+                editorInstance?.syncRenderedHeadingIds(lastGeneratedToc);
+            }
+            headingEls = Array.from(root.querySelectorAll('h1, h2, h3, h4, h5, h6'));
         }
 
         const isPageScroll = isMobilePageScrollViewport()
@@ -3490,7 +3544,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             let heading = item.__tocTarget;
             if (!heading || !heading.isConnected) {
                 heading = root.querySelector(`#${CSS.escape(item.dataset.headingId)}`)
-                    || headingEls[headingOrdinal]
+                    || (headingEls && headingEls[headingOrdinal])
                     || null;
                 item.__tocTarget = heading;
             }
@@ -3796,12 +3850,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                     : null;
                 window.__dumbpadBootTap = null;
 
-                // 同构原子交接（零 await）：先恢复 #hybrid-editor 并同步卸载 #boot-preview，
-                // 避免双层同时占流或 .tiptap 查询撞到占位节点。
-                if (hybridEditorEl) hybridEditorEl.style.display = 'block';
-                if (previewWasActive) deactivateBootPreview();
+                // 非预渲染预览路径立即显示 #hybrid-editor；若 #boot-preview 激活，则保留它
+                // 覆盖视图直至 Tiptap 分块水合完并在同一布局帧里原子卸载，消除中间态重排。
+                if (!previewWasActive && hybridEditorEl) hybridEditorEl.style.display = 'block';
 
-                editorInstance = new HybridMarkdownEditor(hybridEditorEl, {
+                const createdEditor = new HybridMarkdownEditor(hybridEditorEl, {
                     performanceMonitor: editorPerformanceMonitor.enabled ? editorPerformanceMonitor : null,
                     onCaretChange: snapshot => {
                         if (activeNotepadLoaded && !editorInstance?.isRestoringScroll?.()) {
@@ -3831,12 +3884,20 @@ document.addEventListener('DOMContentLoaded', async () => {
                         // only wasted bandwidth without providing live preview.
                     }
                 });
-                editorInstance.setAssetMaxFileBytes(runtimeConfig.assetMaxFileBytes);
+                createdEditor.setAssetMaxFileBytes(runtimeConfig.assetMaxFileBytes);
                 // Seamless handoff from the instant boot editor: capture the latest
                 // keystrokes and caret before swapping so nothing typed is lost.
                 const bootWasActive = bootEditorActive;
                 const bootHadFocus = bootWasActive && bootEditor && document.activeElement === bootEditor;
                 const bootCaret = bootHadFocus ? bootEditor.selectionStart : null;
+                const initialPendingLen = Math.max(
+                    String(pendingEditorValue || '').length,
+                    bootWasActive && bootEditor ? String(bootEditor.value || '').length : 0
+                );
+                if (initialPendingLen > 8000) {
+                    await new Promise((resolve) => setTimeout(resolve, 0));
+                }
+                editorInstance = createdEditor;
                 if (bootWasActive && bootEditor && bootEditor.value !== pendingEditorValue) {
                     pendingEditorValue = bootEditor.value;
                 }
@@ -3847,27 +3908,107 @@ document.addEventListener('DOMContentLoaded', async () => {
                     renderedEditorContent = pendingEditorValue;
                 }
                 editorInstance.setReadingMode(isReadingMode);
-                if (previewWasActive && livePreviewScrollTop !== null && !bootTap) {
-                    updateSavedScrollTop(currentNotepadId, livePreviewScrollTop, livePreviewAnchor);
-                }
-                if (bootTap && !isReadingMode && storageManager.load(SOURCE_MODE_KEY) !== true) {
-                    pendingCaretRestoreNotepadId = null;
-                    const view = editorInstance.editor?.view;
-                    const hit = view?.posAtCoords?.({ left: bootTap.clientX, top: bootTap.clientY });
-                    if (hit && Number.isFinite(hit.pos)) {
-                        editorInstance.editor?.commands?.setTextSelection?.(hit.pos);
+
+                let previewHandedOff = !previewWasActive;
+                const finishPreviewHandoff = () => {
+                    if (previewHandedOff) return;
+                    if (editorInstance?.hasPendingHydration?.()) {
+                        editorInstance.whenHydrated().then(finishPreviewHandoff, finishPreviewHandoff);
+                        return;
                     }
-                    editorInstance.focus({ preventScroll: true });
+                    previewHandedOff = true;
+                    const finalScroller = isMobileViewport
+                        ? (document.scrollingElement || document.documentElement)
+                        : bootPreviewScroller;
+                    const finalScrollTop = finalScroller ? (finalScroller.scrollTop || 0) : livePreviewScrollTop;
+                    const finalAnchor = (finalScroller && bootPreviewContent)
+                        ? captureScrollAnchor(bootPreviewContent, finalScroller)
+                        : livePreviewAnchor;
+                    const hasWindowOffset = Number(bootPreviewContent?.dataset?.bootBlockOffset || 0) > 0;
+                    const latestTap = (window.__dumbpadBootTap?.notepadId === currentNotepadId)
+                        ? window.__dumbpadBootTap
+                        : bootTap;
+                    window.__dumbpadBootTap = null;
+                    if (latestTap) {
+                        editorInstance.flushPendingHydration?.();
+                    }
+                    const savedBefore = currentNotepadId ? loadCaretPositions()[currentNotepadId] : null;
+                    // 同构原子交接（零 await）：恢复 #hybrid-editor 并同步卸载 #boot-preview
+                    if (hybridEditorEl) hybridEditorEl.style.display = 'block';
+                    if (isMobileViewport) {
+                        const targetBlockIdx = Math.max(
+                            Number(savedBefore?.anchor?.blockIndex) || 0,
+                            Number(finalAnchor?.blockIndex) || 0
+                        ) + 8;
+                        editorInstance.syncTableStackUpToBlock?.(targetBlockIdx);
+                    }
+                    deactivateBootPreview();
+                    editorInstance.setReadingMode(isReadingMode);
+                    restoreSourceModeIfRequested();
+                    const userScrolledPreview = finalScrollTop !== null && (
+                        !savedBefore?.anchor
+                        || Math.abs(finalScrollTop - Number(savedBefore.scrollTop || 0)) > 2
+                    );
+                    if (latestTap && !isReadingMode && !editorInstance.sourceMode) {
+                        pendingCaretRestoreNotepadId = null;
+                        // 先对齐到预览交接前滚动位置，再命中坐标并用无 scrollIntoView 事务落位光标，避免触发视口跳变
+                        if (finalScrollTop !== null) {
+                            if (isMobileViewport) window.scrollTo(0, finalScrollTop);
+                            else if (editorInstance.scroller) editorInstance.scroller.scrollTop = finalScrollTop;
+                        }
+                        const view = editorInstance.editor?.view;
+                        editorInstance.focus({ preventScroll: true });
+                        const hit = view?.posAtCoords?.({ left: latestTap.clientX, top: latestTap.clientY });
+                        const TextSelection = window.DumbPadTiptap?.PM?.state?.TextSelection;
+                        if (hit && Number.isFinite(hit.pos) && view && TextSelection) {
+                            const maxPos = view.state.doc.content.size;
+                            const clampedPos = Math.max(0, Math.min(maxPos, hit.pos));
+                            const selection = TextSelection.near(view.state.doc.resolve(clampedPos), 1);
+                            if (selection) {
+                                view.dispatch(view.state.tr.setSelection(selection).setMeta('addToHistory', false));
+                            }
+                        } else if (hit && Number.isFinite(hit.pos)) {
+                            editorInstance.editor?.commands?.setTextSelection?.(hit.pos);
+                        }
+                        if (finalScrollTop !== null) {
+                            if (isMobileViewport) window.scrollTo(0, finalScrollTop);
+                            else if (editorInstance.scroller) editorInstance.scroller.scrollTop = finalScrollTop;
+                        }
+                    } else {
+                        if (userScrolledPreview) {
+                            updateSavedScrollTop(currentNotepadId, finalScrollTop, finalAnchor);
+                        }
+                        if (pendingCaretRestoreNotepadId) {
+                            restoreEditorCaretForNotepad(pendingCaretRestoreNotepadId);
+                        }
+                        if (!editorInstance.sourceMode && finalScrollTop !== null && !hasWindowOffset) {
+                            if (isMobileViewport) {
+                                window.scrollTo(0, finalScrollTop);
+                            } else if (editorInstance.scroller) {
+                                editorInstance.scroller.scrollTop = finalScrollTop;
+                            }
+                        }
+                    }
+                };
+
+                if (previewWasActive) {
+                    if (!editorInstance.hasPendingHydration?.()) {
+                        finishPreviewHandoff();
+                    } else {
+                        Promise.all([
+                            editorInstance.whenReady(),
+                            editorInstance.whenHydrated(),
+                        ]).then(finishPreviewHandoff, finishPreviewHandoff);
+                        const safetyMs = document.hidden ? 900 : 8000;
+                        setTimeout(() => {
+                            editorInstance?.flushPendingHydration?.();
+                            finishPreviewHandoff();
+                        }, safetyMs);
+                    }
                 } else if (pendingCaretRestoreNotepadId) {
                     restoreEditorCaretForNotepad(pendingCaretRestoreNotepadId);
                 }
-                if (previewWasActive && livePreviewScrollTop !== null) {
-                    if (isMobileViewport) {
-                        window.scrollTo(0, livePreviewScrollTop);
-                    } else if (editorInstance.scroller) {
-                        editorInstance.scroller.scrollTop = livePreviewScrollTop;
-                    }
-                }
+
                 if (bootWasActive) {
                     // The opaque boot textarea covers the rich editor while it mounts.
                     // Vditor renders its content asynchronously (in its `after` hook), so
@@ -3907,22 +4048,30 @@ document.addEventListener('DOMContentLoaded', async () => {
                 // after notepad selection can run before Vditor finishes mounting.
                 // 取证记录器与源码模式恢复必须早于后续收尾、在正文就绪后执行，且不用 .catch 吞错。
                 editorInstance.whenReady().then(() => {
-                    if (currentNotepadId) {
-                        if (isArticleTocVisible()) updateToC();
-                        else tocDirtyWhileHidden = true;
-                    }
                     installCaretTraceIfEnabled(editorInstance);
-                    restoreSourceModeIfRequested();
-                    if (previewWasActive && !editorInstance.sourceMode && livePreviewScrollTop !== null && !bootTap) {
-                        if (isMobileViewport) {
-                            window.scrollTo(0, livePreviewScrollTop);
-                        } else if (editorInstance.scroller) {
-                            editorInstance.scroller.scrollTop = livePreviewScrollTop;
-                        }
+                    if (!previewWasActive) {
+                        restoreSourceModeIfRequested();
                     }
-                    scheduleIdleTask(() => {
-                        persistCurrentRenderedSnapshot();
-                    });
+                    const afterHydrate = () => {
+                        if (currentNotepadId) {
+                            if (isArticleTocVisible()) {
+                                updateToC();
+                            } else {
+                                tocDirtyWhileHidden = true;
+                                scheduleIdleTask(() => {
+                                    if (currentNotepadId && tocDirtyWhileHidden) updateToC();
+                                });
+                            }
+                        }
+                        scheduleIdleTask(() => {
+                            persistCurrentRenderedSnapshot();
+                        });
+                    };
+                    if (editorInstance.hasPendingHydration?.()) {
+                        editorInstance.whenHydrated().then(afterHydrate, afterHydrate);
+                    } else {
+                        afterHydrate();
+                    }
                 }, () => {});
                 return editorInstance;
             })().catch(error => {
@@ -4553,7 +4702,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const decision = noteSyncController.canSyncDirtyNote({
             notepadId: isValidNotepadId(currentNotepadId) ? currentNotepadId : '',
             cachedNote,
-            editorContent: editor.value,
+            editorContent: cachedNote?.dirty ? editor.value : pendingEditorValue,
             isOnline: navigator.onLine,
             notepadExists: !!findNotepadByIdOrName(currentNotepads, currentNotepadId),
             conflictIds: dirtyConflictNotepadIds
@@ -5769,9 +5918,29 @@ document.addEventListener('DOMContentLoaded', async () => {
         void reconcileCurrentNote('selection');
         restoreEditorCaretForNotepad(currentNotepadId);
 
-        requestAnimationFrame(() => {
-            if (token === selectionToken && currentNotepadId === selectedNotepad.id) updateToC();
-        });
+        const schedulePostLoadWork = () => {
+            if (token !== selectionToken || currentNotepadId !== selectedNotepad.id) return;
+            if (isArticleTocVisible()) {
+                updateToC();
+            } else {
+                tocDirtyWhileHidden = true;
+                scheduleIdleTask(() => {
+                    if (token === selectionToken && currentNotepadId === selectedNotepad.id && tocDirtyWhileHidden) {
+                        updateToC();
+                    }
+                });
+            }
+            scheduleIdleTask(() => {
+                if (token === selectionToken && currentNotepadId === selectedNotepad.id) {
+                    persistCurrentRenderedSnapshot();
+                }
+            });
+        };
+        if (editorInstance?.hasPendingHydration?.()) {
+            editorInstance.whenHydrated().then(schedulePostLoadWork, schedulePostLoadWork);
+        } else {
+            requestAnimationFrame(schedulePostLoadWork);
+        }
 
         applyCurrentNotepadTitle();
 

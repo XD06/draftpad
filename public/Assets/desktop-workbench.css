@@ -49,10 +49,23 @@
         display: none;
     }
 
+    html[data-desktop-workbench] .container > #thoughts-view,
+    html[data-desktop-workbench] .container > #today-drafts-view,
+    body.desktop-workbench-active .container > #thoughts-view,
+    body.desktop-workbench-active .container > #today-drafts-view {
+        display: none !important;
+    }
+
     html[data-desktop-workbench][data-initial-workspace="thoughts"] #sidebar-left .sidebar-tabs,
     html[data-desktop-workbench][data-initial-workspace="today"] #sidebar-left .sidebar-tabs,
     html[data-desktop-workbench][data-initial-workspace="thoughts"] #desktop-left-header-actions,
     html[data-desktop-workbench][data-initial-workspace="today"] #desktop-left-header-actions,
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #directory-search-row,
+    html[data-desktop-workbench][data-initial-workspace="today"] #directory-search-row,
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #directory-tree,
+    html[data-desktop-workbench][data-initial-workspace="today"] #directory-tree,
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #recent-files-panel,
+    html[data-desktop-workbench][data-initial-workspace="today"] #recent-files-panel,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-left .sidebar-tabs,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #desktop-left-header-actions,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #directory-search-row,
@@ -61,12 +74,26 @@
         display: none !important;
     }
 
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #sidebar-right .article-toc-heading,
+    html[data-desktop-workbench][data-initial-workspace="today"] #sidebar-right .article-toc-heading,
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #sidebar-right #article-toc-progress,
+    html[data-desktop-workbench][data-initial-workspace="today"] #sidebar-right #article-toc-progress,
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #sidebar-right #article-toc-list,
+    html[data-desktop-workbench][data-initial-workspace="today"] #sidebar-right #article-toc-list,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right .article-toc-heading,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right #article-toc-progress,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right #article-toc-list {
         display: none !important;
     }
 
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #desktop-topbar-doc-actions,
+    html[data-desktop-workbench][data-initial-workspace="today"] #desktop-topbar-doc-actions,
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #desktop-topbar-doc-actions .icon-button,
+    html[data-desktop-workbench][data-initial-workspace="today"] #desktop-topbar-doc-actions .icon-button,
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #desktop-topbar-doc-actions .floating-btn,
+    html[data-desktop-workbench][data-initial-workspace="today"] #desktop-topbar-doc-actions .floating-btn,
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #new-notepad-header,
+    html[data-desktop-workbench][data-initial-workspace="today"] #new-notepad-header,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #desktop-topbar-doc-actions,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #desktop-topbar-doc-actions .icon-button,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #desktop-topbar-doc-actions .floating-btn,
@@ -94,8 +121,8 @@
     }
 
     /* ── 极窄 44px 思源风工作区竖轨 ── */
-    html[data-desktop-workbench] #desktop-rail,
-    body.desktop-workbench-active #desktop-rail {
+    html[data-desktop-workbench] #desktop-rail:not([hidden]),
+    body.desktop-workbench-active #desktop-rail:not([hidden]) {
         flex: 0 0 44px;
         width: 44px;
         height: 100%;
@@ -342,8 +369,8 @@
         background: var(--textarea-bg) !important;
     }
 
-    html[data-desktop-workbench] #desktop-center-topbar,
-    body.desktop-workbench-active #desktop-center-topbar {
+    html[data-desktop-workbench] #desktop-center-topbar:not([hidden]),
+    body.desktop-workbench-active #desktop-center-topbar:not([hidden]) {
         height: 44px !important;
         min-height: 44px !important;
         flex: 0 0 44px !important;
@@ -1392,7 +1419,6 @@
         border-left: 0 !important;
         border-top: 0 !important;
         border-bottom: 0 !important;
-        transition: flex-basis 180ms cubic-bezier(0.22, 1, 0.36, 1), width 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
     }
 
     body.desktop-workbench-active .sidebar-right,
@@ -1404,6 +1430,10 @@
         border-right: 0 !important;
         border-top: 0 !important;
         border-bottom: 0 !important;
+    }
+
+    body.desktop-workbench-ready .sidebar-left,
+    body.desktop-workbench-ready .sidebar-right {
         transition: flex-basis 180ms cubic-bezier(0.22, 1, 0.36, 1), width 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
     }
 

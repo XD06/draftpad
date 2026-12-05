@@ -200,6 +200,13 @@ export class DesktopWorkbenchCoordinator {
         this.bindEvents();
         this.syncViewport(true);
         this.syncWorkspace(this.workspace);
+        if (this.win?.requestAnimationFrame) {
+            this.win.requestAnimationFrame(() => {
+                if (this.isActive()) this.refs.body?.classList.add('desktop-workbench-ready');
+            });
+        } else if (this.isActive()) {
+            this.refs.body?.classList.add('desktop-workbench-ready');
+        }
         return this;
     }
 
@@ -269,11 +276,16 @@ export class DesktopWorkbenchCoordinator {
         if (!el || !targetContainer) return;
 
         if (!this.slotAnchors.has(elementId)) {
-            const parent = el.parentNode;
-            if (!parent) return;
-            const anchor = this.doc.createComment(`workbench-slot:${elementId}`);
-            parent.insertBefore(anchor, el);
-            this.slotAnchors.set(elementId, { el, anchor });
+            const pre = this.win?.__dumbpadPrehydratedSlots?.[elementId];
+            if (pre && pre.el === el && pre.anchor?.parentNode) {
+                this.slotAnchors.set(elementId, { el, anchor: pre.anchor });
+            } else {
+                const parent = el.parentNode;
+                if (!parent) return;
+                const anchor = this.doc.createComment(`workbench-slot:${elementId}`);
+                parent.insertBefore(anchor, el);
+                this.slotAnchors.set(elementId, { el, anchor });
+            }
         }
 
         const beforeNode = insertBeforeId ? this.doc.getElementById(insertBeforeId) : null;
@@ -334,6 +346,9 @@ export class DesktopWorkbenchCoordinator {
         this.moveElementToSlot('thoughts-header-actions', this.refs.thoughtsLeftPanel);
         this.moveElementToSlot('quick-add-bar', this.refs.thoughtsComposerSlot);
 
+        if (this.win?.__dumbpadPrehydratedSlots) {
+            delete this.win.__dumbpadPrehydratedSlots;
+        }
         this.slotsMounted = true;
     }
 
@@ -361,7 +376,7 @@ export class DesktopWorkbenchCoordinator {
         if (!this.isActive()) {
             this.closeDrawers({ force: true });
             this.unmountDesktopSlots();
-            body.classList.remove('desktop-workbench-active', 'desktop-workbench-drawer', 'desktop-resizing');
+            body.classList.remove('desktop-workbench-active', 'desktop-workbench-drawer', 'desktop-workbench-ready', 'desktop-resizing');
             root.removeAttribute('data-desktop-workbench');
             root.removeAttribute('data-desktop-left-collapsed');
             root.removeAttribute('data-desktop-right-collapsed');
@@ -651,6 +666,7 @@ export class DesktopWorkbenchCoordinator {
     destroy() {
         for (const fn of this._cleanups) fn();
         this._cleanups = [];
+        this.refs?.body?.classList.remove('desktop-workbench-ready');
         this.unmountDesktopSlots();
         this.initialized = false;
     }

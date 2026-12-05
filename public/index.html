@@ -106,7 +106,87 @@
                     } else if (wsTarget === 'thoughts') {
                         earlyFetches.thoughts = fetch('/api/thoughts?status=all&sort=timeline&limit=30&light=1&format=page', { cache: 'no-store', credentials: 'same-origin' }).catch(function () { return null; });
                     } else {
+                        var fetchInitialNote = function (noteId) {
+                            return {
+                                id: noteId,
+                                promise: fetch('/api/notes/' + encodeURIComponent(noteId), { cache: 'no-store', credentials: 'same-origin' })
+                                    .then(function (r) {
+                                        if (!r) return null;
+                                        if (!r.ok) {
+                                            if (r.body && r.body.cancel) r.body.cancel().catch(function () {});
+                                            return { ok: false, status: r.status, json: function () { return Promise.resolve(null); } };
+                                        }
+                                        return r.json().then(function (d) {
+                                            return { ok: true, status: r.status, json: function () { return Promise.resolve(d); } };
+                                        }, function () { return null; });
+                                    })
+                                    .catch(function () { return null; })
+                            };
+                        };
                         earlyFetches.notepads = fetch('/api/notepads', { cache: 'no-store', credentials: 'same-origin' }).catch(function () { return null; });
+                        var sc = null;
+                        var resolvedTargetFromCache = false;
+                        try {
+                            var scRaw = localStorage.getItem('dumbpad_startup_cache_v1');
+                            sc = scRaw ? JSON.parse(scRaw) : null;
+                            if (sc && sc.version === 2 && Array.isArray(sc.notepads) && sc.notepads.length) {
+                                var qId = new URLSearchParams(window.location.search).get('id');
+                                var qLower = qId ? String(qId).toLowerCase() : '';
+                                var targetKey = qId || sc.currentNotepadId || sc.noteHistory || sc.notepads[0].id;
+                                var foundTarget = null;
+                                for (var idx = 0; idx < sc.notepads.length; idx += 1) {
+                                    var np = sc.notepads[idx];
+                                    if (!np || !np.id) continue;
+                                    if (qId) {
+                                        if (np.id === qId || (np.name && np.name.toLowerCase() === qLower)) {
+                                            foundTarget = np;
+                                            break;
+                                        }
+                                    } else if (np.id === targetKey) {
+                                        foundTarget = np;
+                                        break;
+                                    }
+                                }
+                                if (foundTarget && foundTarget.id) {
+                                    if (sc.notes && sc.notes[foundTarget.id]) {
+                                        resolvedTargetFromCache = true;
+                                    } else {
+                                        earlyFetches.initialNote = fetchInitialNote(foundTarget.id);
+                                    }
+                                }
+                            }
+                        } catch (_earlyNoteErr) {}
+                        if (!earlyFetches.initialNote && !resolvedTargetFromCache && earlyFetches.notepads) {
+                            earlyFetches.notepads.then(function (res) {
+                                if (!res || !res.ok || earlyFetches.initialNote || earlyFetches.initialNoteConsumed) return;
+                                return res.clone().json().then(function (data) {
+                                    if (!data || !Array.isArray(data.notepads_list) || !data.notepads_list.length || earlyFetches.initialNote || earlyFetches.initialNoteConsumed) return;
+                                    var qParam = new URLSearchParams(window.location.search).get('id');
+                                    var qParamLower = qParam ? String(qParam).toLowerCase() : '';
+                                    var cachedCurId = (sc && sc.version === 2) ? sc.currentNotepadId : null;
+                                    var pickKey = qParam || cachedCurId || data.note_history || data.notepads_list[0].id;
+                                    var picked = null;
+                                    for (var k = 0; k < data.notepads_list.length; k += 1) {
+                                        var item = data.notepads_list[k];
+                                        if (!item || !item.id) continue;
+                                        if (qParam) {
+                                            if (item.id === qParam || (item.name && item.name.toLowerCase() === qParamLower)) {
+                                                picked = item;
+                                                break;
+                                            }
+                                        } else if (item.id === pickKey) {
+                                            picked = item;
+                                            break;
+                                        }
+                                    }
+                                    if (!picked) picked = data.notepads_list[0];
+                                    var alreadyCached = Boolean(sc && sc.notes && picked && picked.id && sc.notes[picked.id]);
+                                    if (picked && picked.id && !alreadyCached) {
+                                        earlyFetches.initialNote = fetchInitialNote(picked.id);
+                                    }
+                                });
+                            }).catch(function () {});
+                        }
                     }
                     window.__dumbpadBootFetches = earlyFetches;
                 } catch (_earlyErr) {}
@@ -120,16 +200,32 @@
                     try {
                         desktopLayout = JSON.parse(localStorage.getItem('dumbpad_desktop_layout_v1') || '{}') || {};
                     } catch (_layoutErr) {}
-                    var lw = Math.min(420, Math.max(180, Number(desktopLayout.leftWidth) || 256));
-                    var rw = Math.min(420, Math.max(190, Number(desktopLayout.rightWidth) || 252));
+                    var lwNum = Number(desktopLayout.leftWidth);
+                    var rwNum = Number(desktopLayout.rightWidth);
+                    var lw = Number.isFinite(lwNum) ? Math.min(420, Math.max(180, Math.round(lwNum))) : 256;
+                    var rw = Number.isFinite(rwNum) ? Math.min(420, Math.max(190, Math.round(rwNum))) : 252;
                     var wsName = workspace || 'editor';
-                    var rightCollapsed = wsName === 'editor'
+                    var leftCol = Boolean(desktopLayout.leftCollapsed);
+                    var rightCol = wsName === 'editor'
                         ? (vw < 1140 ? true : Boolean(desktopLayout.rightCollapsed))
                         : true;
-                    document.documentElement.style.setProperty('--desktop-left-w', lw + 'px');
-                    document.documentElement.style.setProperty('--desktop-right-w', rw + 'px');
-                    document.documentElement.dataset.desktopLeftCollapsed = String(Boolean(desktopLayout.leftCollapsed));
-                    document.documentElement.dataset.desktopRightCollapsed = String(rightCollapsed);
+                    var effLw = leftCol ? 0 : lw;
+                    var effRw = rightCol ? 0 : rw;
+                    var avail = Math.max(380, vw - 44);
+                    var overflow = effLw + effRw + 380 - avail;
+                    if (overflow > 0) {
+                        if (!rightCol && effRw > 190) {
+                            effRw -= Math.min(overflow, effRw - 190);
+                        }
+                        var remOverflow = effLw + effRw + 380 - avail;
+                        if (remOverflow > 0 && !leftCol && effLw > 180) {
+                            effLw -= Math.min(remOverflow, effLw - 180);
+                        }
+                    }
+                    document.documentElement.style.setProperty('--desktop-left-w', (effLw || lw) + 'px');
+                    document.documentElement.style.setProperty('--desktop-right-w', (effRw || rw) + 'px');
+                    document.documentElement.dataset.desktopLeftCollapsed = String(leftCol);
+                    document.documentElement.dataset.desktopRightCollapsed = String(rightCol);
                 }
             }
         })();
@@ -658,6 +754,11 @@
                         bootPreview.hidden = false;
                         bootPreview.dataset.prehydratedNotepadId = selected.id;
                         bootPreview.dataset.prehydratedSig = expectedSig;
+                        if (Number(snapEntry && snapEntry.blockOffset) > 0) {
+                            bootPreviewContent.dataset.bootBlockOffset = String(Number(snapEntry.blockOffset));
+                        } else {
+                            delete bootPreviewContent.dataset.bootBlockOffset;
+                        }
                         if (savedScrollTop > 0) {
                             if (window.innerWidth <= 767) {
                                 document.documentElement.scrollTop = savedScrollTop;
@@ -687,12 +788,12 @@
                         bootEditor.value = note.content;
                         bootEditor.hidden = false;
                         bootEditor.dataset.prehydratedNotepadId = selected.id;
-                        if (bootEditor.scrollHeight > bootEditor.clientHeight) {
+                        if (note.content.length > 4000 || bootEditor.scrollHeight > bootEditor.clientHeight) {
                             bootEditor.dataset.overflowing = 'true';
                         }
                         bootEditor.addEventListener('input', function () {
                             bootEditor.dataset.prehydratedDirty = '1';
-                            if (bootEditor.scrollHeight > bootEditor.clientHeight) {
+                            if (bootEditor.value.length > 4000 || bootEditor.scrollHeight > bootEditor.clientHeight) {
                                 bootEditor.dataset.overflowing = 'true';
                             } else {
                                 delete bootEditor.dataset.overflowing;
@@ -2066,6 +2167,186 @@
             </svg>
         </button>
     </div>
+    <script>
+        // 0ms 首帧同步预水合桌面工作台插槽，消除刷新 Thoughts / 即时草稿时组件从原容器跳入三栏的闪屏。
+        (function () {
+            var tier = document.documentElement.dataset.desktopWorkbench;
+            if (!tier || !document.body) return;
+            try {
+                var ws = document.documentElement.dataset.initialWorkspace || 'editor';
+                var isEditor = ws === 'editor';
+                var isToday = ws === 'today';
+                var isThoughts = ws === 'thoughts';
+
+                document.body.classList.add('desktop-workbench-active');
+                document.body.classList.toggle('desktop-workbench-drawer', tier === 'tablet-drawer');
+                document.body.setAttribute('data-desktop-workspace', ws);
+                document.body.classList.toggle('thoughts-mode', isThoughts);
+                document.body.classList.toggle('today-drafts-mode', isToday);
+
+                var rail = document.getElementById('desktop-rail');
+                var railTop = document.getElementById('desktop-rail-top');
+                var railBottom = document.getElementById('desktop-rail-bottom');
+                var railEditorBtn = document.getElementById('rail-workspace-editor');
+                var leftHeaderActions = document.getElementById('desktop-left-header-actions');
+                var centerColumn = document.getElementById('desktop-center-column');
+                var centerTopbar = document.getElementById('desktop-center-topbar');
+                var topbarTitleSlot = document.getElementById('desktop-topbar-title-slot');
+                var topbarDocActions = document.getElementById('desktop-topbar-doc-actions');
+                var scrollSlot = document.getElementById('desktop-scroll-slot');
+                var sidebarLeft = document.getElementById('sidebar-left');
+                var sidebarRight = document.getElementById('sidebar-right');
+                var resizerLeft = document.getElementById('desktop-resizer-left');
+                var resizerRight = document.getElementById('desktop-resizer-right');
+                var toggleLeftBtn = document.getElementById('toggle-sidebar-left');
+                var toggleRightBtn = document.getElementById('toggle-sidebar-right');
+                var leftWsHeading = document.getElementById('desktop-left-ws-heading');
+                var rightWsHeading = document.getElementById('desktop-right-ws-heading');
+                var draftsLeftPanel = document.getElementById('workbench-drafts-left-panel');
+                var thoughtsLeftPanel = document.getElementById('workbench-thoughts-left-panel');
+                var draftsRightPanel = document.getElementById('workbench-drafts-right-panel');
+                var thoughtsRightPanel = document.getElementById('workbench-thoughts-right-panel');
+                var thoughtsComposerSlot = document.getElementById('desktop-thoughts-composer-slot');
+                var editorMain = document.getElementById('editor-main');
+                var thoughtsView = document.getElementById('thoughts-view');
+                var todayView = document.getElementById('today-drafts-view');
+                var floatingActions = document.querySelector('.floating-actions');
+
+                var prehydrated = {};
+                var moveSlot = function (id, target) {
+                    var el = document.getElementById(id);
+                    if (!el || !target) return;
+                    var parent = el.parentNode;
+                    if (!parent) return;
+                    if (parent !== target) {
+                        var anchor = document.createComment('workbench-slot:' + id);
+                        parent.insertBefore(anchor, el);
+                        prehydrated[id] = { el: el, anchor: anchor };
+                        target.appendChild(el);
+                    }
+                };
+
+                ['toggle-today-drafts', 'toggle-thoughts', 'toggle-plan', 'toggle-reflections'].forEach(function (id) {
+                    moveSlot(id, railTop);
+                });
+                ['clipboard-import-trigger', 'global-search-toggle', 'settings-button'].forEach(function (id) {
+                    moveSlot(id, railBottom);
+                });
+                moveSlot('new-notepad-header', leftHeaderActions);
+                moveSlot('header-title', topbarTitleSlot);
+                ['toggle-source-mode', 'toggle-reading-mode', 'copy-all', 'copy-link', 'download-notepad-header'].forEach(function (id) {
+                    moveSlot(id, topbarDocActions);
+                });
+                moveSlot('scroll-helper', scrollSlot);
+                moveSlot('thoughts-view', centerColumn);
+                moveSlot('today-drafts-view', centerColumn);
+                moveSlot('thoughts-header-actions', thoughtsLeftPanel);
+                moveSlot('quick-add-bar', thoughtsComposerSlot);
+                window.__dumbpadPrehydratedSlots = prehydrated;
+
+                try {
+                    var cfgRaw = localStorage.getItem('dumbpad_runtime_config_v1');
+                    var cfg = cfgRaw ? JSON.parse(cfgRaw) : null;
+                    if (cfg && Array.isArray(cfg.hiddenFloatingActions)) {
+                        var hiddenSet = Object.create(null);
+                        for (var hIdx = 0; hIdx < cfg.hiddenFloatingActions.length; hIdx += 1) {
+                            var hid = String(cfg.hiddenFloatingActions[hIdx] || '').trim().toLowerCase();
+                            if (hid) hiddenSet[hid] = true;
+                        }
+                        ['toggle-source-mode', 'toggle-article-toc', 'copy-all', 'toggle-today-drafts', 'clipboard-import-trigger', 'toggle-reflections', 'toggle-thoughts', 'toggle-plan'].forEach(function (id) {
+                            var btn = document.getElementById(id);
+                            if (btn) btn.hidden = Boolean(hiddenSet[id]);
+                        });
+                    }
+                } catch (_cfgErr) {}
+
+                if (rail) rail.hidden = false;
+                if (centerTopbar) centerTopbar.hidden = false;
+
+                if (railEditorBtn) {
+                    railEditorBtn.classList.toggle('active', isEditor);
+                    railEditorBtn.classList.toggle('is-active', isEditor);
+                    railEditorBtn.setAttribute('aria-current', isEditor ? 'page' : 'false');
+                }
+                var todayBtn = document.getElementById('toggle-today-drafts');
+                if (todayBtn) todayBtn.classList.toggle('active', isToday);
+                var thoughtsBtn = document.getElementById('toggle-thoughts');
+                if (thoughtsBtn) thoughtsBtn.classList.toggle('active', isThoughts);
+
+                if (leftWsHeading) {
+                    leftWsHeading.hidden = isEditor;
+                    leftWsHeading.textContent = isToday ? '即时草稿' : (isThoughts ? '筛选与标签' : '');
+                }
+                if (rightWsHeading) {
+                    rightWsHeading.hidden = isEditor;
+                    rightWsHeading.textContent = isToday ? '今日概览' : (isThoughts ? 'Thoughts 概览' : '');
+                }
+                if (draftsLeftPanel) draftsLeftPanel.hidden = !isToday;
+                if (thoughtsLeftPanel) thoughtsLeftPanel.hidden = !isThoughts;
+                if (draftsRightPanel) draftsRightPanel.hidden = !isToday;
+                if (thoughtsRightPanel) thoughtsRightPanel.hidden = !isThoughts;
+
+                if (tier === 'desktop') {
+                    var leftCollapsed = document.documentElement.dataset.desktopLeftCollapsed === 'true';
+                    var rightCollapsed = document.documentElement.dataset.desktopRightCollapsed === 'true';
+                    if (sidebarLeft) {
+                        sidebarLeft.classList.toggle('is-desktop-collapsed', leftCollapsed);
+                        sidebarLeft.setAttribute('aria-hidden', String(leftCollapsed));
+                    }
+                    if (sidebarRight) {
+                        sidebarRight.classList.toggle('is-desktop-collapsed', rightCollapsed);
+                        sidebarRight.setAttribute('aria-hidden', String(rightCollapsed));
+                    }
+                    if (resizerLeft) resizerLeft.hidden = leftCollapsed;
+                    if (resizerRight) resizerRight.hidden = rightCollapsed;
+                    if (toggleLeftBtn) {
+                        toggleLeftBtn.setAttribute('aria-expanded', String(!leftCollapsed));
+                        toggleLeftBtn.classList.toggle('is-panel-open', !leftCollapsed);
+                    }
+                    if (toggleRightBtn) {
+                        toggleRightBtn.setAttribute('aria-expanded', String(!rightCollapsed));
+                        toggleRightBtn.classList.toggle('is-panel-open', !rightCollapsed);
+                    }
+                } else {
+                    if (resizerLeft) resizerLeft.hidden = true;
+                    if (resizerRight) resizerRight.hidden = true;
+                    if (toggleLeftBtn) {
+                        toggleLeftBtn.setAttribute('aria-expanded', 'false');
+                        toggleLeftBtn.classList.remove('is-panel-open');
+                    }
+                    if (toggleRightBtn) {
+                        toggleRightBtn.setAttribute('aria-expanded', 'false');
+                        toggleRightBtn.classList.remove('is-panel-open');
+                    }
+                }
+
+                if (editorMain) editorMain.style.display = isEditor ? 'flex' : 'none';
+                if (thoughtsView) thoughtsView.style.display = isThoughts ? 'flex' : 'none';
+                if (todayView) todayView.style.display = isToday ? '' : 'none';
+                if (floatingActions) floatingActions.style.display = isEditor ? '' : 'none';
+
+                var titleH1 = document.querySelector('#header-title h1');
+                if (isThoughts) {
+                    if (titleH1) titleH1.textContent = 'Thoughts';
+                    document.title = 'Thoughts - DumbPad';
+                    var qaInput = document.getElementById('quick-add-input');
+                    if (qaInput) qaInput.style.height = '52px';
+                } else if (isToday) {
+                    if (titleH1) titleH1.textContent = '即时草稿';
+                    document.title = '即时草稿 - DumbPad';
+                }
+
+                var thoughtsLink = document.getElementById('thoughts-stylesheet');
+                if (thoughtsLink && thoughtsLink.sheet) {
+                    document.documentElement.dataset.thoughtsStylesReady = 'true';
+                }
+                var todayLink = document.getElementById('today-drafts-stylesheet');
+                if (todayLink && todayLink.sheet) {
+                    document.documentElement.dataset.todayDraftsStylesReady = 'true';
+                }
+            } catch (_workbenchPrehydrateErr) {}
+        })();
+    </script>
     <script src="app.js" type="module"></script>
 </body>
 

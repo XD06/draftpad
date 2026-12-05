@@ -34,7 +34,8 @@ html[data-initial-workspace="thoughts"] #thoughts-view {
 }
 
 /* Do not expose unstyled Thought controls while its lazy stylesheet arrives. */
-html:not([data-thoughts-styles-ready]) #thoughts-view {
+html:not([data-thoughts-styles-ready]) #thoughts-view,
+html:not([data-thoughts-styles-ready]) #workbench-thoughts-left-panel #thoughts-header-actions {
     visibility: hidden !important;
 }
 
@@ -70,8 +71,8 @@ html[data-initial-workspace="today"] #today-drafts-view {
     }
 }
 
-html[data-initial-workspace="thoughts"] #header-title,
-html[data-initial-workspace="today"] #header-title {
+html:not([data-desktop-workbench])[data-initial-workspace="thoughts"] #header-title,
+html:not([data-desktop-workbench])[data-initial-workspace="today"] #header-title {
     visibility: hidden;
 }
 
@@ -2715,6 +2716,17 @@ html:not([data-app-ready]) .empty-state-container::before {
 
 .boot-preview.is-reading-mode {
     cursor: default;
+}
+
+.typora-editor-shell .tiptap.ProseMirror.vditor-reset > .boot-preview-spacer,
+.boot-preview-spacer,
+.tiptap-hydrate-spacer {
+    display: block;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    pointer-events: none;
+    user-select: none;
 }
 
 .boot-editor[data-overflowing="true"] {

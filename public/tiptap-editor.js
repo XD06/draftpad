@@ -7,11 +7,13 @@ import {
     Editor,
     StarterKit,
     Markdown,
+    getMarkdownSpec,
     Table,
     TableRow,
     TableCell,
     TableHeader,
     lowlight,
+    PM,
 } from './managers/tiptap-runtime.js';
 import {
     AnnotationMark,
@@ -287,6 +289,9 @@ export class HybridMarkdownEditor {
         this._suppressCaretCallback = false;
         this._activeScrollRestore = null;
         this._scrollRestoreGen = 0;
+        this._pendingHydration = null;
+        this._hydrationInputGuardsCleanup = null;
+        this._hasRealLayout = typeof document !== 'undefined' && typeof document.createRange?.().getClientRects === 'function';
 
         this.readyPromise = new Promise((resolve) => { this._resolveReady = resolve; });
 
@@ -461,6 +466,7 @@ export class HybridMarkdownEditor {
         // 就会因为 codeType.excluded 仍未豁免而被 ProseMirror 静默丢弃 addMark，导致刷新后
         // 跨行内代码的批注/画线/高亮重新裂开成两段。
         this._exemptDecorationMarksFromCode();
+        this._installFastMarkdownParser();
 
         this.editor.on('create', () => {
             this.ready = true;
@@ -488,7 +494,10 @@ export class HybridMarkdownEditor {
                     this.scheduleMobileKeyboardCaretComfort({ reason: 'edit' });
                 });
             }
-            if (dom) this.bindMobileKeyboardCaretComfort(dom);
+            if (dom) {
+                this.bindMobileKeyboardCaretComfort(dom);
+                this._bindHydrationInputGuards(dom);
+            }
             this.notifyHistoryStateChanged(true);
         });
 
@@ -498,7 +507,7 @@ export class HybridMarkdownEditor {
             // 触发脏笔记保存与 409 冲突（"内容已在其他设备更新"）。
             // dumbpadNormalize 是装饰 mark（批注/画线/高亮）的拆段连接事务：修复内容
             // 本身就是加载进来的内容，不能被当作用户编辑触发保存。
-            if (!transaction || !transaction.docChanged || transaction.getMeta('dumbpadNormalize') || transaction.getMeta('dumbpadRemotePatch')) return;
+            if (!transaction || !transaction.docChanged || transaction.getMeta('dumbpadNormalize') || transaction.getMeta('dumbpadRemotePatch') || transaction.getMeta('dumbpadHydrateChunk')) return;
             this.scheduleInputNotify();
             const isPaste = Boolean(transaction.getMeta('paste'))
                 || transaction.getMeta('uiEvent') === 'paste'
@@ -563,6 +572,7 @@ export class HybridMarkdownEditor {
         if (this.sourceMode) {
             return this.getSourceTextarea()?.value ?? this._lastValue;
         }
+        this.flushPendingHydration();
         // 同一份不可变文档只序列化一次：getValue 在一次输入事件里会被
         // 调用多次（上报、目录、保存、光标快照），PM 的 doc 是不可变对象，
         // 身份没变就说明 Markdown 不会变。任何事务都会换掉 doc 身份，
@@ -611,7 +621,214 @@ export class HybridMarkdownEditor {
         return '---\n' + match[1] + '\n---\n' + markdown.slice(match[0].length);
     }
 
-    setValue(value, emit = true) {
+    _bindHydrationInputGuards(dom) {
+        if (!dom || this._hydrationInputGuardsCleanup) return;
+        const onEditAttempt = () => {
+            if (this._pendingHydration) {
+                this.flushPendingHydration();
+            }
+        };
+        const events = ['beforeinput', 'keydown', 'paste', 'drop'];
+        for (const eventName of events) {
+            dom.addEventListener(eventName, onEditAttempt, true);
+        }
+        this._hydrationInputGuardsCleanup = () => {
+            for (const eventName of events) {
+                dom.removeEventListener(eventName, onEditAttempt, true);
+            }
+        };
+    }
+
+    hasPendingHydration() {
+        return Boolean(this._pendingHydration);
+    }
+
+    whenHydrated() {
+        if (!this._pendingHydration) return Promise.resolve();
+        return new Promise((resolve) => {
+            this._pendingHydration.resolvers.push(resolve);
+        });
+    }
+
+    _clearHydrationSchedule(hydration) {
+        if (!hydration) return;
+        if (hydration.rafId) {
+            if (hydration.rafKind === 'raf') globalThis.cancelAnimationFrame?.(hydration.rafId);
+            else clearTimeout(hydration.rafId);
+            hydration.rafId = 0;
+        }
+        if (hydration.fallbackTimer) {
+            clearTimeout(hydration.fallbackTimer);
+            hydration.fallbackTimer = 0;
+        }
+    }
+
+    _resolveHydrationWaiters(hydration) {
+        const waiters = hydration?.resolvers;
+        if (!waiters || !waiters.length) return;
+        hydration.resolvers = [];
+        for (let i = 0; i < waiters.length; i += 1) {
+            try { waiters[i](); } catch (_err) {}
+        }
+    }
+
+    cancelPendingHydration() {
+        const hydration = this._pendingHydration;
+        if (!hydration) return;
+        this._pendingHydration = null;
+        this._clearHydrationSchedule(hydration);
+        try { hydration.spacerEl?.remove?.(); } catch (_err) {}
+        this._resolveHydrationWaiters(hydration);
+    }
+
+    _finalizeCompletedHydration(hydration) {
+        if (!hydration) return;
+        this._clearHydrationSchedule(hydration);
+        try { hydration.spacerEl?.remove?.(); } catch (_err) {}
+        this._pendingHydration = null;
+        if (this.editor && !this.editor.isDestroyed) {
+            this._cacheParsedDocument(hydration.targetMarkdown, this.editor.state.doc);
+            const depths = this._getHistoryDepths();
+            this._historyUndoBaseline = depths ? depths.done : 0;
+            this._historyRedoBaseline = depths ? depths.undone : 0;
+            this._sourceUndoCount = 0;
+            this._sourceRedoCount = 0;
+            this.notifyHistoryStateChanged(true);
+        }
+        this._resolveHydrationWaiters(hydration);
+    }
+
+    _parseElementToNormalizedDoc(hostEl) {
+        const DOMParserCtor = PM?.model?.DOMParser || globalThis.DumbPadTiptap?.PM?.model?.DOMParser;
+        if (!DOMParserCtor || !this.editor?.schema) return null;
+        let host = hostEl;
+        if (typeof hostEl === 'string') {
+            host = document.createElement('div');
+            host.innerHTML = hostEl;
+        }
+        const rawDoc = DOMParserCtor.fromSchema(this.editor.schema).parse(host);
+        return this._normalizeDecorationMarksOnDoc(rawDoc, this.editor.schema);
+    }
+
+    flushPendingHydration() {
+        const hydration = this._pendingHydration;
+        if (!hydration) return false;
+        this._clearHydrationSchedule(hydration);
+        const remainingCount = hydration.totalUnits - hydration.hydratedUnits;
+        if (remainingCount > 0 && this.editor?.view && !this.editor.isDestroyed) {
+            let remainingFrag = null;
+            if (hydration.tokenStream) {
+                const sliceEl = hydration.tokenStream.renderGroupSliceAsElement(hydration.hydratedUnits, hydration.totalUnits);
+                const sliceDoc = this._parseElementToNormalizedDoc(sliceEl);
+                remainingFrag = sliceDoc?.content || null;
+            } else if (hydration.children) {
+                const FragmentCtor = PM?.model?.Fragment || globalThis.DumbPadTiptap?.PM?.model?.Fragment;
+                remainingFrag = FragmentCtor.from(hydration.children.slice(hydration.hydratedUnits));
+            }
+            if (remainingFrag) {
+                const curState = this.editor.state;
+                const prevSuppressCaret = this._suppressCaretCallback;
+                this._suppressCaretCallback = true;
+                try {
+                    const tr = curState.tr
+                        .replaceWith(hydration.hydratedEndPos, curState.doc.content.size, remainingFrag)
+                        .setMeta('addToHistory', false)
+                        .setMeta('preventUpdate', true)
+                        .setMeta('dumbpadHydrateChunk', true);
+                    this.editor.view.dispatch(tr);
+                    hydration.hydratedUnits = hydration.totalUnits;
+                    hydration.hydratedEndPos += remainingFrag.size;
+                } finally {
+                    this._suppressCaretCallback = prevSuppressCaret;
+                }
+            }
+        }
+        this._finalizeCompletedHydration(hydration);
+        return true;
+    }
+
+    _armHydrationStallTimer(hydration) {
+        if (!hydration) return;
+        if (hydration.fallbackTimer) {
+            clearTimeout(hydration.fallbackTimer);
+        }
+        hydration.fallbackTimer = setTimeout(() => {
+            hydration.fallbackTimer = 0;
+            if (this._pendingHydration === hydration) {
+                this.flushPendingHydration();
+            }
+        }, 800);
+    }
+
+    _scheduleNextHydrationChunk(hydration) {
+        if (!hydration || this._pendingHydration !== hydration) return;
+        this._armHydrationStallTimer(hydration);
+        const scheduleFn = typeof globalThis.requestAnimationFrame === 'function'
+            ? (cb) => {
+                hydration.rafKind = 'raf';
+                return globalThis.requestAnimationFrame(cb);
+            }
+            : (cb) => {
+                hydration.rafKind = 'timeout';
+                return setTimeout(cb, 0);
+            };
+        hydration.rafId = scheduleFn(() => {
+            hydration.rafId = 0;
+            if (this._pendingHydration !== hydration) return;
+            if (!this.editor?.view || this.editor.isDestroyed) {
+                this.cancelPendingHydration();
+                return;
+            }
+            const nextEnd = Math.min(hydration.totalUnits, hydration.hydratedUnits + hydration.chunkBlocks);
+            let sliceFrag = null;
+            if (nextEnd > hydration.hydratedUnits) {
+                if (hydration.tokenStream) {
+                    const sliceEl = hydration.tokenStream.renderGroupSliceAsElement(hydration.hydratedUnits, nextEnd);
+                    const sliceDoc = this._parseElementToNormalizedDoc(sliceEl);
+                    sliceFrag = sliceDoc?.content || null;
+                } else if (hydration.children) {
+                    const FragmentCtor = PM?.model?.Fragment || globalThis.DumbPadTiptap?.PM?.model?.Fragment;
+                    const sliceNodes = hydration.children.slice(hydration.hydratedUnits, nextEnd);
+                    if (sliceNodes.length > 0) sliceFrag = FragmentCtor.from(sliceNodes);
+                }
+            }
+            if (sliceFrag) {
+                const curState = this.editor.state;
+                const prevSuppressCaret = this._suppressCaretCallback;
+                this._suppressCaretCallback = true;
+                try {
+                    const tr = curState.tr
+                        .replaceWith(hydration.hydratedEndPos, curState.doc.content.size, sliceFrag)
+                        .setMeta('addToHistory', false)
+                        .setMeta('preventUpdate', true)
+                        .setMeta('dumbpadHydrateChunk', true);
+                    this.editor.view.dispatch(tr);
+                } finally {
+                    this._suppressCaretCallback = prevSuppressCaret;
+                }
+                hydration.hydratedUnits = nextEnd;
+                hydration.hydratedEndPos += sliceFrag.size;
+            } else {
+                hydration.hydratedUnits = hydration.totalUnits;
+            }
+            if (hydration.spacerEl) {
+                const remaining = hydration.totalUnits - hydration.hydratedUnits;
+                if (remaining > 0) {
+                    hydration.spacerEl.style.height = `${remaining * 44}px`;
+                } else {
+                    hydration.spacerEl.remove();
+                }
+            }
+            if (hydration.hydratedUnits >= hydration.totalUnits) {
+                this._finalizeCompletedHydration(hydration);
+            } else {
+                this._scheduleNextHydrationChunk(hydration);
+            }
+        });
+    }
+
+    setValue(value, emit = true, options = {}) {
+        this.cancelPendingHydration();
         this.cancelScrollRestoreSettle();
         this._exemptDecorationMarksFromCode();
         const nextValue = String(value ?? '');
@@ -641,20 +858,182 @@ export class HybridMarkdownEditor {
             }
         }
         const cached = this._parsedDocuments.get(nextValue);
-        // 载入事务必须排除出撤销历史。编辑器以 content:'' 创建，正文是靠 setContent
-        // 灌进来的，而它默认进历史——于是「打开文章」自己成了栈底那一步：Ctrl+Z 撤掉的
-        // 就是载入，整篇瞬间变空白（boot textarea 交接、WS 远端更新、源码模式切回都走
-        // 这条路，所以一打开文章按 Ctrl+Z 就中招）。更糟的是撤销能跨文章：在 A 文里
-        // 撤出 B 文的内容，autosave 会把 A 文覆盖掉。
+        const chunkThreshold = Number(options?.chunkThreshold) > 0 ? Number(options.chunkThreshold) : 90;
+        const canAutoChunk = this._hasRealLayout
+            && !this.sourceMode
+            && !emit
+            && (typeof document === 'undefined' || !document.hidden);
+        const canUseChunking = Boolean(
+            this.editor?.view
+            && (options?.forceChunked === true || (options?.forceChunked !== false && canAutoChunk))
+        );
+        const isNarrowViewport = typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth <= 767;
+        const defaultInitialBlocks = isNarrowViewport ? 14 : 35;
+        const defaultChunkBlocks = isNarrowViewport ? 22 : 45;
+        const initialCountOption = Math.max(1, Number(options?.initialChunkBlocks) || defaultInitialBlocks);
+        const chunkBlocks = Math.max(1, Number(options?.chunkBlocks) || defaultChunkBlocks);
+
+        let parsedDoc = cached?.doc || null;
+        let tokenStream = null;
+        if (!parsedDoc && canUseChunking) {
+            const parser = this.editor?.storage?.markdown?.parser;
+            if (parser) {
+                this._exemptDecorationMarksFromCode();
+                const streamOrHtml = parser.parse(this.frontmatterToFence(nextValue), {
+                    asTokenStream: true,
+                    asElement: true,
+                });
+                if (streamOrHtml && streamOrHtml.isTokenStream) {
+                    if (streamOrHtml.groupCount > chunkThreshold) {
+                        tokenStream = streamOrHtml;
+                    } else {
+                        parsedDoc = this._parseElementToNormalizedDoc(
+                            streamOrHtml.renderGroupSliceAsElement(0, streamOrHtml.groupCount)
+                        );
+                    }
+                } else {
+                    parsedDoc = this._parseElementToNormalizedDoc(streamOrHtml);
+                }
+            }
+        }
+        if (!parsedDoc && !tokenStream) {
+            parsedDoc = this._parseMarkdownDoc(nextValue);
+        }
+
+        const shouldChunk = Boolean(
+            canUseChunking && (
+                (tokenStream && tokenStream.groupCount > chunkThreshold)
+                || (parsedDoc && parsedDoc.childCount > chunkThreshold)
+            )
+        );
+        const headingIndex = ((parsedDoc || tokenStream) && this.editor?.view)
+            ? buildMarkdownHeadingIndex(nextValue)
+            : null;
+        if (headingIndex) {
+            this.headingLineBySlug = headingIndex.headingLineBySlug;
+            this.headingIds = headingIndex.headingIds;
+            this._lastHeadingAnchorIds = headingIndex.headingIds.join('\u0001');
+        } else {
+            this.headingLineBySlug = new Map();
+            this.headingIds = [];
+            this._lastHeadingAnchorIds = null;
+        }
         const prevSuppressCaret = this._suppressCaretCallback;
         this._suppressCaretCallback = true;
         try {
-            this.editor.chain().setMeta('addToHistory', false)
-                .setContent(cached?.doc || this.frontmatterToFence(nextValue), { emitUpdate: false }).run();
-            if (!cached) this.normalizeDecorationMarks();
-            // PM documents are immutable. Reuse only the parsed content, never
-            // an EditorState, so selection and undo still follow load semantics.
-            this._cacheParsedDocument(nextValue, this.editor.state.doc);
+            if (shouldChunk && tokenStream) {
+                const initialCount = Math.min(tokenStream.groupCount, initialCountOption);
+                const firstDoc = this._parseElementToNormalizedDoc(
+                    tokenStream.renderGroupSliceAsElement(0, initialCount)
+                );
+                const firstFrag = firstDoc.content;
+                const hydratedEndPos = firstFrag.size;
+                const tr = this.editor.state.tr
+                    .replaceWith(0, this.editor.state.doc.content.size, firstFrag)
+                    .setMeta('addToHistory', false)
+                    .setMeta('preventUpdate', true)
+                    .setMeta('dumbpadHydrateChunk', true);
+                tr.setMeta(headingAnchorPluginKey, headingIndex ? headingIndex.headingIds : []);
+                const startSel = PM?.state?.Selection?.atStart?.(tr.doc);
+                if (startSel) tr.setSelection(startSel);
+                this.editor.view.dispatch(tr);
+
+                if (initialCount < tokenStream.groupCount) {
+                    let spacerEl = null;
+                    if (this.scroller && typeof document !== 'undefined') {
+                        spacerEl = document.createElement('div');
+                        spacerEl.className = 'tiptap-hydrate-spacer';
+                        spacerEl.setAttribute('aria-hidden', 'true');
+                        spacerEl.style.height = `${(tokenStream.groupCount - initialCount) * 44}px`;
+                        this.scroller.appendChild(spacerEl);
+                    }
+                    const hydration = {
+                        fullDoc: null,
+                        children: null,
+                        tokenStream,
+                        totalUnits: tokenStream.groupCount,
+                        hydratedUnits: initialCount,
+                        targetMarkdown: nextValue,
+                        hydratedEndPos,
+                        chunkBlocks,
+                        rafId: 0,
+                        rafKind: 'raf',
+                        fallbackTimer: 0,
+                        resolvers: [],
+                        spacerEl,
+                    };
+                    this._pendingHydration = hydration;
+                    this._scheduleNextHydrationChunk(hydration);
+                } else {
+                    this._cacheParsedDocument(nextValue, this.editor.state.doc);
+                }
+            } else if (shouldChunk && parsedDoc) {
+                const FragmentCtor = PM?.model?.Fragment || globalThis.DumbPadTiptap?.PM?.model?.Fragment;
+                const children = [];
+                for (let i = 0; i < parsedDoc.childCount; i += 1) {
+                    children.push(parsedDoc.child(i));
+                }
+                const initialCount = Math.min(children.length, initialCountOption);
+                const firstNodes = children.slice(0, initialCount);
+                const firstFrag = FragmentCtor.from(firstNodes);
+                const hydratedEndPos = firstFrag.size;
+                const tr = this.editor.state.tr
+                    .replaceWith(0, this.editor.state.doc.content.size, firstFrag)
+                    .setMeta('addToHistory', false)
+                    .setMeta('preventUpdate', true)
+                    .setMeta('dumbpadHydrateChunk', true);
+                tr.setMeta(headingAnchorPluginKey, headingIndex ? headingIndex.headingIds : []);
+                const startSel = PM?.state?.Selection?.atStart?.(tr.doc);
+                if (startSel) tr.setSelection(startSel);
+                this.editor.view.dispatch(tr);
+
+                if (initialCount < children.length) {
+                    let spacerEl = null;
+                    if (this.scroller && typeof document !== 'undefined') {
+                        spacerEl = document.createElement('div');
+                        spacerEl.className = 'tiptap-hydrate-spacer';
+                        spacerEl.setAttribute('aria-hidden', 'true');
+                        spacerEl.style.height = `${(children.length - initialCount) * 44}px`;
+                        this.scroller.appendChild(spacerEl);
+                    }
+                    const hydration = {
+                        fullDoc: parsedDoc,
+                        children,
+                        tokenStream: null,
+                        totalUnits: children.length,
+                        hydratedUnits: initialCount,
+                        targetMarkdown: nextValue,
+                        hydratedEndPos,
+                        chunkBlocks,
+                        rafId: 0,
+                        rafKind: 'raf',
+                        fallbackTimer: 0,
+                        resolvers: [],
+                        spacerEl,
+                    };
+                    this._pendingHydration = hydration;
+                    this._scheduleNextHydrationChunk(hydration);
+                } else {
+                    this._cacheParsedDocument(nextValue, this.editor.state.doc);
+                }
+            } else if (parsedDoc && this.editor?.view) {
+                const tr = this.editor.state.tr
+                    .replaceWith(0, this.editor.state.doc.content.size, parsedDoc.content)
+                    .setMeta('addToHistory', false)
+                    .setMeta('preventUpdate', true);
+                if (headingIndex) tr.setMeta(headingAnchorPluginKey, headingIndex.headingIds);
+                const startSel = PM?.state?.Selection?.atStart?.(tr.doc);
+                if (startSel) tr.setSelection(startSel);
+                this.editor.view.dispatch(tr);
+                // PM documents are immutable. Reuse only the parsed content, never
+                // an EditorState, so selection and undo still follow load semantics.
+                this._cacheParsedDocument(nextValue, this.editor.state.doc);
+            } else {
+                this.editor.chain().setMeta('addToHistory', false)
+                    .setContent(parsedDoc || this.frontmatterToFence(nextValue), { emitUpdate: false }).run();
+                this.normalizeDecorationMarks();
+                this._cacheParsedDocument(nextValue, this.editor.state.doc);
+            }
         } finally {
             this._suppressCaretCallback = prevSuppressCaret;
         }
@@ -671,6 +1050,143 @@ export class HybridMarkdownEditor {
         this.notifyHistoryStateChanged(true);
     }
 
+    _installFastMarkdownParser() {
+        const mdParser = this.editor?.storage?.markdown?.parser;
+        if (!mdParser || mdParser._dumbpadFastParseInstalled) return;
+        const extensions = this.editor?.extensionManager?.extensions || [];
+        const setupHooks = [];
+        const updateDomHooks = [];
+        for (let i = 0; i < extensions.length; i += 1) {
+            const ext = extensions[i];
+            const spec = getMarkdownSpec(ext);
+            const ctx = { editor: this.editor, options: ext.options };
+            if (typeof spec?.parse?.setup === 'function') {
+                setupHooks.push({ fn: spec.parse.setup, ctx });
+            }
+            if (typeof spec?.parse?.updateDOM === 'function') {
+                updateDomHooks.push({ fn: spec.parse.updateDOM, ctx });
+            }
+        }
+        const blockTags = Object.values(this.editor.schema.nodes)
+            .filter((node) => node.isBlock)
+            .map((node) => node.spec.parseDOM?.map((spec) => spec.tag))
+            .flat()
+            .filter(Boolean)
+            .join(',');
+
+        let setupApplied = false;
+        const ensureSetup = () => {
+            if (setupApplied) return;
+            setupApplied = true;
+            for (let i = 0; i < setupHooks.length; i += 1) {
+                const { fn, ctx } = setupHooks[i];
+                fn.call(ctx, mdParser.md);
+            }
+        };
+
+        const extractBlockFromParagraph = (el) => {
+            const parent = el.parentElement;
+            if (!parent || parent.tagName !== 'P') return;
+            const prepend = parent.cloneNode(false);
+            while (parent.firstChild && parent.firstChild !== el) {
+                prepend.appendChild(parent.firstChild);
+            }
+            if (prepend.childNodes.length > 0) {
+                parent.parentNode?.insertBefore(prepend, parent);
+            }
+            parent.parentNode?.insertBefore(el, parent);
+            if (parent.childNodes.length === 0) {
+                parent.remove();
+            }
+        };
+
+        const stripLeadingNewlinesOutsidePre = (root) => {
+            const stack = [root];
+            while (stack.length > 0) {
+                const cur = stack.pop();
+                const children = cur.childNodes;
+                for (let i = 0; i < children.length; i += 1) {
+                    const child = children[i];
+                    if (child.nodeType !== 1 || child.tagName === 'PRE') continue;
+                    const next = child.nextSibling;
+                    if (next && next.nodeType === 3) {
+                        const text = next.nodeValue;
+                        if (text && text.charCodeAt(0) === 10) {
+                            next.nodeValue = text.slice(1);
+                        }
+                    }
+                    if (child.firstElementChild) {
+                        stack.push(child);
+                    }
+                }
+            }
+        };
+
+        const htmlToNormalizedElement = (renderedHTML, { inline = false, rawContent = '' } = {}) => {
+            const element = document.createElement('div');
+            element.innerHTML = renderedHTML;
+            for (let i = 0; i < updateDomHooks.length; i += 1) {
+                const { fn, ctx } = updateDomHooks[i];
+                fn.call(ctx, element);
+            }
+            if (blockTags) {
+                const candidates = element.querySelectorAll(blockTags);
+                for (let i = 0; i < candidates.length; i += 1) {
+                    if (candidates[i].parentElement?.tagName === 'P') {
+                        extractBlockFromParagraph(candidates[i]);
+                    }
+                }
+            }
+            stripLeadingNewlinesOutsidePre(element);
+            if (inline && typeof mdParser.normalizeInline === 'function') {
+                mdParser.normalizeInline(element, rawContent);
+            }
+            return element;
+        };
+
+        mdParser._dumbpadFastParseInstalled = true;
+        mdParser.parse = (content, { inline, asElement, asTokenStream } = {}) => {
+            if (typeof content !== 'string') return content;
+            ensureSetup();
+            if (asTokenStream && !inline) {
+                const env = {};
+                const tokens = mdParser.md.parse(content, env);
+                const groups = [];
+                let groupStart = 0;
+                for (let i = 0; i < tokens.length; i += 1) {
+                    const tok = tokens[i];
+                    const isTopCloseOrSelf = tok.level === 0 && (tok.nesting === -1 || tok.nesting === 0);
+                    const touchesHtmlBlock = tok.type === 'html_block' || tokens[i + 1]?.type === 'html_block';
+                    if (isTopCloseOrSelf && !touchesHtmlBlock) {
+                        groups.push([groupStart, i + 1]);
+                        groupStart = i + 1;
+                    }
+                }
+                if (groupStart < tokens.length) {
+                    groups.push([groupStart, tokens.length]);
+                }
+                return {
+                    isTokenStream: true,
+                    groupCount: groups.length,
+                    renderGroupSliceAsElement(fromGroup, toGroup) {
+                        const sliceStart = groups[fromGroup]?.[0] ?? 0;
+                        const sliceEnd = groups[Math.min(toGroup, groups.length) - 1]?.[1] ?? 0;
+                        if (sliceEnd <= sliceStart) return document.createElement('div');
+                        const sliceHtml = mdParser.md.renderer.render(
+                            tokens.slice(sliceStart, sliceEnd),
+                            mdParser.md.options,
+                            env,
+                        );
+                        return htmlToNormalizedElement(sliceHtml);
+                    },
+                };
+            }
+            const renderedHTML = mdParser.md.render(content);
+            const element = htmlToNormalizedElement(renderedHTML, { inline, rawContent: content });
+            return asElement ? element : element.innerHTML;
+        };
+    }
+
     _exemptDecorationMarksFromCode() {
         const codeType = this.editor?.state?.schema?.marks?.code;
         const exemptNames = ['annotation', 'draw', 'mdHighlight'];
@@ -680,40 +1196,25 @@ export class HybridMarkdownEditor {
         }
     }
 
-    // 存储层无法表达「标记覆盖行内代码」：序列化器的 open/close 包不住 code_inline
-    // （markdown-it 的 code_inline 是原子 token），豁免之前落盘的历史内容因此固化成
-    // 「标记-代码-标记」两段（批注还是两个徽标）。excluded 豁免（见 create 钩子）之后
-    // 新操作不再被切开，这里把**已经存成拆段形态**的旧内容用 addMark 连回一个整体：
-    // 渲染恢复单 span 单徽标、线连续，取消一次就清干净。
-    //
-    // 身份：批注用 note 区分不是同一条；画线 / 高亮没有属性，同类型即同一条。
-    // 防误伤（比批注原先的「gap 无裸文本就连接」更紧）：**两段之间的 gap 必须每个
-    // 节点都带 code mark** 才连接。加了豁免之后，行内代码是唯一还能把一次操作切成
-    // 两段的来源；gap 里出现任何不带 code 的文字（裸文本、或用户刻意跳过的加粗 /
-    // 链接）就说明那是两次独立操作，不许合并。gap 里出现同类型的另一条标记也立刻停。
-    // 已知代价：同段内「先画 甲、再单独画 丙、中间恰好只有一段行内代码」这种极少见
-    // 手会被当成一次操作合并（存储里没有操作身份，无从区分），已由回归钉住该判定。
-    // 连接后的文档序列化就是一条（旧文章下次保存自然收敛），
-    // normalize→serialize→parse 幂等（实测）。
-    // 修复事务带 dumbpadNormalize meta：不进撤销历史、不触发保存。
-    normalizeDecorationMarks() {
-        const { state } = this.editor;
-        const { marks } = state.schema;
+    _normalizeDecorationMarksOnDoc(doc, schema = this.editor?.state?.schema) {
+        if (!doc || !schema) return doc;
+        const { marks } = schema;
         const codeType = marks.code;
-        if (!codeType) return;
+        if (!codeType) return doc;
         // Fast path：连接只发生在「gap 全是行内代码」的两段之间，文档里没有
         // 行内代码就不可能有可连对象，直接返回（长文冷载入省掉下面的逐段建
         // 数组 + 三组扫描）。注意不能用源码字符串预检：豁免之前落盘的旧拆段
         // 是裸 HTML（<code> 无反引号），code mark 只存在于解析后的文档里。
         let hasInlineCode = false;
-        state.doc.descendants((node) => {
+        doc.descendants((node) => {
+            if (node.type?.spec?.code) return false;
             if (node.isText && codeType.isInSet(node.marks)) {
                 hasInlineCode = true;
                 return false;
             }
-            return true;
+            return !node.isAtom;
         });
-        if (!hasInlineCode) return;
+        if (!hasInlineCode) return doc;
         // identity(node)：null = 该节点不属于这一组；字符串 = 属于，且用它区分「是不是同一条」
         const groups = [
             marks.annotation && {
@@ -745,10 +1246,13 @@ export class HybridMarkdownEditor {
                 restore: (key) => marks.mdHighlight.create(key ? { color: key } : {}),
             },
         ].filter(Boolean);
-        if (!groups.length) return;
-        const { tr } = state;
+        if (!groups.length) return doc;
+        const TransformCtor = PM?.transform?.Transform;
+        if (!TransformCtor) return doc;
+        const tr = new TransformCtor(doc);
         let changed = false;
-        state.doc.descendants((block, blockPos) => {
+        doc.descendants((block, blockPos) => {
+            if (block.type?.spec?.code) return false;
             if (!block.isTextblock) return true;
             const children = [];
             let childPos = blockPos + 1;
@@ -785,9 +1289,33 @@ export class HybridMarkdownEditor {
             }
             return false;
         });
-        if (!changed) return;
-        tr.setMeta('dumbpadNormalize', true);
-        tr.setMeta('addToHistory', false);
+        return changed ? tr.doc : doc;
+    }
+
+    // 存储层无法表达「标记覆盖行内代码」：序列化器的 open/close 包不住 code_inline
+    // （markdown-it 的 code_inline 是原子 token），豁免之前落盘的历史内容因此固化成
+    // 「标记-代码-标记」两段（批注还是两个徽标）。excluded 豁免（见 create 钩子）之后
+    // 新操作不再被切开，这里把**已经存成拆段形态**的旧内容用 addMark 连回一个整体：
+    // 渲染恢复单 span 单徽标、线连续，取消一次就清干净。
+    //
+    // 身份：批注用 note 区分不是同一条；画线 / 高亮没有属性，同类型即同一条。
+    // 防误伤（比批注原先的「gap 无裸文本就连接」更紧）：**两段之间的 gap 必须每个
+    // 节点都带 code mark** 才连接。加了豁免之后，行内代码是唯一还能把一次操作切成
+    // 两段的来源；gap 里出现任何不带 code 的文字（裸文本、或用户刻意跳过的加粗 /
+    // 链接）就说明那是两次独立操作，不许合并。gap 里出现同类型的另一条标记也立刻停。
+    // 已知代价：同段内「先画 甲、再单独画 丙、中间恰好只有一段行内代码」这种极少见
+    // 手会被当成一次操作合并（存储里没有操作身份，无从区分），已由回归钉住该判定。
+    // 连接后的文档序列化就是一条（旧文章下次保存自然收敛），
+    // normalize→serialize→parse 幂等（实测）。
+    // 修复事务带 dumbpadNormalize meta：不进撤销历史、不触发保存。
+    normalizeDecorationMarks() {
+        const { state } = this.editor;
+        const nextDoc = this._normalizeDecorationMarksOnDoc(state.doc, state.schema);
+        if (!nextDoc || nextDoc === state.doc) return;
+        const tr = state.tr
+            .replaceWith(0, state.doc.content.size, nextDoc.content)
+            .setMeta('dumbpadNormalize', true)
+            .setMeta('addToHistory', false);
         this.editor.view.dispatch(tr);
     }
 
@@ -853,12 +1381,17 @@ export class HybridMarkdownEditor {
         const cached = this._parsedDocuments.get(nextValue);
         if (cached?.doc) return cached.doc;
         const parser = this.editor?.storage?.markdown?.parser;
-        const DOMParserCtor = globalThis.DumbPadTiptap?.PM?.model?.DOMParser;
+        const DOMParserCtor = PM?.model?.DOMParser || globalThis.DumbPadTiptap?.PM?.model?.DOMParser;
         if (!parser || !DOMParserCtor) return null;
-        const html = parser.parse(this.frontmatterToFence(nextValue));
-        const host = document.createElement('div');
-        host.innerHTML = html;
-        return DOMParserCtor.fromSchema(this.editor.schema).parse(host);
+        this._exemptDecorationMarksFromCode();
+        const parsedResult = parser.parse(this.frontmatterToFence(nextValue), { asElement: true });
+        let host = parsedResult;
+        if (typeof parsedResult === 'string') {
+            host = document.createElement('div');
+            host.innerHTML = parsedResult;
+        }
+        const rawDoc = DOMParserCtor.fromSchema(this.editor.schema).parse(host);
+        return this._normalizeDecorationMarksOnDoc(rawDoc, this.editor.schema);
     }
 
     /**
@@ -872,6 +1405,7 @@ export class HybridMarkdownEditor {
      * 4) 若远端改动在光标上方插删了块导致光标纵坐标漂移，按视口锚点补偿 scrollTop，视线零跳动。
      */
     setValuePreservingCaret(value, emit = true) {
+        this.flushPendingHydration();
         const nextValue = String(value ?? '');
         if (!this.sourceMode && (this.isComposing || this.editor?.view?.composing)) {
             this._deferredRemoteUpdate = { value: nextValue, emit };
@@ -1266,6 +1800,7 @@ export class HybridMarkdownEditor {
      * 返回是否有挂起的变更被结清。
      */
     flushPendingInput() {
+        this.flushPendingHydration();
         if (this._inputNotifyTimer === null && !this._pendingInputAfterComposition) return false;
         if (this._inputNotifyTimer !== null) clearTimeout(this._inputNotifyTimer);
         this._inputNotifyTimer = null;
@@ -1375,8 +1910,21 @@ export class HybridMarkdownEditor {
 
     resetScrollPosition() {
         this.cancelScrollRestoreSettle();
+        if (this.getScrollContainer === HybridMarkdownEditor.prototype.getScrollContainer) {
+            const wysiwyg = this.scroller || this.container?.querySelector?.('.vditor-wysiwyg');
+            const pageScroller = typeof document !== 'undefined'
+                ? (document.scrollingElement || document.documentElement)
+                : null;
+            if ((!wysiwyg || wysiwyg.scrollTop === 0) && (!pageScroller || pageScroller.scrollTop === 0)) {
+                return;
+            }
+        }
         const scroller = this.getScrollContainer();
         if (scroller) scroller.scrollTop = 0;
+    }
+
+    syncTableStackUpToBlock(maxBlockIndex = 30) {
+        this.editor?.view?.dom?.__dumbpadSyncTableStack?.(maxBlockIndex);
     }
 
     getPersistentCaretSnapshot() {
@@ -1421,6 +1969,14 @@ export class HybridMarkdownEditor {
                 this.restorePersistentCaret(snapshot);
             }).catch(() => {});
             return true;
+        }
+        if (this.hasPendingHydration() && (
+            Number(snapshot.scrollTop) > 300
+            || Number(snapshot.anchor?.blockIndex) >= 25
+            || snapshot.hasFocus
+            || Number(snapshot.selectionStart) > 0
+        )) {
+            this.flushPendingHydration();
         }
         const hasSavedScrollTop = snapshot.scrollTop !== null
             && snapshot.scrollTop !== undefined
@@ -2282,6 +2838,7 @@ export class HybridMarkdownEditor {
         let lastHeight = -1;
         let stable = 0;
         let remaining = frames;
+        let hydrationWait = 90;
         let lastWritten = null;
         const step = () => {
             if (this._scrollRestoreToken !== token) return;
@@ -2294,6 +2851,13 @@ export class HybridMarkdownEditor {
             this.applyScrollFraction(fraction);
             lastWritten = scroller.scrollTop;
             const height = scroller.scrollHeight;
+            if (this._pendingHydration && hydrationWait > 0) {
+                hydrationWait -= 1;
+                stable = 0;
+                lastHeight = height;
+                requestAnimationFrame(step);
+                return;
+            }
             stable = height === lastHeight ? stable + 1 : 0;
             lastHeight = height;
             remaining -= 1;
@@ -2305,6 +2869,7 @@ export class HybridMarkdownEditor {
 
     setSourceMode(enabled) {
         if (Boolean(enabled) === this.sourceMode) return;
+        this.flushPendingHydration();
         // 进源码模式前先把挂起的输入结清：textarea 显示的必须是含最后几次
         // 按键的正文，否则用户在源码里会看到「少一截」的内容并把它存回去。
         // **必须在置 sourceMode 之前**——getValue 在源码模式下读的是 textarea
@@ -2379,7 +2944,7 @@ export class HybridMarkdownEditor {
             this._sourceRedoCount = 0;
         } else if (textarea) {
             const nextValue = textarea.value;
-            this.setValue(nextValue, false);
+            this.setValue(nextValue, false, { forceChunked: false });
         }
         this.restoreCaretAfterModeSwitch(caretOffset, scrollFraction);
         this.notifyHistoryStateChanged(true);
@@ -2400,6 +2965,7 @@ export class HybridMarkdownEditor {
         }
         const token = (this._scrollRestoreToken = (this._scrollRestoreToken || 0) + 1);
         let remaining = 10;
+        let hydrationWait = 90;
         let lastHeight = -1;
         let stable = 0;
         const step = () => {
@@ -2410,6 +2976,13 @@ export class HybridMarkdownEditor {
             if (this.sourceMode) this.autosizeSourceTextarea();
             this.applyScrollFraction(scrollFraction);
             const height = scroller.scrollHeight;
+            if (this._pendingHydration && hydrationWait > 0) {
+                hydrationWait -= 1;
+                stable = 0;
+                lastHeight = height;
+                requestAnimationFrame(step);
+                return;
+            }
             stable = height === lastHeight ? stable + 1 : 0;
             lastHeight = height;
             remaining -= 1;
@@ -2437,6 +3010,7 @@ export class HybridMarkdownEditor {
     }
 
     setSelectionRange(start, end = start) {
+        this.flushPendingHydration();
         if (start == null || !Number.isFinite(Number(start))) {
             this.focus();
             return;
@@ -2522,7 +3096,11 @@ export class HybridMarkdownEditor {
     }
 
     scrollToHeadingId(id, { flash = false } = {}) {
+        this.flushPendingHydration();
         if (!id) return false;
+        if (this.headingIds.length === 0 && this._lastValue) {
+            this.generateToC(this._lastValue);
+        }
         const heading = this.container.querySelector(`.tiptap h1[id="${CSS.escape(id)}"], .tiptap h2[id="${CSS.escape(id)}"], .tiptap h3[id="${CSS.escape(id)}"], .tiptap h4[id="${CSS.escape(id)}"], .tiptap h5[id="${CSS.escape(id)}"], .tiptap h6[id="${CSS.escape(id)}"]`);
         if (!heading) return false;
         this.scrollRenderedElementIntoView(heading, { flash });
@@ -2530,6 +3108,10 @@ export class HybridMarkdownEditor {
     }
 
     scrollToLine(index, keyword, { flash = false } = {}) {
+        this.flushPendingHydration();
+        if (this.headingLineBySlug.size === 0 && this._lastValue) {
+            this.generateToC(this._lastValue);
+        }
         const line = Math.max(0, Number(index) || 0);
         let anchorId = null;
         for (const [slug, line] of this.headingLineBySlug.entries()) {
@@ -2598,6 +3180,7 @@ export class HybridMarkdownEditor {
     // the word and its enclosing block are highlighted through PM decorations
     // (SearchHitHighlight extension), which survive the editor's node rebuilds.
     jumpToKeyword(keywords, hitIndex = 0) {
+        this.flushPendingHydration();
         const list = (Array.isArray(keywords) ? keywords : [keywords])
             .map(keyword => String(keyword || '').trim().toLowerCase())
             .filter(Boolean);
@@ -2726,5 +3309,14 @@ export class HybridMarkdownEditor {
         // 实现，jsdom 的 dispatchEvent 直接拒收（"parameter 1 is not of type 'Event'"）。
         const CustomEventCtor = (globalThis.window || globalThis).CustomEvent;
         document.dispatchEvent(new CustomEventCtor('dumbpad-mermaid-refresh'));
+    }
+
+    destroy() {
+        this.cancelPendingHydration();
+        this.cancelScrollRestoreSettle();
+        this.discardPendingInput();
+        try { this._hydrationInputGuardsCleanup?.(); } catch (_err) {}
+        this._hydrationInputGuardsCleanup = null;
+        this.editor?.destroy?.();
     }
 }
