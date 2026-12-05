@@ -13,6 +13,9 @@ For a new AI session, start with `../AGENTS.md` (the AI charter: commands, direc
 
 ## Current Docs
 
+- `workspace-pipeline-contract.md` - 新工作区接入与跨工作区统一管线契约（路由生命周期、乐观更新与冲突解决、PWA 缓存与首屏预算、统一动效与跟手手势、接入 Checklist 与门禁）。**新增或改动工作区/同步/缓存/动效前必读。**
+- `editor-tiptap-contract.md` - 文章编辑器（Tiptap）定制守则、内核隐式契约、列表行距不变式与编辑器测试矩阵。
+- `excalidraw-canvas-contract.md` - Excalidraw Stage 0 离线画布内核契约、五处构建补丁红线、触屏笔盒不变量与回归命令。
 - `canvas-stage0-touch-validation.md` - Stage 0 画布三端工具入口、13 种扩展形状与阴影预览手绘转形状、两段式一体化工具配置、几何边界吸附、5 布局导图与双向大纲、15 项拟真文具笔盒、版本边界、浏览器回归和安卓/鸿蒙真机复测清单。
 - `api.md` - current REST API reference, including Instant Draft lifecycle and WebSocket events; `GET /openapi.json` is the complete machine-readable contract.
 - `ops-runbook.md` - 部署发版、附件迁移 / 孤儿 asset 回收脚本的跑法与回滚、2026-11-03 上线记录与遗留项。改部署或跑数据维护脚本前先读它。
