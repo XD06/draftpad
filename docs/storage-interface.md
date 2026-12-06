@@ -88,6 +88,12 @@ Thought 恢复会过滤已经不存在的 relation 目标，并补回仍存在�
 - `readCanvasScene(id)` / `writeCanvasScene(id, scene)` / `deleteCanvasScene(id)`（`canvases/<id>.json`）
 - `moveCanvasToTrash(canvas)` / `restoreTrashItem(trashId)`（`trash/canvases/<trashId>.json`）
 
+关键点侧车主数据（Canonical，纳入备份，不升文章正文 `version`）：
+
+- `withKeypointWriteLock(noteId, task)`（无环锁序：`withNotepadWriteLock` -> `withKeypointWriteLock` -> `withTrashWriteLock`）
+- `readNoteKeypoints(noteId)` / `writeNoteKeypoints(noteId, doc)` / `deleteNoteKeypoints(noteId)`（`keypoints/<noteId>.json`）
+- `listAllKeypointNoteIds()`
+
 约束：
 
 - 派生数据损坏时应允许重建，不应阻塞核心 Note/Thought 保存。

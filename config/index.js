@@ -30,10 +30,57 @@ function parseHiddenFloatingActions(value) {
 
 const HIDDEN_FLOATING_ACTIONS = parseHiddenFloatingActions(process.env.DUMBPAD_HIDDEN_FLOATING_ACTIONS);
 
+const ALLOWED_AGENT_WRITE_POLICIES = new Set(['proposal', 'direct']);
+const MIN_AGENT_SECRET_LENGTH = 24;
+
+/**
+ * Parse DUMBPAD_AGENT_TOKENS ("name:policy:secret,name2:policy:secret2").
+ * Entries with secret length < 24 or unknown policy are skipped with a warning.
+ */
+function parseAgentTokens(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return [];
+    const tokens = [];
+    const seenNames = new Set();
+    for (const part of raw.split(',')) {
+        const trimmed = part.trim();
+        if (!trimmed) continue;
+        const firstColon = trimmed.indexOf(':');
+        const secondColon = firstColon >= 0 ? trimmed.indexOf(':', firstColon + 1) : -1;
+        if (firstColon <= 0 || secondColon <= firstColon + 1) {
+            console.warn('[config] Ignoring malformed DUMBPAD_AGENT_TOKENS entry (expected name:policy:secret)');
+            continue;
+        }
+        const name = trimmed.slice(0, firstColon).trim().replace(/[^A-Za-z0-9._-]/g, '').slice(0, 64);
+        const writePolicy = trimmed.slice(firstColon + 1, secondColon).trim().toLowerCase();
+        const secret = trimmed.slice(secondColon + 1).trim();
+        if (!name || seenNames.has(name.toLowerCase())) {
+            console.warn('[config] Ignoring DUMBPAD_AGENT_TOKENS entry with invalid or duplicate name');
+            continue;
+        }
+        if (!ALLOWED_AGENT_WRITE_POLICIES.has(writePolicy)) {
+            console.warn(`[config] Ignoring agent token "${name}": policy must be "proposal" or "direct"`);
+            continue;
+        }
+        if (secret.length < MIN_AGENT_SECRET_LENGTH) {
+            console.warn(`[config] Ignoring agent token "${name}": secret must be at least ${MIN_AGENT_SECRET_LENGTH} characters`);
+            continue;
+        }
+        seenNames.add(name.toLowerCase());
+        tokens.push({ name, writePolicy, secret });
+    }
+    return tokens;
+}
+
+const AGENT_TOKENS = parseAgentTokens(process.env.DUMBPAD_AGENT_TOKENS);
+
 module.exports = {
     TRUST_PROXY,
     TRUSTED_PROXY_IPS,
     DEFAULT_HIDDEN_FLOATING_ACTIONS,
     parseHiddenFloatingActions,
     HIDDEN_FLOATING_ACTIONS,
+    MIN_AGENT_SECRET_LENGTH,
+    parseAgentTokens,
+    AGENT_TOKENS,
 };

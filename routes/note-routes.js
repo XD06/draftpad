@@ -2,8 +2,49 @@ const fs = require('fs').promises;
 const path = require('path');
 const crypto = require('crypto');
 const { sanitizeFilename } = require('../scripts/notepad-migration');
-const { applyNoteEdit, applyNoteEdits, statusForEditError, buildOutline } = require('../scripts/note-edits');
+const {
+    applyNoteEdit,
+    applyNoteEdits,
+    statusForEditError,
+    buildOutline,
+    buildDetailedOutline,
+    readSection
+} = require('../scripts/note-edits');
+const {
+    createKeypointRecord,
+    locateKeypoint,
+    normalizeKeypointRole,
+    summarizeKeypoints
+} = require('../scripts/keypoints');
+const { createIdempotencyStore } = require('../scripts/coauthor/idempotency-store');
 const { recordNoteEdit, getNoteEditStats } = require('../scripts/note-edit-stats');
+
+const LOG_ALLOWED_AGENT_ACTIONS = new Set(['append', 'append_to_section']);
+
+function checkAgentNoteEditPolicy(actor, notepad, actions) {
+    if (actor?.kind !== 'agent') return null;
+    for (const action of actions) {
+        if (action === 'overwrite') {
+            return {
+                status: 403,
+                body: {
+                    error: 'Agents are not allowed to overwrite full notes',
+                    code: 'AGENT_OVERWRITE_FORBIDDEN'
+                }
+            };
+        }
+        if ((notepad?.type || 'scratch') === 'log' && !LOG_ALLOWED_AGENT_ACTIONS.has(action)) {
+            return {
+                status: 403,
+                body: {
+                    error: 'Log documents only allow append or append_to_section operations for agents',
+                    code: 'LOG_APPEND_ONLY'
+                }
+            };
+        }
+    }
+    return null;
+}
 
 function hashContent(content) {
     return crypto.createHash('sha256').update(String(content || '')).digest('hex');
@@ -28,7 +69,8 @@ function registerNoteRoutes(app, context) {
         pageHistoryCookieAge,
         findNotepadById,
         broadcastUpdate,
-        scheduleIndexNotepads
+        scheduleIndexNotepads,
+        idempotencyStore = createIdempotencyStore()
     } = context;
 
     app.get('/api/notes/:id', async (req, res) => {
@@ -60,9 +102,9 @@ function registerNoteRoutes(app, context) {
         }
     });
 
-    // Structure-aware read: return the Markdown heading outline so an agent can
-    // target a section by slug (see replace_section / append_to_section) without
-    // downloading and parsing the whole document itself.
+    // Structure-aware read: return enhanced Markdown heading outline + keypoints
+    // summary + sidecar metadata so an agent can target sections without downloading
+    // the whole document.
     app.get('/api/notes/:id/outline', async (req, res) => {
         try {
             res.set('Cache-Control', 'no-store, private');
@@ -71,10 +113,234 @@ function registerNoteRoutes(app, context) {
             if (!notepad) {
                 return res.status(404).json({ error: 'Notepad not found' });
             }
-            const content = await storage.readNoteContent(notepad);
-            res.json({ version: notepad.version || 1, outline: buildOutline(content) });
+            const [content, kpDoc] = await Promise.all([
+                storage.readNoteContent(notepad),
+                storage.readNoteKeypoints(notepad.id)
+            ]);
+            const keypoints = Array.isArray(kpDoc?.keypoints) ? kpDoc.keypoints : [];
+            res.json({
+                version: notepad.version || 1,
+                type: notepad.type || 'scratch',
+                projects: Array.isArray(notepad.projects) ? notepad.projects : [],
+                tags: Array.isArray(notepad.tags) ? notepad.tags : [],
+                status: notepad.status || 'active',
+                outline: buildDetailedOutline(content, keypoints),
+                keypointsSummary: summarizeKeypoints(keypoints)
+            });
         } catch (err) {
             res.status(500).json({ error: 'Error reading outline' });
+        }
+    });
+
+    // Targeted single-section read (?includeChildren=0|1) with located section keypoints.
+    app.get('/api/notes/:id/sections/:slug', async (req, res) => {
+        try {
+            res.set('Cache-Control', 'no-store, private');
+            const { id, slug } = req.params;
+            const includeChildren = req.query.includeChildren === '1' || req.query.includeChildren === 'true';
+            const { notepad } = await findNotepadById(id);
+            if (!notepad) {
+                return res.status(404).json({ error: 'Notepad not found' });
+            }
+            const [content, kpDoc] = await Promise.all([
+                storage.readNoteContent(notepad),
+                storage.readNoteKeypoints(notepad.id)
+            ]);
+            const sectionRes = readSection(content, decodeURIComponent(String(slug || '')), { includeChildren });
+            if (!sectionRes.ok) {
+                return res.status(400).json({
+                    error: sectionRes.error,
+                    code: String(sectionRes.errorCode || 'SECTION_NOT_FOUND').toUpperCase(),
+                    retryable: true,
+                    outline: sectionRes.outline,
+                    recoveryHint: 'Use an exact section.id slug from outline.'
+                });
+            }
+            const keypoints = (kpDoc?.keypoints || [])
+                .map(kp => ({ ...kp, located: locateKeypoint(content, kp) }))
+                .filter(item => item.located.sectionSlug === sectionRes.section.id || item.sectionSlug === sectionRes.section.id);
+            res.json({
+                id: notepad.id,
+                version: notepad.version || 1,
+                section: sectionRes.section,
+                content: sectionRes.content,
+                keypoints
+            });
+        } catch (err) {
+            res.status(500).json({ error: 'Error reading section' });
+        }
+    });
+
+    // Cross-note sidecar Keypoints query
+    app.get('/api/keypoints', async (req, res) => {
+        try {
+            res.set('Cache-Control', 'no-store, private');
+            const projectFilter = String(req.query.project || '').trim().toLowerCase();
+            const roleFilter = String(req.query.role || '').trim().toLowerCase();
+            const noteIdFilter = String(req.query.noteId || '').trim();
+            const queryText = String(req.query.q || '').trim().toLowerCase();
+            const limit = Math.max(1, Math.min(200, parseInt(req.query.limit, 10) || 50));
+
+            const meta = await storage.readNotepadsMeta();
+            const notepadById = new Map((meta.notepads || []).map(n => [n.id, n]));
+            const targetIds = noteIdFilter
+                ? (notepadById.has(noteIdFilter) ? [noteIdFilter] : [])
+                : await storage.listAllKeypointNoteIds();
+
+            const items = [];
+            for (const noteId of targetIds) {
+                const notepad = notepadById.get(noteId);
+                if (!notepad) continue;
+                if (projectFilter) {
+                    const projs = Array.isArray(notepad.projects) ? notepad.projects : [];
+                    if (!projs.some(p => String(p).toLowerCase() === projectFilter)) continue;
+                }
+                const kpDoc = await storage.readNoteKeypoints(noteId);
+                const list = Array.isArray(kpDoc?.keypoints) ? kpDoc.keypoints : [];
+                if (!list.length) continue;
+                const content = await storage.readNoteContent(notepad);
+                for (const kp of list) {
+                    if (roleFilter && String(kp.role || '').toLowerCase() !== roleFilter) continue;
+                    if (queryText) {
+                        const hay = `${kp.label || ''}\n${kp.quote || ''}\n${notepad.name || ''}`.toLowerCase();
+                        if (!hay.includes(queryText)) continue;
+                    }
+                    items.push({
+                        ...kp,
+                        noteName: notepad.name,
+                        projects: Array.isArray(notepad.projects) ? notepad.projects : [],
+                        located: locateKeypoint(content, kp)
+                    });
+                }
+            }
+
+            items.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+            res.json({ keypoints: items.slice(0, limit), total: items.length });
+        } catch (err) {
+            console.error('Error querying keypoints:', err);
+            res.status(500).json({ error: 'Error querying keypoints' });
+        }
+    });
+
+    app.get('/api/notes/:id/keypoints', async (req, res) => {
+        try {
+            res.set('Cache-Control', 'no-store, private');
+            const { id } = req.params;
+            const { notepad } = await findNotepadById(id);
+            if (!notepad) return res.status(404).json({ error: 'Notepad not found' });
+            const [content, kpDoc] = await Promise.all([
+                storage.readNoteContent(notepad),
+                storage.readNoteKeypoints(notepad.id)
+            ]);
+            const keypoints = (kpDoc?.keypoints || []).map(kp => ({
+                ...kp,
+                located: locateKeypoint(content, kp)
+            }));
+            res.json({ noteId: notepad.id, version: notepad.version || 1, keypoints });
+        } catch (err) {
+            res.status(500).json({ error: 'Error reading keypoints' });
+        }
+    });
+
+    app.post('/api/notes/:id/keypoints', async (req, res) => {
+        try {
+            const { id } = req.params;
+            const { notepad } = await findNotepadById(id);
+            if (!notepad) return res.status(404).json({ error: 'Notepad not found' });
+            const content = await storage.readNoteContent(notepad);
+            const record = createKeypointRecord(content, notepad.id, notepad.version || 1, req.body || {}, req.actor);
+
+            const saved = await storage.withKeypointWriteLock(notepad.id, async () => {
+                const kpDoc = await storage.readNoteKeypoints(notepad.id);
+                kpDoc.keypoints.push(record);
+                await storage.writeNoteKeypoints(notepad.id, kpDoc);
+                return record;
+            });
+
+            res.status(201).json({
+                keypoint: {
+                    ...saved,
+                    located: locateKeypoint(content, saved)
+                }
+            });
+        } catch (err) {
+            if (err.statusCode) {
+                return res.status(err.statusCode).json({ error: err.message, code: err.code || 'KEYPOINT_ERROR' });
+            }
+            console.error('Error creating keypoint:', err);
+            res.status(500).json({ error: 'Error creating keypoint' });
+        }
+    });
+
+    app.patch('/api/notes/:id/keypoints/:kpId', async (req, res) => {
+        try {
+            const { id, kpId } = req.params;
+            const { notepad } = await findNotepadById(id);
+            if (!notepad) return res.status(404).json({ error: 'Notepad not found' });
+            const content = await storage.readNoteContent(notepad);
+            const body = req.body && typeof req.body === 'object' ? req.body : {};
+
+            const updated = await storage.withKeypointWriteLock(notepad.id, async () => {
+                const kpDoc = await storage.readNoteKeypoints(notepad.id);
+                const idx = kpDoc.keypoints.findIndex(k => k.id === kpId);
+                if (idx === -1) return null;
+                const existing = kpDoc.keypoints[idx];
+                const next = { ...existing, updatedAt: Date.now() };
+                if (typeof body.label === 'string' && body.label.trim()) {
+                    next.label = body.label.trim().slice(0, 120);
+                }
+                if (body.role !== undefined) {
+                    next.role = normalizeKeypointRole(body.role, existing.role);
+                }
+                if (typeof body.quote === 'string' && body.quote.trim() && body.quote.trim() !== existing.quote) {
+                    const reanchored = createKeypointRecord(content, notepad.id, notepad.version || 1, {
+                        label: next.label,
+                        role: next.role,
+                        quote: body.quote,
+                        sectionSlug: body.sectionSlug || existing.sectionSlug
+                    }, req.actor);
+                    next.quote = reanchored.quote;
+                    next.prefixContext = reanchored.prefixContext;
+                    next.suffixContext = reanchored.suffixContext;
+                    next.sectionSlug = reanchored.sectionSlug;
+                    next.lineHint = reanchored.lineHint;
+                    next.baseNoteVersion = reanchored.baseNoteVersion;
+                }
+                kpDoc.keypoints[idx] = next;
+                await storage.writeNoteKeypoints(notepad.id, kpDoc);
+                return next;
+            });
+
+            if (!updated) return res.status(404).json({ error: 'Keypoint not found' });
+            res.json({ keypoint: { ...updated, located: locateKeypoint(content, updated) } });
+        } catch (err) {
+            if (err.statusCode) {
+                return res.status(err.statusCode).json({ error: err.message, code: err.code || 'KEYPOINT_ERROR' });
+            }
+            console.error('Error updating keypoint:', err);
+            res.status(500).json({ error: 'Error updating keypoint' });
+        }
+    });
+
+    app.delete('/api/notes/:id/keypoints/:kpId', async (req, res) => {
+        try {
+            const { id, kpId } = req.params;
+            const { notepad } = await findNotepadById(id);
+            if (!notepad) return res.status(404).json({ error: 'Notepad not found' });
+
+            const removed = await storage.withKeypointWriteLock(notepad.id, async () => {
+                const kpDoc = await storage.readNoteKeypoints(notepad.id);
+                const before = kpDoc.keypoints.length;
+                kpDoc.keypoints = kpDoc.keypoints.filter(k => k.id !== kpId);
+                if (kpDoc.keypoints.length === before) return false;
+                await storage.writeNoteKeypoints(notepad.id, kpDoc);
+                return true;
+            });
+
+            if (!removed) return res.status(404).json({ error: 'Keypoint not found' });
+            res.json({ success: true });
+        } catch (err) {
+            res.status(500).json({ error: 'Error deleting keypoint' });
         }
     });
 
@@ -133,7 +399,10 @@ function registerNoteRoutes(app, context) {
             if (result.conflict) {
                 return res.status(409).json({
                     error: 'Notepad has been updated on another device',
-                    currentVersion: result.currentVersion
+                    code: 'VERSION_CONFLICT',
+                    retryable: true,
+                    currentVersion: result.currentVersion,
+                    recoveryHint: 'Fetch the latest section/outline before retrying.'
                 });
             }
             if (result.unchanged) {
@@ -158,13 +427,30 @@ function registerNoteRoutes(app, context) {
     app.patch('/api/notes/:id', async (req, res) => {
         try {
             const { id } = req.params;
-            const { userId, baseVersion } = req.body;
+            const { userId, baseVersion } = req.body || {};
             const senderId = userId || 'api';
+
+            const idemKey = idempotencyStore.extractKey(req);
+            const idemCacheKey = idempotencyStore.buildKey({
+                actorId: req.actor?.id || 'human',
+                method: 'PATCH',
+                scope: `/api/notes/${id}`,
+                key: idemKey
+            });
+            if (idemCacheKey) {
+                const cached = idempotencyStore.get(idemCacheKey);
+                if (cached) return res.status(cached.status).json(cached.body);
+            }
 
             const result = await storage.withNotepadWriteLock(async () => {
                 const { data, notepad } = await findNotepadById(id);
                 if (!notepad) {
                     return { errorStatus: 404, error: 'Notepad not found' };
+                }
+
+                const policyViolation = checkAgentNoteEditPolicy(req.actor, notepad, [req.body?.action]);
+                if (policyViolation) {
+                    return { errorStatus: policyViolation.status, errorBody: policyViolation.body };
                 }
 
                 const clientVersion = Number(baseVersion);
@@ -187,6 +473,12 @@ function registerNoteRoutes(app, context) {
                     if (edit.target !== undefined) errorBody.target = edit.target;
                     if (edit.section !== undefined) errorBody.section = edit.section;
                     if (edit.matchCount !== undefined) errorBody.matchCount = edit.matchCount;
+                    if (edit.errorCode === 'section_not_found' || edit.errorCode === 'ambiguous_section') {
+                        errorBody.code = edit.errorCode.toUpperCase();
+                        errorBody.retryable = true;
+                        errorBody.outline = buildOutline(currentContent);
+                        errorBody.recoveryHint = 'Use an exact section.id slug from outline.';
+                    }
                     return { errorStatus: statusForEditError(edit.errorCode), errorBody };
                 }
 
@@ -218,9 +510,17 @@ function registerNoteRoutes(app, context) {
             });
 
             if (result.errorStatus) {
-                if (result.errorStatus === 400) return res.status(400).json(result.errorBody);
+                if (result.errorStatus === 400 || result.errorStatus === 403) {
+                    return res.status(result.errorStatus).json(result.errorBody);
+                }
                 if (result.errorStatus === 404) return res.status(404).json({ error: result.error });
-                return res.status(409).json({ error: result.error, currentVersion: result.currentVersion });
+                return res.status(409).json({
+                    error: result.error,
+                    code: 'VERSION_CONFLICT',
+                    retryable: true,
+                    currentVersion: result.currentVersion,
+                    recoveryHint: 'Fetch the latest section/outline before retrying.'
+                });
             }
 
             const includeContent = wantsContent(req);
@@ -232,10 +532,12 @@ function registerNoteRoutes(app, context) {
                 if (result.matchCount !== undefined) body.matchCount = result.matchCount;
                 if (result.replaced !== undefined) body.replaced = result.replaced;
                 if (result.section !== undefined) body.section = result.section;
+                if (idemCacheKey) idempotencyStore.set(idemCacheKey, { status: 200, body });
                 return res.json(body);
             }
             const body = { success: true, modified: false, version: result.version, ...getNoteEditStats(result) };
             if (includeContent) body.content = result.content;
+            if (idemCacheKey) idempotencyStore.set(idemCacheKey, { status: 200, body });
             res.json(body);
         } catch (err) {
             console.error('Error patching notes:', err);
@@ -250,13 +552,31 @@ function registerNoteRoutes(app, context) {
     app.post('/api/notes/:id/edits', async (req, res) => {
         try {
             const { id } = req.params;
-            const { userId, baseVersion, edits } = req.body;
+            const { userId, baseVersion, edits } = req.body || {};
             const senderId = userId || 'api';
+
+            const idemKey = idempotencyStore.extractKey(req);
+            const idemCacheKey = idempotencyStore.buildKey({
+                actorId: req.actor?.id || 'human',
+                method: 'POST',
+                scope: `/api/notes/${id}/edits`,
+                key: idemKey
+            });
+            if (idemCacheKey) {
+                const cached = idempotencyStore.get(idemCacheKey);
+                if (cached) return res.status(cached.status).json(cached.body);
+            }
 
             const result = await storage.withNotepadWriteLock(async () => {
                 const { data, notepad } = await findNotepadById(id);
                 if (!notepad) {
                     return { errorStatus: 404, error: 'Notepad not found' };
+                }
+
+                const actions = Array.isArray(edits) ? edits.map(item => item?.action) : [];
+                const policyViolation = checkAgentNoteEditPolicy(req.actor, notepad, actions);
+                if (policyViolation) {
+                    return { errorStatus: policyViolation.status, errorBody: policyViolation.body };
                 }
 
                 const clientVersion = Number(baseVersion);
@@ -276,6 +596,12 @@ function registerNoteRoutes(app, context) {
                     if (batch.target !== undefined) errorBody.target = batch.target;
                     if (batch.section !== undefined) errorBody.section = batch.section;
                     if (batch.matchCount !== undefined) errorBody.matchCount = batch.matchCount;
+                    if (batch.errorCode === 'section_not_found' || batch.errorCode === 'ambiguous_section') {
+                        errorBody.code = batch.errorCode.toUpperCase();
+                        errorBody.retryable = true;
+                        errorBody.outline = buildOutline(currentContent);
+                        errorBody.recoveryHint = 'Use an exact section.id slug from outline.';
+                    }
                     return { errorStatus: 400, errorBody };
                 }
 
@@ -299,9 +625,17 @@ function registerNoteRoutes(app, context) {
             });
 
             if (result.errorStatus) {
-                if (result.errorStatus === 400) return res.status(400).json(result.errorBody);
+                if (result.errorStatus === 400 || result.errorStatus === 403) {
+                    return res.status(result.errorStatus).json(result.errorBody);
+                }
                 if (result.errorStatus === 404) return res.status(404).json({ error: result.error });
-                return res.status(409).json({ error: result.error, currentVersion: result.currentVersion });
+                return res.status(409).json({
+                    error: result.error,
+                    code: 'VERSION_CONFLICT',
+                    retryable: true,
+                    currentVersion: result.currentVersion,
+                    recoveryHint: 'Fetch the latest section/outline before retrying.'
+                });
             }
 
             const includeContent = wantsContent(req);
@@ -310,10 +644,12 @@ function registerNoteRoutes(app, context) {
                 scheduleIndexNotepads();
                 const body = { success: true, modified: true, version: result.version, results: result.results, ...getNoteEditStats(result) };
                 if (includeContent) body.content = result.content;
+                if (idemCacheKey) idempotencyStore.set(idemCacheKey, { status: 200, body });
                 return res.json(body);
             }
             const body = { success: true, modified: false, version: result.version, results: result.results, ...getNoteEditStats(result) };
             if (includeContent) body.content = result.content;
+            if (idemCacheKey) idempotencyStore.set(idemCacheKey, { status: 200, body });
             res.json(body);
         } catch (err) {
             console.error('Error applying note edits:', err);

@@ -5,6 +5,7 @@ const {
     TRUSTED_DEVICE_MS,
     generateTotpSecret
 } = require('../scripts/security/auth-service');
+const { parseAgentTokens } = require('../config');
 
 // Module-level so server.js can reuse the exact format rule for its
 // fail-fast startup check (a set-but-invalid PIN must never boot into the
@@ -29,9 +30,13 @@ function registerAuthRoutes(app, context) {
         highlightLanguages: HIGHLIGHT_LANGUAGES,
         assetMaxFileBytes: ASSET_MAX_FILE_BYTES = 20 * 1024 * 1024,
         hiddenFloatingActions: HIDDEN_FLOATING_ACTIONS = [],
+        agentTokens: configuredAgentTokens = null,
         authService = null,
         auditLogger = null
     } = context;
+    const agentTokens = Array.isArray(configuredAgentTokens)
+        ? configuredAgentTokens
+        : parseAgentTokens(process.env.DUMBPAD_AGENT_TOKENS);
     const v2Enabled = Boolean(authService);
     const sessionCookieName = `${COOKIE_NAME}_session`;
     const deviceCookieName = `${COOKIE_NAME}_device`;
@@ -481,28 +486,84 @@ function registerAuthRoutes(app, context) {
         });
     });
 
+    function matchLegacyAgentToken(bearer) {
+        if (!bearer || agentTokens.length === 0) return null;
+        for (const entry of agentTokens) {
+            if (secureCompare(bearer, entry.secret)) return entry;
+        }
+        return null;
+    }
+
+    function defaultHumanActor() {
+        return { kind: 'human', id: 'human', label: 'Owner', writePolicy: 'direct' };
+    }
+
     app.use('/api', async (req, res, next) => {
-        if (req.path === '/verify-pin' || req.path === '/pin-required' || req.path === '/config' || req.path === '/meta' || req.path.startsWith('/auth/')) return next();
+        if (req.path === '/verify-pin' || req.path === '/pin-required' || req.path === '/config' || req.path === '/meta') {
+            return next();
+        }
+        if (req.path.startsWith('/auth/')) {
+            // Explicitly block agent Bearer tokens from accessing /api/auth/*
+            const authHeader = String(req.headers.authorization || '');
+            if (authHeader.startsWith('Bearer ')) {
+                const bearer = authHeader.slice(7);
+                if (!v2Enabled && matchLegacyAgentToken(bearer)) {
+                    return res.status(403).json({ error: 'Agent tokens cannot access authentication management endpoints', code: 'AGENT_FORBIDDEN' });
+                }
+                if (v2Enabled) {
+                    try {
+                        const apiToken = await authService.authorizeApiToken(bearer);
+                        if (apiToken?.role === 'agent') {
+                            return res.status(403).json({ error: 'Agent tokens cannot access authentication management endpoints', code: 'AGENT_FORBIDDEN' });
+                        }
+                    } catch {}
+                }
+            }
+            return next();
+        }
         try {
             if (!v2Enabled) {
-                if (PIN && isValidPin(PIN)) {
-                    const authorization = String(req.headers.authorization || '');
-                    const bearer = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
-                    const bearerOk = secureCompare(bearer, PIN);
-                    const cookieOk = secureCompare(req.cookies?.[COOKIE_NAME], PIN);
-                    if (!bearerOk && !cookieOk) {
-                        return res.status(401).json({ error: 'Unauthorized' });
+                const authorization = String(req.headers.authorization || '');
+                const bearer = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+                const matchedAgent = matchLegacyAgentToken(bearer);
+                if (matchedAgent) {
+                    req.auth = { kind: 'agent-token', agentName: matchedAgent.name };
+                    req.actor = {
+                        kind: 'agent',
+                        id: `agent:${matchedAgent.name}`,
+                        label: matchedAgent.name,
+                        writePolicy: matchedAgent.writePolicy
+                    };
+                } else {
+                    if (PIN && isValidPin(PIN)) {
+                        const bearerOk = secureCompare(bearer, PIN);
+                        const cookieOk = secureCompare(req.cookies?.[COOKIE_NAME], PIN);
+                        if (!bearerOk && !cookieOk) {
+                            return res.status(401).json({ error: 'Unauthorized' });
+                        }
+                        // Sliding renewal: refresh the browser cookie on authenticated
+                        // activity so an active session never expires mid-use. Bearer/API
+                        // token clients are stateless and intentionally excluded.
+                        if (cookieOk) {
+                            res.cookie(COOKIE_NAME, PIN, cookieOptions(cookieMaxAge));
+                        }
                     }
-                    // Sliding renewal: refresh the browser cookie on authenticated
-                    // activity so an active session never expires mid-use. Bearer/API
-                    // token clients are stateless and intentionally excluded.
-                    if (cookieOk) {
-                        res.cookie(COOKIE_NAME, PIN, cookieOptions(cookieMaxAge));
-                    }
+                    req.auth = { kind: 'legacy' };
+                    req.actor = defaultHumanActor();
                 }
-                req.auth = { kind: 'legacy' };
             } else {
                 req.auth = await authorizeRequest(req);
+                if (req.auth.kind === 'api-token' && req.auth.apiToken?.role === 'agent') {
+                    const label = req.auth.apiToken.name || req.auth.apiToken.id;
+                    req.actor = {
+                        kind: 'agent',
+                        id: `agent:${label}`,
+                        label,
+                        writePolicy: req.auth.apiToken.writePolicy || 'proposal'
+                    };
+                } else {
+                    req.actor = defaultHumanActor();
+                }
                 // Sliding renewal for browser sessions: re-issue the session
                 // cookie with its remaining (absolute) lifetime on
                 // authenticated activity, at most once per hour, so an
@@ -517,6 +578,24 @@ function registerAuthRoutes(app, context) {
                     }
                 }
             }
+
+            // Hard Agent guardrails: never allow agents to permanently delete
+            // trash or access destructive data-management routes.
+            if (req.actor?.kind === 'agent') {
+                if (req.path.startsWith('/data-management')) {
+                    return res.status(403).json({
+                        error: 'Agents cannot access data management endpoints',
+                        code: 'AGENT_FORBIDDEN'
+                    });
+                }
+                if (req.method === 'DELETE' && (req.path === '/trash' || req.path.startsWith('/trash/'))) {
+                    return res.status(403).json({
+                        error: 'Agents cannot permanently delete or empty trash',
+                        code: 'AGENT_FORBIDDEN'
+                    });
+                }
+            }
+
             return next();
         } catch (error) {
             return sendAuthError(res, error);

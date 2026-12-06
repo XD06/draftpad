@@ -38,6 +38,7 @@ const TRASH_INDEX_FILE = path.join(TRASH_DIR, 'index.json');
 const CANVASES_META_FILE = path.join(DATA_DIR, 'canvases-meta.json');
 const CANVASES_DIR = path.join(DATA_DIR, 'canvases');
 const CANVAS_PREVIEWS_DIR = path.join(DATA_DIR, 'canvases.previews');
+const KEYPOINTS_DIR = path.join(DATA_DIR, 'keypoints');
 const SHARE_THEME_FILE = path.join(DATA_DIR, 'share-theme.json');
 const STORAGE_LAYOUT = process.env.STORAGE_LAYOUT === 'split' ? 'split' : 'legacy';
 const STORAGE_BACKEND = process.env.STORAGE_BACKEND === 's3' ? 's3' : 'local';
@@ -96,6 +97,23 @@ let canvasWriteLock = Promise.resolve();
 async function withCanvasWriteLock(task) {
     const run = canvasWriteLock.then(task, task);
     canvasWriteLock = run.catch(() => {});
+    return run;
+}
+
+// Per-note async mutex for sidecar keypoints/<noteId>.json writes.
+// Acyclic lock order: withNotepadWriteLock -> withKeypointWriteLock -> withTrashWriteLock.
+const keypointWriteLocks = new Map();
+async function withKeypointWriteLock(noteId, task) {
+    const key = safeId(noteId) || '__global__';
+    const prev = keypointWriteLocks.get(key) || Promise.resolve();
+    const run = prev.then(task, task);
+    const tail = run.catch(() => {});
+    keypointWriteLocks.set(key, tail);
+    tail.finally(() => {
+        if (keypointWriteLocks.get(key) === tail) {
+            keypointWriteLocks.delete(key);
+        }
+    });
     return run;
 }
 
@@ -647,6 +665,7 @@ async function initStorage() {
     await fs.mkdir(TRASH_CANVASES_DIR, { recursive: true });
     await fs.mkdir(CANVASES_DIR, { recursive: true });
     await fs.mkdir(CANVAS_PREVIEWS_DIR, { recursive: true });
+    await fs.mkdir(KEYPOINTS_DIR, { recursive: true });
 
     if (!await pathExists(NOTEPADS_FILE)) {
         const now = Date.now();
@@ -1709,6 +1728,73 @@ async function deleteCanvasPreview(id) {
     await fs.rm(canvasPreviewPath(filename), { force: true });
 }
 
+function keypointFilePath(noteId) {
+    const filename = safeId(noteId);
+    if (!filename) throw new Error('Note id is required for keypoints');
+    return path.join(KEYPOINTS_DIR, `${filename}.json`);
+}
+
+function normalizeNoteKeypointsDoc(raw) {
+    const list = Array.isArray(raw?.keypoints) ? raw.keypoints.filter(kp => kp && kp.id && kp.quote) : [];
+    return {
+        schemaVersion: 1,
+        keypoints: list
+    };
+}
+
+async function readNoteKeypoints(noteId) {
+    await init();
+    const filename = safeId(noteId);
+    if (!filename) return { schemaVersion: 1, keypoints: [] };
+    if (isS3Backend()) {
+        return normalizeNoteKeypointsDoc(await s3ReadJSON(`keypoints/${filename}.json`, { schemaVersion: 1, keypoints: [] }));
+    }
+    return normalizeNoteKeypointsDoc(await readJSON(keypointFilePath(filename), { schemaVersion: 1, keypoints: [] }));
+}
+
+async function writeNoteKeypoints(noteId, doc) {
+    await init();
+    const filename = safeId(noteId);
+    if (!filename) throw new Error('Note id is required for keypoints');
+    const normalized = normalizeNoteKeypointsDoc(doc);
+    if (isS3Backend()) {
+        await s3WriteJSON(`keypoints/${filename}.json`, normalized);
+        return normalized;
+    }
+    await writeJSON(keypointFilePath(filename), normalized);
+    return normalized;
+}
+
+async function deleteNoteKeypoints(noteId) {
+    await init();
+    const filename = safeId(noteId);
+    if (!filename) return;
+    if (isS3Backend()) {
+        await s3.deleteObject(s3Key(`keypoints/${filename}.json`));
+        return;
+    }
+    await fs.rm(keypointFilePath(filename), { force: true });
+}
+
+async function listAllKeypointNoteIds() {
+    await init();
+    if (isS3Backend()) {
+        const entries = await s3.listObjects(s3Key('keypoints/'));
+        const prefix = s3Key('keypoints/');
+        return entries
+            .map(entry => String(entry.key || ''))
+            .filter(key => key.startsWith(prefix) && key.endsWith('.json'))
+            .map(key => key.slice(prefix.length, -5))
+            .filter(Boolean);
+    }
+    await fs.mkdir(KEYPOINTS_DIR, { recursive: true });
+    const entries = await fs.readdir(KEYPOINTS_DIR, { withFileTypes: true });
+    return entries
+        .filter(entry => entry.isFile() && entry.name.endsWith('.json'))
+        .map(entry => entry.name.slice(0, -5))
+        .filter(Boolean);
+}
+
 async function moveCanvasToTrash(canvas) {
     if (!canvas?.id) throw new Error('moveCanvasToTrash requires a canvas');
     const scene = await readCanvasScene(canvas.id);
@@ -2083,6 +2169,7 @@ module.exports = {
     withInstantDraftWriteLock,
     withNotepadWriteLock,
     withCanvasWriteLock,
+    withKeypointWriteLock,
     withAgentRunWriteLock,
     withTrashWriteLock,
     readThoughts,
@@ -2137,6 +2224,10 @@ module.exports = {
     readCanvasPreview,
     writeCanvasPreview,
     deleteCanvasPreview,
+    readNoteKeypoints,
+    writeNoteKeypoints,
+    deleteNoteKeypoints,
+    listAllKeypointNoteIds,
     listTrashItems,
     getTrashItem,
     readTrashPayload,
@@ -2169,6 +2260,7 @@ module.exports = {
         CANVASES_META_FILE,
         CANVASES_DIR,
         CANVAS_PREVIEWS_DIR,
+        KEYPOINTS_DIR,
         SHARE_THEME_FILE
     },
     getS3Prefix,

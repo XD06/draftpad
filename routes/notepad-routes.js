@@ -1,3 +1,22 @@
+const ALLOWED_NOTE_TYPES = new Set(['scratch', 'project', 'reference', 'log']);
+const ALLOWED_NOTE_STATUSES = new Set(['inbox', 'active', 'archived']);
+
+function normalizeSidecarList(list, { maxItems = 10, maxLength = 60 } = {}) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const raw of list) {
+        const clean = String(raw || '').trim().slice(0, maxLength);
+        if (!clean) continue;
+        const key = clean.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(clean);
+        if (out.length >= maxItems) break;
+    }
+    return out;
+}
+
 function registerNotepadRoutes(app, context) {
     const {
         storage,
@@ -43,7 +62,7 @@ function registerNotepadRoutes(app, context) {
 
     app.post('/api/notepads', async (req, res) => {
         try {
-            const { name, content, id: requestedId } = req.body || {};
+            const { name, content, id: requestedId, type, projects, tags, status } = req.body || {};
             await storage.init();
 
             const newNotepad = await storage.withNotepadWriteLock(async () => {
@@ -65,6 +84,18 @@ function registerNotepadRoutes(app, context) {
                     createdAt: Date.now(),
                     updatedAt: Date.now()
                 };
+                const cleanType = typeof type === 'string' && ALLOWED_NOTE_TYPES.has(type.trim().toLowerCase())
+                    ? type.trim().toLowerCase()
+                    : undefined;
+                const cleanProjects = Array.isArray(projects) ? normalizeSidecarList(projects, { maxItems: 10, maxLength: 60 }) : undefined;
+                const cleanTags = Array.isArray(tags) ? normalizeSidecarList(tags, { maxItems: 24, maxLength: 48 }) : undefined;
+                const cleanStatus = typeof status === 'string' && ALLOWED_NOTE_STATUSES.has(status.trim().toLowerCase())
+                    ? status.trim().toLowerCase()
+                    : undefined;
+                if (cleanType) np.type = cleanType;
+                if (cleanProjects) np.projects = cleanProjects;
+                if (cleanTags) np.tags = cleanTags;
+                if (cleanStatus) np.status = cleanStatus;
                 data.notepads.push(np);
                 await storage.saveNotepadsMeta(data);
                 await storage.writeNoteContent(np, content || '');
@@ -261,6 +292,67 @@ function registerNotepadRoutes(app, context) {
         } catch (err) {
             console.error('Error updating notepad pin:', err);
             res.status(500).json({ error: 'Error updating notepad pin' });
+        }
+    });
+
+    // Sidecar organization metadata update (type / projects / tags / status).
+    // Deliberately does NOT bump content version so agent metadata updates
+    // never race with or conflict against active human prose editing.
+    app.patch('/api/notepads/:id/meta', async (req, res) => {
+        try {
+            const { id } = req.params;
+            const body = req.body && typeof req.body === 'object' ? req.body : {};
+
+            if (body.type !== undefined) {
+                const candidate = String(body.type || '').trim().toLowerCase();
+                if (!ALLOWED_NOTE_TYPES.has(candidate)) {
+                    return res.status(400).json({ error: 'type must be scratch, project, reference, or log', code: 'INVALID_NOTE_TYPE' });
+                }
+            }
+            if (body.status !== undefined) {
+                const candidate = String(body.status || '').trim().toLowerCase();
+                if (!ALLOWED_NOTE_STATUSES.has(candidate)) {
+                    return res.status(400).json({ error: 'status must be inbox, active, or archived', code: 'INVALID_NOTE_STATUS' });
+                }
+            }
+
+            const result = await storage.withNotepadWriteLock(async () => {
+                const { data, notepad } = await findNotepadById(id);
+                if (!notepad) return { notFound: true };
+
+                if (body.type !== undefined) {
+                    notepad.type = String(body.type).trim().toLowerCase();
+                }
+                if (body.projects !== undefined) {
+                    notepad.projects = normalizeSidecarList(body.projects, { maxItems: 10, maxLength: 60 });
+                }
+                if (body.tags !== undefined) {
+                    notepad.tags = normalizeSidecarList(body.tags, { maxItems: 24, maxLength: 48 });
+                }
+                if (body.status !== undefined) {
+                    notepad.status = String(body.status).trim().toLowerCase();
+                }
+
+                await storage.saveNotepadsMeta(data);
+                return { notepad };
+            });
+
+            if (result.notFound) {
+                return res.status(404).json({ error: 'Notepad not found' });
+            }
+
+            res.json({
+                id: result.notepad.id,
+                name: result.notepad.name,
+                version: result.notepad.version || 1,
+                type: result.notepad.type || 'scratch',
+                projects: Array.isArray(result.notepad.projects) ? result.notepad.projects : [],
+                tags: Array.isArray(result.notepad.tags) ? result.notepad.tags : [],
+                status: result.notepad.status || 'active'
+            });
+        } catch (err) {
+            console.error('Error updating notepad sidecar meta:', err);
+            res.status(500).json({ error: 'Error updating notepad metadata' });
         }
     });
 

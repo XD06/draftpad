@@ -1926,3 +1926,24 @@ Relations 更新事件：
 - `DELETE /api/canvases/:id`：软删除移入垃圾桶（返回 `{ success: true, trashId }`，可通过 `POST /api/trash/:trashId/restore` 恢复）。
 
 全局搜索 `/api/search` 已新增 `scope=canvases`（并纳入 `scope=all`），返回 `type: "canvas"` 结果。
+
+---
+
+## Agent 定向读取、关键点与原生 MCP（Stage 1A）
+
+### 定向读取与侧车元数据
+- `GET /api/notes/:id/outline`：返回 `{ version, type, projects, tags, status, outline, keypointsSummary }`，其中 `outline` 每项包含 `id / text / level / line / endLine / chars / todoOpenCount / todoDoneCount / keypointCount`（自动过滤围栏代码块内的假标题与假待办）。
+- `GET /api/notes/:id/sections/:slug?includeChildren=0|1`：按小节定向读取正文及该节命中的关键点；小节不存在或重名时返回 `400` 并附带 `outline` 与 `recoveryHint` 供 Agent 自愈重试。
+- `PATCH /api/notepads/:id/meta`：更新侧车 `{ type, projects, tags, status }`，**不递增**正文 `version`。
+- `GET /api/keypoints?project=&role=&noteId=&q=&limit=50`：跨文章查询侧车关键点，附带三步自愈定位结果 `located`（`anchored / relocated / fuzzy / orphaned`）。
+- `GET / POST /api/notes/:id/keypoints`、`PATCH / DELETE /api/notes/:id/keypoints/:kpId`：单篇文章关键点 CRUD，不污染 Markdown 正文且不递增正文 `version`。
+
+### Agent Token 鉴权、守卫与幂等
+- Legacy PIN 模式支持环境变量 `DUMBPAD_AGENT_TOKENS=name:policy:secret,...`（`secret >= 24` 字符，`policy` 为 `proposal | direct`）；Auth V2 模式 `POST /api/auth/api-tokens` 支持 `{ role: "standard" | "agent", writePolicy: "proposal" | "direct" }`。
+- 凡 `req.actor.kind === 'agent'`：永久拦截 `overwrite`（`403 AGENT_OVERWRITE_FORBIDDEN`）、`type: "log"` 非追加操作（`403 LOG_APPEND_ONLY`）、`DELETE /api/trash*`、`/api/data-management/*` 与 `/api/auth/*`（`403 AGENT_FORBIDDEN`）。
+- `PATCH /api/notes/:id` 与 `POST /api/notes/:id/edits` 支持 `Idempotency-Key` 请求头（或 `idempotencyKey` / `mutationId` 字段），24h TTL / 2000 条 LRU 防重复写入；`409` 与小节失配均返回结构化 `code / retryable / recoveryHint`。
+
+### 原生 Streamable HTTP MCP（`POST /api/mcp`）
+- JSON-RPC 2.0 协议，支持 `initialize`（`protocolVersion: "2025-03-26"`）、`notifications/initialized`（HTTP `202`）、`ping`、`tools/list` 与 `tools/call`。
+- 内置 8 个标准工具：`get_workspace_overview`、`search_workspace`、`get_document_outline`（支持 `notepad` 与 `canvas` 拓扑投影）、`read_targeted_content`、`read_full_content`、`capture_content`、`update_metadata_and_keypoints`、`edit_article_content`。
+- 附零依赖本地转发脚本 `scripts/mcp-stdio-bridge.js`（环境变量 `DUMBPAD_URL`、`DUMBPAD_AGENT_TOKEN`），供仅支持本地 `stdio` 的 MCP 客户端直接接入。

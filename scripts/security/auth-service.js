@@ -369,7 +369,7 @@ class AuthService {
         });
     }
 
-    async createApiToken(sessionToken, { name, scopes, expiresAt = null } = {}) {
+    async createApiToken(sessionToken, { name, scopes, expiresAt = null, role = 'standard', writePolicy = 'proposal' } = {}) {
         return this.runStateMutation(async () => {
             const state = await this.loadState();
             const now = this.now();
@@ -379,18 +379,36 @@ class AuthService {
             if (parsedExpiresAt !== null && (!Number.isFinite(parsedExpiresAt) || parsedExpiresAt <= now)) {
                 throw new AuthServiceError('INVALID_API_TOKEN_EXPIRY', 'API token expiry must be in the future');
             }
+            const cleanRole = String(role || 'standard').trim().toLowerCase();
+            if (cleanRole !== 'standard' && cleanRole !== 'agent') {
+                throw new AuthServiceError('INVALID_API_TOKEN_ROLE', 'API token role must be "standard" or "agent"');
+            }
+            const cleanPolicy = String(writePolicy || 'proposal').trim().toLowerCase();
+            if (cleanPolicy !== 'proposal' && cleanPolicy !== 'direct') {
+                throw new AuthServiceError('INVALID_API_TOKEN_POLICY', 'API token writePolicy must be "proposal" or "direct"');
+            }
             const record = {
                 id: crypto.randomUUID(),
                 tokenHash: hashToken(token),
                 name: safeLabel(name, 'API token'),
                 scopes: allowedScopes(scopes),
+                role: cleanRole,
+                writePolicy: cleanRole === 'agent' ? cleanPolicy : 'direct',
                 createdAt: now,
                 expiresAt: parsedExpiresAt,
                 lastUsedAt: null
             };
             state.apiTokens.push(record);
             await this.saveState(state);
-            return { token, id: record.id, name: record.name, scopes: record.scopes, expiresAt: record.expiresAt };
+            return {
+                token,
+                id: record.id,
+                name: record.name,
+                scopes: record.scopes,
+                role: record.role,
+                writePolicy: record.writePolicy,
+                expiresAt: record.expiresAt
+            };
         });
     }
 
@@ -422,7 +440,13 @@ class AuthService {
         if (!record || (requiredScope && !record.scopes.includes(requiredScope))) {
             throw new AuthServiceError('UNAUTHORIZED', 'Authentication is required', 401);
         }
-        const response = { id: record.id, scopes: [...record.scopes] };
+        const response = {
+            id: record.id,
+            name: record.name || 'API token',
+            scopes: [...record.scopes],
+            role: record.role === 'agent' ? 'agent' : 'standard',
+            writePolicy: record.role === 'agent' ? (record.writePolicy === 'direct' ? 'direct' : 'proposal') : 'direct'
+        };
         if (now - Number(record.lastUsedAt || 0) < ACTIVITY_TOUCH_MS) return response;
         return this.runStateMutation(async () => {
             const current = await this.loadState();
@@ -432,7 +456,13 @@ class AuthService {
             }
             active.lastUsedAt = this.now();
             await this.saveState(current);
-            return { id: active.id, scopes: [...active.scopes] };
+            return {
+                id: active.id,
+                name: active.name || 'API token',
+                scopes: [...active.scopes],
+                role: active.role === 'agent' ? 'agent' : 'standard',
+                writePolicy: active.role === 'agent' ? (active.writePolicy === 'direct' ? 'direct' : 'proposal') : 'direct'
+            };
         });
     }
 }

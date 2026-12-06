@@ -119,6 +119,125 @@ function sectionBodyRange(source, outline, index) {
     return { bodyStart, bodyEnd };
 }
 
+// Compute line span [startLine, endLine) and char span [startOffset, endOffset)
+// for a heading section. When includeChildren=true, extends until the next
+// heading with level <= target.level; otherwise stops at the next heading.
+function computeSectionSpan(source, outline, index, { includeChildren = false } = {}) {
+    const lines = String(source || '').split('\n');
+    const offsets = lineStartOffsets(source);
+    const target = outline[index];
+    let nextHeading = null;
+    for (let i = index + 1; i < outline.length; i += 1) {
+        if (!includeChildren || outline[i].level <= target.level) {
+            nextHeading = outline[i];
+            break;
+        }
+    }
+    const startLine = target.line;
+    const endLine = nextHeading ? nextHeading.line : lines.length;
+    const startOffset = offsets[startLine] ?? 0;
+    const bodyStart = startLine + 1 < offsets.length ? offsets[startLine + 1] : source.length;
+    const endOffset = nextHeading ? (offsets[nextHeading.line] ?? source.length) : source.length;
+    return { startLine, endLine, startOffset, bodyStart, endOffset };
+}
+
+const TODO_OPEN_RE = /^\s*(?:[-*+]|\d+\.)\s+\[(?: |\/|-)\]\s+/;
+const TODO_DONE_RE = /^\s*(?:[-*+]|\d+\.)\s+\[[xX]\]\s+/;
+
+// Count Markdown task items inside a slice of lines, skipping fenced code blocks.
+function countTodosInLines(lines) {
+    let open = 0;
+    let done = 0;
+    let fenceMarker = null;
+    let fenceLength = 0;
+    for (const line of lines) {
+        const fence = line.match(FENCE_RE);
+        if (fenceMarker) {
+            if (fence && fence[1][0] === fenceMarker && fence[1].length >= fenceLength
+                && !line.trim().slice(fence[1].length).includes(fenceMarker)) {
+                fenceMarker = null;
+            }
+            continue;
+        }
+        if (fence) {
+            fenceMarker = fence[1][0];
+            fenceLength = fence[1].length;
+            continue;
+        }
+        if (TODO_DONE_RE.test(line)) done += 1;
+        else if (TODO_OPEN_RE.test(line)) open += 1;
+    }
+    return { todoOpenCount: open, todoDoneCount: done };
+}
+
+// Enhanced outline with per-section character count, task counters, and
+// optional keypoint count (preserves historical id/text/level/line fields).
+function buildDetailedOutline(content, keypoints = []) {
+    const source = String(content || '');
+    const lines = source.split('\n');
+    const outline = buildOutline(source);
+    const kpCounts = new Map();
+    for (const kp of Array.isArray(keypoints) ? keypoints : []) {
+        const slug = String(kp?.sectionSlug || '').trim();
+        if (!slug) continue;
+        kpCounts.set(slug, (kpCounts.get(slug) || 0) + 1);
+    }
+
+    return outline.map((heading, index) => {
+        const span = computeSectionSpan(source, outline, index, { includeChildren: false });
+        const sectionLines = lines.slice(span.startLine + 1, span.endLine);
+        const bodyText = source.slice(span.bodyStart, span.endOffset);
+        const { todoOpenCount, todoDoneCount } = countTodosInLines(sectionLines);
+        return {
+            id: heading.id,
+            text: heading.text,
+            level: heading.level,
+            line: heading.line,
+            endLine: span.endLine,
+            chars: bodyText.length,
+            todoOpenCount,
+            todoDoneCount,
+            keypointCount: kpCounts.get(heading.id) || 0
+        };
+    });
+}
+
+// Read a single Markdown section by slug or exact heading text.
+// Returns { ok: true, section, content } or { ok: false, errorCode, error, outline }.
+function readSection(content, identifier, { includeChildren = false } = {}) {
+    const source = String(content || '');
+    const outline = buildOutline(source);
+    const found = findSection(outline, identifier);
+    if (found.error) {
+        const message = found.error === 'ambiguous_section'
+            ? 'Multiple headings share that text; target it by slug from outline.'
+            : (found.error === 'missing_section'
+                ? 'Section identifier is required.'
+                : 'Section heading not found in document. Use an exact section.id slug from outline.');
+        return {
+            ok: false,
+            errorCode: found.error,
+            error: message,
+            ...(found.matchCount ? { matchCount: found.matchCount } : {}),
+            outline
+        };
+    }
+    const index = outline.indexOf(found.section);
+    const span = computeSectionSpan(source, outline, index, { includeChildren: Boolean(includeChildren) });
+    const slice = source.slice(span.startOffset, span.endOffset).replace(/\n+$/, '');
+    return {
+        ok: true,
+        section: {
+            id: found.section.id,
+            text: found.section.text,
+            level: found.section.level,
+            line: found.section.line,
+            endLine: span.endLine
+        },
+        content: slice
+    };
+}
+
 // Count non-overlapping occurrences of `needle` in `haystack`.
 function countOccurrences(haystack, needle) {
     if (!needle) return 0;
@@ -322,6 +441,11 @@ module.exports = {
     VALID_ACTIONS,
     countOccurrences,
     buildOutline,
+    buildDetailedOutline,
+    findSection,
+    lineStartOffsets,
+    sectionBodyRange,
+    readSection,
     applyNoteEdit,
     applyNoteEdits,
     statusForEditError

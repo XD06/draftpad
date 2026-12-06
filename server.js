@@ -18,7 +18,7 @@ const {
     migrateAllNotepadsToNameBasedFiles, 
     migrateDefaultNotepad 
 } = require('./scripts/notepad-migration');
-const { TRUST_PROXY, TRUSTED_PROXY_IPS, HIDDEN_FLOATING_ACTIONS } = require('./config');
+const { TRUST_PROXY, TRUSTED_PROXY_IPS, HIDDEN_FLOATING_ACTIONS, AGENT_TOKENS } = require('./config');
 const { getClientIp } = require('./utils/ipExtractor');
 const { createSearchIndex } = require('./server/indexing');
 const { createSearchRegistry } = require('./server/search/registry');
@@ -38,6 +38,8 @@ const { AuditLogger } = require('./scripts/security/audit-log');
 const { registerAssetRoutes } = require('./routes/asset-routes');
 const { registerAgentRoutes } = require('./routes/agent-routes');
 const { registerCanvasRoutes } = require('./routes/canvas-routes');
+const { registerMcpRoutes } = require('./routes/mcp-routes');
+const { createIdempotencyStore } = require('./scripts/coauthor/idempotency-store');
 const { registerDataManagementRoutes } = require('./routes/data-management-routes');
 const { registerNoteRoutes } = require('./routes/note-routes');
 const { registerNotepadRoutes } = require('./routes/notepad-routes');
@@ -349,7 +351,8 @@ registerAuthRoutes(app, {
     assetVersioning,
     highlightLanguages: HIGHLIGHT_LANGUAGES,
     assetMaxFileBytes: ASSET_MAX_FILE_BYTES,
-    hiddenFloatingActions: HIDDEN_FLOATING_ACTIONS
+    hiddenFloatingActions: HIDDEN_FLOATING_ACTIONS,
+    agentTokens: AGENT_TOKENS
 });
 
 registerShareRoutes(app, {
@@ -672,6 +675,8 @@ registerTrashRoutes(app, {
     withRelationWriteLock: aiQueue._private?.withRelationWriteLock
 });
 
+const idempotencyStore = createIdempotencyStore();
+
 registerNoteRoutes(app, {
     storage,
     dataDir: DATA_DIR,
@@ -681,7 +686,19 @@ registerNoteRoutes(app, {
     pageHistoryCookieAge,
     findNotepadById,
     broadcastUpdate,
-    scheduleIndexNotepads
+    scheduleIndexNotepads,
+    idempotencyStore
+});
+
+registerMcpRoutes(app, {
+    storage,
+    searchRegistry,
+    findNotepadById,
+    generateUniqueName,
+    broadcastUpdate,
+    broadcastWebSocketMessage,
+    scheduleIndexNotepads,
+    idempotencyStore
 });
 
 registerNotepadRoutes(app, {
