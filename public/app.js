@@ -19,6 +19,7 @@ import {
     renderSidebar,
     renderRecentFiles,
     renderCanvasSidebarList,
+    setSidebarFilterProvider,
     trackRecentFile,
     updateSidebarSelection
 } from './sidebar.js';
@@ -1430,6 +1431,39 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.addEventListener('thoughts_update', () => {
         if (!thoughtsManager) void ensureThoughtsManager().catch(() => {});
     });
+    window.addEventListener('proposals_update', () => {
+        if (!coauthorManager) {
+            void ensureCoauthorManager().then(m => m.refreshProposals()).catch(() => {});
+        }
+    });
+    window.addEventListener('dumbpad:open-keypoint-dialog', (event) => {
+        if (!coauthorManager) {
+            const quote = event.detail?.quote;
+            void ensureCoauthorManager().then(m => {
+                if (currentNotepadId) void m.onNoteOpened(currentNotepadId);
+                if (quote) m.openKeypointDialog(quote);
+            }).catch(() => {});
+        }
+    });
+    window.addEventListener('dumbpad:open-doc-menu', (event) => {
+        if (!coauthorManager) {
+            const detail = event.detail || {};
+            void ensureCoauthorManager().then(m => {
+                if (currentNotepadId) m.currentNoteId = currentNotepadId;
+                if (detail.noteId) m.openDocMenu(detail.noteId, detail.rect, 'sidebar');
+            }).catch(() => {});
+        }
+    });
+    document.getElementById('coauthor-doc-menu-btn')?.addEventListener('click', (event) => {
+        if (!coauthorManager && currentNotepadId) {
+            event.stopPropagation();
+            const rect = event.currentTarget.getBoundingClientRect();
+            void ensureCoauthorManager().then(m => {
+                m.currentNoteId = currentNotepadId;
+                m.openDocMenu(currentNotepadId, rect);
+            }).catch(() => {});
+        }
+    });
 
     window.addEventListener('notes_update', (event) => {
         const detail = event.detail || {};
@@ -1444,6 +1478,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (isSavedUpdate) {
             confirmRemoteNoteVersion(currentNotepadId, remoteVersion);
             applyNoteEditStats(currentNotepadId, detail);
+            if (detail.userId !== userId) {
+                coauthorManager?.refreshCurrentNoteSidecar(currentNotepadId);
+            }
         }
         const isOwnAck = detail.userId === userId || (detail.saveId && pendingNoteSaveIds.has(detail.saveId));
         if (detail.saveId) pendingNoteSaveIds.delete(detail.saveId);
@@ -1594,10 +1631,76 @@ document.addEventListener('DOMContentLoaded', async () => {
         directoryTree?.classList.toggle('active', target === 'directory');
         recentFilesMobile?.classList.toggle('active', target === 'recent');
         canvasesPanel?.classList.toggle('active', target === 'canvases');
+        const orgFilters = document.getElementById('directory-org-filters');
+        if (orgFilters) orgFilters.hidden = target !== 'directory';
         if (target === 'canvases') {
             ensureCanvasStylesheet();
             void loadCanvasesList();
         }
+    }
+
+    let coauthorManager = null;
+    let coauthorManagerPromise = null;
+
+    function ensureCoauthorManager() {
+        if (coauthorManager) return Promise.resolve(coauthorManager);
+        if (!coauthorManagerPromise) {
+            coauthorManagerPromise = import('./managers/coauthor-manager.js').then(({ CoauthorManager }) => {
+                coauthorManager = new CoauthorManager({
+                    getCurrentNotepad: () => findNotepadByIdOrName(currentNotepads, currentNotepadId) || null,
+                    getAllNotepads: () => currentNotepads,
+                    getEditor: () => editorInstance,
+                    getCurrentNoteText: () => editor?.value || '',
+                    getLastToc: () => lastGeneratedToc,
+                    onNoteMutated: async (noteId) => {
+                        if (!noteId || noteId !== currentNotepadId) return;
+                        const data = await fetchNoteData(noteId, { silent: true });
+                        if (!data || currentNotepadId !== noteId) return;
+                        const content = data.content || '';
+                        isApplyingRemoteUpdate = true;
+                        editor.applyRemoteValue(content);
+                        isApplyingRemoteUpdate = false;
+                        hasUnsavedChanges = false;
+                        setCurrentNoteVersion(noteId, data.version || 1);
+                        applyNoteEditStats(noteId, data);
+                        cacheSyncedNote(noteId, content, { version: data.version || 1 });
+                        debouncedUpdateToC();
+                    },
+                    onNotepadsRefresh: async () => {
+                        await loadNotepads({ loadCurrentNote: false, silent: true });
+                    },
+                    onOrgFilterChange: () => {
+                        renderSidebar(currentNotepads, currentNotepadId, selectNotepad, deleteNotepadById, renameNotepadById, toggleNotepadPin, directorySearchQuery);
+                    },
+                    onOpenNotepad: async (noteId) => {
+                        if (!noteId) return;
+                        await selectNotepad(noteId);
+                    },
+                    onStyleChanged: (nextStyle) => {
+                        const saved = settingsManager.getSettings() || settingsManager.defaultSettings();
+                        saved.aiMarkStyle = nextStyle;
+                        storageManager.save(settingsManager.SETTINGS_KEY, saved);
+                        if (settingsManager.settingsAiMarkStyle) {
+                            settingsManager.settingsAiMarkStyle.value = nextStyle;
+                        }
+                    },
+                    onJumpToHeading: (slug) => {
+                        if (slug) editorInstance?.scrollToHeadingId?.(slug, { flash: true });
+                    },
+                    onTogglePin: toggleNotepadPin,
+                    onRenameNotepad: renameNotepadById,
+                    onDeleteNotepad: deleteNotepadById,
+                    onCopyLink: () => copyLinkBtn?.click(),
+                    toaster
+                });
+                setSidebarFilterProvider((list) => (coauthorManager ? coauthorManager.getSidebarFilterResult(list) : null));
+                return coauthorManager;
+            }).catch((err) => {
+                coauthorManagerPromise = null;
+                throw err;
+            });
+        }
+        return coauthorManagerPromise;
     }
 
     function ensureCanvasApiClient() {
@@ -3065,6 +3168,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function renderNotepadLists(selectedId = currentNotepadId, noteHistory = selectedId) {
         renderSidebar(currentNotepads, selectedId, selectNotepad, deleteNotepadById, renameNotepadById, toggleNotepadPin, directorySearchQuery);
+        coauthorManager?.renderOrgFilters(currentNotepads);
         renderRecentFiles(selectedId, currentNotepads, selectNotepad, deleteNotepadById, renameNotepadById, toggleNotepadPin);
         cacheNotepads(noteHistory, selectedId);
         if (settingsModal?.classList.contains('visible')) {
@@ -3520,6 +3624,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
             });
             renderSidebar(currentNotepads, currentNotepadId, selectNotepad, deleteNotepadById, renameNotepadById, toggleNotepadPin, directorySearchQuery);
+            coauthorManager?.renderOrgFilters(currentNotepads);
             updateArticleMeta();
             
             currentNotepadId = handleQueryParameterSelection(currentNotepads, data['note_history']);
@@ -3947,6 +4052,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         tocList.innerHTML = markHtml;
         tocList.scrollTop = prevTocScrollTop;
         tocMarkRefs = markRefs;
+        coauthorManager?.decorateTocList(tocList);
+        coauthorManager?.syncEditorDecorations();
         updateTocReadingProgress(true);
         readingProgressController?.scheduleSync();
 
@@ -6563,6 +6670,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const schedulePostLoadWork = () => {
             if (token !== selectionToken || currentNotepadId !== selectedNotepad.id) return;
+            coauthorManager?.onNoteOpened(selectedNotepad.id);
             if (isArticleTocVisible()) {
                 updateToC();
             } else {
@@ -7547,6 +7655,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function applySettings(s, options = {}) {
         if (!s) return;
+        const aiMarkStyle = s.aiMarkStyle === 'heading-chip' || s.aiMarkStyle === 'off' ? s.aiMarkStyle : 'underline';
+        document.documentElement.dataset.aiMarkStyle = aiMarkStyle;
+        coauthorManager?.setMarkStyle(aiMarkStyle);
         const theme = currentTheme || document.documentElement.getAttribute('data-theme') || 'light';
         applyAppearanceSettings(s.appearance, theme, document.documentElement, {
             storage: typeof window !== 'undefined' ? window.localStorage : null,
@@ -7975,6 +8086,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (hasPendingStorageOutbox('dumbpad_thoughts_outbox_v1')) {
             scheduleIdleTask(() => { ensureThoughtsManager().catch(() => {}); });
         }
+
+        // 延迟空闲挂载 Stage 2 人机共维控制器（不阻塞首屏冷启动，也不拉入初始静态 import 图）
+        scheduleIdleTask(() => {
+            ensureCoauthorManager().then((mgr) => {
+                mgr.renderOrgFilters(currentNotepads);
+                if (currentNotepadId) void mgr.onNoteOpened(currentNotepadId);
+                void mgr.refreshProposals();
+            }).catch(() => {});
+        });
     };
 
     initializeApp();

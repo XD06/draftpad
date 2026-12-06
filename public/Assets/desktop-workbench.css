@@ -62,6 +62,8 @@
     html[data-desktop-workbench][data-initial-workspace="today"] #desktop-left-header-actions,
     html[data-desktop-workbench][data-initial-workspace="thoughts"] #directory-search-row,
     html[data-desktop-workbench][data-initial-workspace="today"] #directory-search-row,
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #directory-org-filters,
+    html[data-desktop-workbench][data-initial-workspace="today"] #directory-org-filters,
     html[data-desktop-workbench][data-initial-workspace="thoughts"] #directory-tree,
     html[data-desktop-workbench][data-initial-workspace="today"] #directory-tree,
     html[data-desktop-workbench][data-initial-workspace="thoughts"] #recent-files-panel,
@@ -71,6 +73,7 @@
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-left .sidebar-tabs,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #desktop-left-header-actions,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #directory-search-row,
+    body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #directory-org-filters,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #directory-tree,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #recent-files-panel,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #canvases-list-panel {
@@ -89,14 +92,29 @@
     html[data-desktop-workbench][data-initial-workspace="today"] #sidebar-right #article-toc-progress,
     html[data-desktop-workbench][data-initial-workspace="thoughts"] #sidebar-right #article-toc-list,
     html[data-desktop-workbench][data-initial-workspace="today"] #sidebar-right #article-toc-list,
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #sidebar-right #coauthor-right-tabs,
+    html[data-desktop-workbench][data-initial-workspace="today"] #sidebar-right #coauthor-right-tabs,
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #sidebar-right #coauthor-ledger-pane,
+    html[data-desktop-workbench][data-initial-workspace="today"] #sidebar-right #coauthor-ledger-pane,
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #sidebar-right #coauthor-proposals-pane,
+    html[data-desktop-workbench][data-initial-workspace="today"] #sidebar-right #coauthor-proposals-pane,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right .article-toc-heading,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right #article-toc-progress,
-    body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right #article-toc-list {
+    body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right #article-toc-list,
+    body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right #coauthor-right-tabs,
+    body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right #coauthor-ledger-pane,
+    body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right #coauthor-proposals-pane {
         display: none !important;
     }
 
     html[data-desktop-workbench][data-initial-workspace="thoughts"] #desktop-topbar-doc-actions,
     html[data-desktop-workbench][data-initial-workspace="today"] #desktop-topbar-doc-actions,
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #coauthor-doc-menu-btn,
+    html[data-desktop-workbench][data-initial-workspace="today"] #coauthor-doc-menu-btn,
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #coauthor-proposals-btn,
+    html[data-desktop-workbench][data-initial-workspace="today"] #coauthor-proposals-btn,
+    body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #coauthor-doc-menu-btn,
+    body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #coauthor-proposals-btn,
     html[data-desktop-workbench][data-initial-workspace="thoughts"] #desktop-topbar-doc-actions .icon-button,
     html[data-desktop-workbench][data-initial-workspace="today"] #desktop-topbar-doc-actions .icon-button,
     html[data-desktop-workbench][data-initial-workspace="thoughts"] #desktop-topbar-doc-actions .floating-btn,

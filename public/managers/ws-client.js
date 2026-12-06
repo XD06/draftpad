@@ -9,7 +9,8 @@ const SUPPORTED_EVENTS = new Set([
     'relations_update',
     'notepad_change',
     'canvas_change',
-    'canvas_update'
+    'canvas_update',
+    'proposals_update'
 ]);
 
 export class WSClient {

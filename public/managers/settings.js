@@ -198,6 +198,7 @@ export default class SettingsManager {
     this.applySettings = applySettings
     this.settingsInputAutoSaveStatusInterval = document.getElementById('autosave-status-interval-input');
     this.settingsDisablePrintExpand = document.getElementById('settings-disable-print-expand');
+    this.settingsAiMarkStyle = document.getElementById('settings-ai-mark-style');
     this.appearanceRoot = document.getElementById('settings-appearance-section');
     this.currentAppearance = { ...DEFAULT_APPEARANCE };
     this.bindAppearanceControls();
@@ -207,6 +208,7 @@ export default class SettingsManager {
     return { // Add additional default settings in here:
       saveStatusMessageInterval: 0,
       disablePrintExpand: false,
+      aiMarkStyle: 'underline',
       appearance: { ...DEFAULT_APPEARANCE },
     }
   }
@@ -334,6 +336,12 @@ export default class SettingsManager {
         this.settingsDisablePrintExpand.checked = currentSettings.disablePrintExpand;
       }
 
+      const rawAiStyle = String(currentSettings.aiMarkStyle || 'underline').trim().toLowerCase();
+      appSettings.aiMarkStyle = (rawAiStyle === 'heading-chip' || rawAiStyle === 'off') ? rawAiStyle : 'underline';
+      if (this.settingsAiMarkStyle) {
+        this.settingsAiMarkStyle.value = appSettings.aiMarkStyle;
+      }
+
       appSettings.appearance = normalizeAppearanceSettings(currentSettings.appearance);
       this.syncAppearanceUI(appSettings.appearance);
       
@@ -356,6 +364,11 @@ export default class SettingsManager {
 
     if (this.settingsDisablePrintExpand) {
       appSettings.disablePrintExpand = this.settingsDisablePrintExpand.checked;
+    }
+
+    if (this.settingsAiMarkStyle) {
+      const rawAiStyle = String(this.settingsAiMarkStyle.value || 'underline').trim().toLowerCase();
+      appSettings.aiMarkStyle = (rawAiStyle === 'heading-chip' || rawAiStyle === 'off') ? rawAiStyle : 'underline';
     }
 
     appSettings.appearance = normalizeAppearanceSettings(this.currentAppearance);

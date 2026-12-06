@@ -175,6 +175,7 @@ class SelectionMenuView {
             this.makeButton('画线', () => this.applyMark('draw'), 'sm-draw'),
             this.makeButton('高亮', () => this.applyMark('mdHighlight'), 'sm-highlight'),
             this.makeButton('批注', () => this.openAnnotationInput(), 'sm-annotate'),
+            this.makeButton('标为关键点', () => this.openKeypointDialog(), 'sm-keypoint'),
             this.makeDivider(),
             this.makeButton('加粗', () => this.toggleBold(), 'sm-bold'),
             this.makeDivider(),
@@ -1155,6 +1156,17 @@ class SelectionMenuView {
         this.popover.style.display = 'none';
         this.popoverReadonly = false;
         this.popoverAnchor = null;
+    }
+
+    openKeypointDialog() {
+        const { from, to, empty } = this.view.state.selection;
+        if (empty) return;
+        const quote = this.view.state.doc.textBetween(from, to, '\n').trim();
+        if (!quote) return;
+        this.hide();
+        window.dispatchEvent(new CustomEvent('dumbpad:open-keypoint-dialog', {
+            detail: { quote }
+        }));
     }
 
     /** 定位渲染元素对应的文档范围（PM posFromDOM 反查，不猜文本）。 */

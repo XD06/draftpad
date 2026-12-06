@@ -507,11 +507,13 @@ async function main() {
         await mobilePage.click('#mobile-menu-toggle');
         await mobilePage.waitForFunction(() => document.body.classList.contains('mobile-sidebar-open'), null, { timeout: 5000 });
         await mobilePage.evaluate(() => {
-            const btn = document.querySelector('#directory-tree .item-rename-btn[data-id="note-second"]');
+            const btn = document.querySelector('#directory-tree .item-more-btn[data-id="note-second"]');
             const wrapper = btn?.closest('.sidebar-item-wrapper');
             wrapper?.classList.add('show-actions');
         });
-        await mobilePage.click('#directory-tree .item-rename-btn[data-id="note-second"]');
+        await mobilePage.click('#directory-tree .item-more-btn[data-id="note-second"]');
+        await mobilePage.waitForSelector('#coauthor-doc-menu:not([hidden]) [data-doc-quick="rename"]', { timeout: 5000 });
+        await mobilePage.click('#coauthor-doc-menu [data-doc-quick="rename"]');
         await mobilePage.waitForSelector('#rename-modal.visible', { timeout: 5000 });
         await mobilePage.click('#rename-cancel');
         await mobilePage.waitForFunction(() => {
@@ -555,11 +557,13 @@ async function main() {
         await mobilePage.click('#mobile-menu-toggle');
         await mobilePage.waitForFunction(() => document.body.classList.contains('mobile-sidebar-open'), null, { timeout: 5000 });
         await mobilePage.evaluate(() => {
-            const btn = document.querySelector('#directory-tree .item-delete-btn[data-id="note-second"]');
+            const btn = document.querySelector('#directory-tree .item-more-btn[data-id="note-second"]');
             const wrapper = btn?.closest('.sidebar-item-wrapper');
             wrapper?.classList.add('show-actions');
         });
-        await mobilePage.click('#directory-tree .item-delete-btn[data-id="note-second"]');
+        await mobilePage.click('#directory-tree .item-more-btn[data-id="note-second"]');
+        await mobilePage.waitForSelector('#coauthor-doc-menu:not([hidden]) [data-doc-delete]', { timeout: 5000 });
+        await mobilePage.click('#coauthor-doc-menu [data-doc-delete]');
         await mobilePage.waitForFunction(
             () => [...document.querySelectorAll('.undo-snackbar')].some((el) => el.textContent.includes('已删除')),
             null,

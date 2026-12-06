@@ -33,6 +33,15 @@
             document.documentElement.setAttribute('data-theme', theme);
             try {
                 const rawSettings = JSON.parse(localStorage.getItem('dumbpad_settings') || 'null');
+                const savedAiMarkStyle = rawSettings && typeof rawSettings.aiMarkStyle === 'string'
+                    ? rawSettings.aiMarkStyle.trim().toLowerCase()
+                    : 'underline';
+                document.documentElement.setAttribute(
+                    'data-ai-mark-style',
+                    (savedAiMarkStyle === 'heading-chip' || savedAiMarkStyle === 'off' || savedAiMarkStyle === 'underline')
+                        ? savedAiMarkStyle
+                        : 'underline'
+                );
                 const app = rawSettings && rawSettings.appearance;
                 if (app && typeof app === 'object') {
                     if (app.calloutStyle && app.calloutStyle !== 'default') {
@@ -256,6 +265,9 @@
     <!-- 方案 A 附件浮层：作用域内的 demo 样式，不改动 styles.css 的任何规则 -->
     <link rel="stylesheet" href="Assets/attachment-viewer-modal.css" media="print" onload="this.media='all'">
     <noscript><link rel="stylesheet" href="Assets/attachment-viewer-modal.css"></noscript>
+    <!-- Stage 2 人机共维样式（方案 A + 可选细虚线/标题微胶囊），异步加载零阻塞首屏 -->
+    <link rel="stylesheet" href="Assets/coauthor.css" media="print" onload="this.media='all'">
+    <noscript><link rel="stylesheet" href="Assets/coauthor.css"></noscript>
     <!-- 代码块浅色 token 配色（暗色覆盖在 styles.css [data-theme=dark] 规则内）。
          旧 vditor 自带该样式，切换 Tiptap 后异步加载避免阻塞首屏 FCP。 -->
     <link rel="stylesheet" href="/css/@highlightjs/github.min.css" media="print" onload="this.media='all'">
@@ -529,6 +541,7 @@
                         </button>
                     </div>
                 </div>
+                <div id="directory-org-filters" class="directory-org-filters" aria-label="文章筛选"></div>
                 <div id="directory-tree" class="directory-tree sidebar-content-section active">
                     <!-- Populated by JS -->
                 </div>
@@ -578,7 +591,19 @@
                         <div id="desktop-topbar-title-slot" class="desktop-topbar-title-slot"></div>
                     </div>
                     <div class="desktop-topbar-right">
+                        <button id="coauthor-proposals-btn" class="coauthor-proposals-btn" type="button" hidden aria-label="查看待确认 AI 修改提案">
+                            <span aria-hidden="true">✦</span>
+                            <span>AI 提案</span>
+                            <span id="coauthor-proposals-count">0</span>
+                        </button>
                         <div id="desktop-topbar-doc-actions" class="desktop-topbar-doc-actions"></div>
+                        <button id="coauthor-doc-menu-btn" class="icon-button" type="button" aria-label="文档设置与更多操作" data-tooltip="文档设置与操作" title="文档设置与操作">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                <circle cx="5" cy="12" r="2"></circle>
+                                <circle cx="12" cy="12" r="2"></circle>
+                                <circle cx="19" cy="12" r="2"></circle>
+                            </svg>
+                        </button>
                         <span class="desktop-topbar-divider" aria-hidden="true"></span>
                         <button id="toggle-sidebar-right" class="icon-button" type="button" aria-label="收起或展开右侧大纲 (Alt+])" data-tooltip="右侧大纲 (Alt+])" aria-expanded="true">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -631,12 +656,23 @@
                         </svg>
                     </button>
                 </div>
+                <!-- Stage 2 右侧三态切换（大纲 | 记录 | 提案）：复用右侧栏，平时零占位侵入 -->
+                <div id="coauthor-right-tabs" class="coauthor-right-tabs" role="tablist" aria-label="文章导航与共维记录">
+                    <button type="button" class="coauthor-right-tab is-active" role="tab" aria-selected="true" data-coauthor-tab="outline">大纲</button>
+                    <button type="button" class="coauthor-right-tab" role="tab" aria-selected="false" data-coauthor-tab="ledger">记录</button>
+                    <button type="button" class="coauthor-right-tab" role="tab" aria-selected="false" data-coauthor-tab="proposals">
+                        <span>提案</span>
+                        <span id="coauthor-tab-proposals-badge" class="coauthor-tab-badge" hidden>0</span>
+                    </button>
+                </div>
                 <!-- In-article heading TOC (文章内目录): headings of the current
                      article for orientation and jump navigation. Populated by
                      app.js updateToC(); works in both edit and reading mode. -->
                 <div id="article-toc-list" class="article-toc-list" aria-label="文章目录">
                     <div class="article-toc-empty">打开文章后显示目录</div>
                 </div>
+                <div id="coauthor-ledger-pane" class="coauthor-side-pane" role="tabpanel" aria-label="变更账本与文章属性" hidden></div>
+                <div id="coauthor-proposals-pane" class="coauthor-side-pane" role="tabpanel" aria-label="当前文章待确认 AI 提案" hidden></div>
                 <div id="workbench-drafts-right-panel" class="workbench-context-panel" hidden>
                     <div class="workbench-aux-card">
                         <div class="workbench-aux-title">当前窗口概览</div>
@@ -1430,6 +1466,26 @@
                                             </span>
                                         </span>
                                         <input type="checkbox" id="settings-disable-print-expand" />
+                                    </label>
+                                    <label class="settings-label settings-pref-row">
+                                        <span class="settings-pref-meta">
+                                            <span class="settings-pref-icon" aria-hidden="true">
+                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none"
+                                                    stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+                                                    stroke-linejoin="round">
+                                                    <path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z" />
+                                                </svg>
+                                            </span>
+                                            <span class="settings-pref-text">
+                                                <span class="settings-row-title">AI 修改标记样式</span>
+                                                <span class="settings-row-subtitle">选择文章中 AI 修改片段的展示方式（不影响 Markdown 原文）</span>
+                                            </span>
+                                        </span>
+                                        <select id="settings-ai-mark-style" class="modal-input settings-compact-input" style="width:auto;min-width:128px;">
+                                            <option value="underline">细虚线 + ✦</option>
+                                            <option value="heading-chip">标题微胶囊</option>
+                                            <option value="off">关闭标记</option>
+                                        </select>
                                     </label>
                                 </div>
                             </div>

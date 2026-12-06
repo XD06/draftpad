@@ -115,11 +115,15 @@ async function testSidebarDelegationAndLazyGroups() {
         !oldGroup.querySelector('.dir-items')?.dataset.lazy &&
         oldGroup.querySelectorAll('.dir-item').length === 2);
 
+    const openedMenus = [];
+    global.CustomEvent = dom.window.CustomEvent;
+    window.addEventListener('dumbpad:open-doc-menu', (ev) => openedMenus.push(ev.detail?.noteId));
+
     oldGroup.querySelector('.dir-item[data-id="old-1"]').click();
-    oldGroup.querySelector('.item-pin-btn[data-id="old-2"]').click();
-    check('delegated click handlers dispatch select and pin actions on lazily hydrated items',
-        selected[0] === 'old-1' && pinned[0]?.[0] === 'old-2' && pinned[0]?.[1] === true,
-        { selected, pinned });
+    oldGroup.querySelector('.item-more-btn[data-id="old-2"]').click();
+    check('delegated click handlers dispatch select and doc-menu actions on lazily hydrated items',
+        selected[0] === 'old-1' && openedMenus[0] === 'old-2',
+        { selected, openedMenus });
 
     // Fingerprint skip preserves DOM identity when list/selection/query unchanged
     const firstGroupNode = tree.firstElementChild;

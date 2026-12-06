@@ -79,6 +79,12 @@ import {
     releaseEditorFocus,
 } from './managers/tiptap-pointer-focus.js';
 import { DumbPadMedia } from './managers/tiptap-media.js';
+import {
+    CoauthorDecorations,
+    coauthorDecoPluginKey,
+    collectTextSegments,
+    findSnippetPmRange,
+} from './managers/tiptap-coauthor-decorations.js';
 import { buildMarkdownHeadingIndex, captureScrollAnchor, resolveAnchoredScrollTop } from './managers/heading-index.js';
 
 // frontmatter 假代码块按 YAML 高亮（官方插件对未注册语言会回退
@@ -377,6 +383,8 @@ export class HybridMarkdownEditor {
                 SearchHitHighlight,
                 // 目录跳转的落点闪光（PM Decoration，见 tiptap-extensions.js）
                 JumpTargetHighlight,
+                // 旁路共维视觉装饰（AI/用户修改细虚线/标题微胶囊 + 关键点底纹，纯 Decoration 不改文档）
+                CoauthorDecorations,
                 TimeCommandShortcut,
                 TimeMarkerNode,
                 // 图片节点由 DumbPadImage 提供（关闭原生 draggable，换位走
@@ -3093,6 +3101,49 @@ export class HybridMarkdownEditor {
         }
         this._lastHeadingAnchorIds = next;
         this.editor.view.dispatch(this.editor.state.tr.setMeta(headingAnchorPluginKey, ids));
+    }
+
+    setCoauthorDecorations(cfg) {
+        if (!this.ready || !this.editor?.view) {
+            this._pendingCoauthorDecorations = cfg;
+            if (!this._coauthorDecoQueued) {
+                this._coauthorDecoQueued = true;
+                this.whenReady().then(() => {
+                    this._coauthorDecoQueued = false;
+                    if (this._pendingCoauthorDecorations !== undefined) {
+                        const pending = this._pendingCoauthorDecorations;
+                        this._pendingCoauthorDecorations = undefined;
+                        this.setCoauthorDecorations(pending);
+                    }
+                }).catch(() => {});
+            }
+            return;
+        }
+        this.editor.view.dispatch(this.editor.state.tr.setMeta(coauthorDecoPluginKey, cfg || null));
+    }
+
+    jumpToCoauthorRange(snippet) {
+        this.flushPendingHydration();
+        if (!this.ready || !this.editor?.view || !snippet) return false;
+        const index = collectTextSegments(this.editor.state.doc);
+        const range = findSnippetPmRange(index, snippet);
+        if (!range) return false;
+        try {
+            const domAt = this.editor.view.domAtPos(range.from);
+            const targetEl = domAt?.node?.nodeType === 1 ? domAt.node : domAt?.node?.parentElement;
+            if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+                targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            this.editor.view.dispatch(this.editor.state.tr.setMeta(jumpTargetPluginKey, { from: range.from }));
+            setTimeout(() => {
+                if (this.editor?.view) {
+                    this.editor.view.dispatch(this.editor.state.tr.setMeta(jumpTargetPluginKey, null));
+                }
+            }, 1400);
+            return true;
+        } catch (_err) {
+            return false;
+        }
     }
 
     scrollToHeadingId(id, { flash = false } = {}) {

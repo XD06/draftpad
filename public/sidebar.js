@@ -16,6 +16,17 @@ const itemTimeFormatter = typeof Intl !== 'undefined'
     : null;
 
 const containerStates = new WeakMap();
+let sidebarFilterProvider = null;
+
+export function setSidebarFilterProvider(fn) {
+    sidebarFilterProvider = typeof fn === 'function' ? fn : null;
+}
+
+const NOTE_TYPE_SHORT_LABELS = {
+    project: '项目',
+    reference: '参考',
+    log: '日志'
+};
 
 function getContainerState(container) {
     let state = containerStates.get(container);
@@ -106,11 +117,8 @@ function formatDay(timestamp, todayStartMs = getTodayStartMs()) {
     const diffDays = Math.floor((todayStartMs - target.getTime()) / 86400000);
     if (diffDays === 0) return '今天';
     if (diffDays === 1) return '昨天';
-    if (diffDays > 1 && diffDays < 7) return `${diffDays} 天前`;
-    const date = new Date(timestamp);
-    return dayDateFormatter
-        ? dayDateFormatter.format(date)
-        : date.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit', weekday: 'short' });
+    if (diffDays > 1 && diffDays < 7) return '近 7 天';
+    return `${target.getFullYear()}年${target.getMonth() + 1}月`;
 }
 
 function formatTime(timestamp) {
@@ -141,18 +149,14 @@ function pinIcon() {
     return `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 1-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg>`;
 }
 
+function moreIcon() {
+    return `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"></circle><circle cx="12" cy="12" r="2"></circle><circle cx="19" cy="12" r="2"></circle></svg>`;
+}
+
 function renderItemActions(pad) {
-    const isPinned = pad.pinned === true;
-    const pinLabel = isPinned ? '取消置顶' : '置顶';
     return `<div class="item-actions">
-        <button class="item-action-btn item-pin-btn ${isPinned ? 'is-pinned' : ''}" data-id="${escapeHtml(pad.id)}" data-pinned="${isPinned}" title="${pinLabel}" aria-label="${pinLabel}" aria-pressed="${isPinned}">
-            ${pinIcon()}
-        </button>
-        <button class="item-action-btn item-rename-btn" data-id="${escapeHtml(pad.id)}" title="重命名" aria-label="重命名">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg>
-        </button>
-        <button class="item-action-btn item-delete-btn" data-id="${escapeHtml(pad.id)}" title="删除" aria-label="删除">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path></svg>
+        <button class="item-action-btn item-more-btn" type="button" data-id="${escapeHtml(pad.id)}" title="文档设置与操作" aria-label="文档设置与操作">
+            ${moreIcon()}
         </button>
     </div>`;
 }
@@ -160,21 +164,28 @@ function renderItemActions(pad) {
 function renderNotepadItem(pad, currentNotepadId, itemClass = 'dir-item') {
     const time = getPadTime(pad);
     const isPinned = pad.pinned === true;
+    const typeKey = String(pad?.type || 'scratch').toLowerCase();
+    const typeLabel = NOTE_TYPE_SHORT_LABELS[typeKey] || '';
+    const typeBadgeHtml = typeLabel
+        ? `<span class="item-type-pill is-${escapeHtml(typeKey)}" title="文档类型：${escapeHtml(typeLabel)}">${typeLabel}</span>`
+        : '';
     return `<div class="sidebar-item-wrapper ${pad.id === currentNotepadId ? 'active' : ''} ${isPinned ? 'is-pinned' : ''}">
         <button class="${itemClass}" type="button" data-id="${escapeHtml(pad.id)}">
-            <span class="item-name">${isPinned ? `<span class="item-pin-indicator" title="已置顶">${pinIcon()}</span>` : ''}<span class="item-name-text">${escapeHtml(pad.name)}</span></span>
+            <span class="item-name">${isPinned ? `<span class="item-pin-indicator" title="已置顶">${pinIcon()}</span>` : ''}<span class="item-name-text">${escapeHtml(pad.name)}</span>${typeBadgeHtml}</span>
             <span class="item-time">${formatTime(time)}</span>
         </button>
         ${renderItemActions(pad)}
     </div>`;
 }
 
-function buildListSignature(notepads) {
-    if (!Array.isArray(notepads) || notepads.length === 0) return '';
-    const parts = new Array(notepads.length);
+function buildListSignature(notepads, filterKey = '') {
+    if (!Array.isArray(notepads) || notepads.length === 0) return `empty:${filterKey}`;
+    const parts = new Array(notepads.length + 1);
+    parts[0] = filterKey;
     for (let i = 0; i < notepads.length; i += 1) {
         const pad = notepads[i];
-        parts[i] = `${pad?.id || ''}\x1f${pad?.name || ''}\x1f${pad?.pinned ? 1 : 0}\x1f${pad?.pinnedAt || 0}\x1f${pad?.updatedAt || 0}\x1f${pad?.createdAt || 0}`;
+        const projs = Array.isArray(pad?.projects) ? pad.projects.join(',') : '';
+        parts[i + 1] = `${pad?.id || ''}\x1f${pad?.name || ''}\x1f${pad?.pinned ? 1 : 0}\x1f${pad?.pinnedAt || 0}\x1f${pad?.updatedAt || 0}\x1f${pad?.createdAt || 0}\x1f${pad?.type || ''}\x1f${pad?.status || ''}\x1f${projs}`;
     }
     return parts.join('\x1e');
 }
@@ -239,6 +250,20 @@ function ensureContainerDelegation(container, callbacks) {
             return;
         }
 
+        const moreBtn = target.closest('.item-more-btn');
+        if (moreBtn && container.contains(moreBtn)) {
+            event.stopPropagation();
+            if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('dumbpad:open-doc-menu', {
+                    detail: {
+                        noteId: moreBtn.getAttribute('data-id'),
+                        rect: moreBtn.getBoundingClientRect()
+                    }
+                }));
+            }
+            return;
+        }
+
         const pinBtn = target.closest('.item-pin-btn');
         if (pinBtn && container.contains(pinBtn)) {
             event.stopPropagation();
@@ -277,7 +302,11 @@ export function renderSidebar(notepads, currentNotepadId, onSelect, onDelete, on
     const state = ensureContainerDelegation(treeContainer, { onSelect, onDelete, onRename, onPin });
     const query = String(titleQuery || '').trim().toLocaleLowerCase();
     const todayStartMs = getTodayStartMs();
-    const listSig = buildListSignature(notepads);
+    const filterResult = sidebarFilterProvider ? sidebarFilterProvider(notepads) : null;
+    const sourceNotepads = Array.isArray(filterResult?.list) ? filterResult.list : notepads;
+    const filterKey = String(filterResult?.key || '');
+    const flatGroupLabel = String(filterResult?.groupLabel || '');
+    const listSig = buildListSignature(sourceNotepads, filterKey);
     state.currentNotepadId = currentNotepadId;
 
     if (treeContainer.childElementCount > 0
@@ -289,26 +318,33 @@ export function renderSidebar(notepads, currentNotepadId, onSelect, onDelete, on
     }
 
     const visibleNotepads = query
-        ? notepads.filter(pad => String(pad?.name || '').toLocaleLowerCase().includes(query))
-        : notepads;
+        ? sourceNotepads.filter(pad => String(pad?.name || '').toLocaleLowerCase().includes(query))
+        : sourceNotepads;
 
-    const pinned = [...visibleNotepads]
-        .filter(pad => pad?.pinned === true)
-        .sort((left, right) => compareByNewest(left, right, 'pinnedAt', 'updatedAt', 'createdAt'));
-    const sorted = [...visibleNotepads]
-        .filter(pad => pad?.pinned !== true)
+    const pinned = flatGroupLabel
+        ? []
+        : [...visibleNotepads]
+            .filter(pad => pad?.pinned === true)
+            .sort((left, right) => compareByNewest(left, right, 'pinnedAt', 'updatedAt', 'createdAt'));
+    const sorted = (flatGroupLabel
+        ? [...visibleNotepads]
+        : [...visibleNotepads].filter(pad => pad?.pinned !== true))
         .sort((a, b) => getPadTime(b) - getPadTime(a));
     const groups = new Map();
-    sorted.forEach(pad => {
-        const key = formatDay(getPadTime(pad), todayStartMs);
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push(pad);
-    });
+    if (flatGroupLabel) {
+        if (sorted.length > 0) groups.set(flatGroupLabel, sorted);
+    } else {
+        sorted.forEach(pad => {
+            const key = formatDay(getPadTime(pad), todayStartMs);
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(pad);
+        });
+    }
 
     const collapsed = getCollapsedGroups();
     state.collapsed = collapsed;
     state.lazyGroups = new Map();
-    const autoExpandGroups = ['今天'];
+    const autoExpandGroups = ['今天', '昨天', ...(flatGroupLabel ? [flatGroupLabel] : [])];
     let html = '';
     if (pinned.length > 0) {
         html += `<div class="dir-group dir-group-pinned" data-group="置顶">

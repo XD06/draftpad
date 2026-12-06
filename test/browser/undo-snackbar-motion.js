@@ -291,12 +291,15 @@ function waitForServer(port, timeoutMs = 15000) {
         const dPage = await desktopCtx.newPage();
         dPage.on('pageerror', err => pageErrors.push(`desktop: ${err.message}`));
         await dPage.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
-        await dPage.waitForSelector(`#directory-tree .item-delete-btn[data-id="${art1.id}"]`, { state: 'attached', timeout: 15000 });
+        await dPage.waitForSelector(`#directory-tree .item-more-btn[data-id="${art1.id}"]`, { state: 'attached', timeout: 15000 });
         await dPage.waitForTimeout(700);
 
         const articleCheck = await dPage.evaluate(async (id) => {
-            const btn = document.querySelector(`#directory-tree .item-delete-btn[data-id="${id}"]`);
+            const btn = document.querySelector(`#directory-tree .item-more-btn[data-id="${id}"]`);
             btn.click();
+            await new Promise(r => setTimeout(r, 120));
+            const delBtn = document.querySelector('#coauthor-doc-menu [data-doc-delete]');
+            delBtn.click();
             await new Promise(r => setTimeout(r, 40));
             const deleteModalOpen = document.getElementById('delete-modal')?.classList.contains('visible') === true;
             const snackText = document.querySelector('.undo-snackbar-text')?.textContent?.trim();

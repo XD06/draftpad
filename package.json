@@ -193,6 +193,7 @@
     "generate-icons": "node scripts/generate-maskable-icon.js",
     "build:tiptap": "node scripts/build-tiptap-bundle.js",
     "build:excalidraw": "node scripts/build-excalidraw-bundle.js",
+    "sync:ai-icons": "node scripts/sync-ai-icons.js",
     "test:excalidraw-pen-case": "node test/test_excalidraw_pen_case.js",
     "test:excalidraw-mindmap-suite": "node test/test_excalidraw_mindmap_suite.js",
     "test:excalidraw-geometry-snap": "node test/test_excalidraw_geometry_snap.js",
@@ -209,6 +210,7 @@
     "test:edit-ledger": "node test/test_edit_ledger_revert.js",
     "test:proposals": "node test/test_proposals_workflow.js",
     "test:canvas-workbench-browser": "node test/browser/canvas-workbench.js",
+    "test:stage2-coauthor-browser": "node test/browser/stage2-coauthor.js",
     "test:excalidraw-spike-tools-browser": "node test/browser/excalidraw-spike-tools.js",
     "test:excalidraw-spike-responsive-browser": "node test/browser/excalidraw-spike-responsive.js",
     "docker:update": "node scripts/update-docker-container.js",
@@ -248,6 +250,7 @@
   },
   "devDependencies": {
     "@excalidraw/excalidraw": "0.18.0-30a4c63",
+    "@lobehub/icons-static-svg": "^1.107.0",
     "esbuild": "^0.28.2",
     "jsdom": "^30.0.1",
     "nodemon": "^3.0.3",
