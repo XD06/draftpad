@@ -41,13 +41,15 @@ function createCanvasSearchProvider({ storage }) {
     return {
         type: 'canvas',
         scope: 'canvases',
-        async search(keywords) {
+        async search(keywords, options = {}) {
+            const includeArchived = Boolean(options?.includeArchived);
             const meta = await storage.readCanvasesMeta();
             const canvases = Array.isArray(meta?.canvases) ? meta.canvases : [];
             const results = [];
 
             for (const canvas of canvases) {
-                if (!canvas || !canvas.id || canvas.status === 'archived') continue;
+                if (!canvas || !canvas.id) continue;
+                if (!includeArchived && canvas.status === 'archived') continue;
                 const title = String(canvas.name || '未命名画布');
                 const content = await getSearchableText(canvas);
                 const doc = {

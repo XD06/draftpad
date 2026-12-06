@@ -39,6 +39,7 @@ const { registerAssetRoutes } = require('./routes/asset-routes');
 const { registerAgentRoutes } = require('./routes/agent-routes');
 const { registerCanvasRoutes } = require('./routes/canvas-routes');
 const { registerMcpRoutes } = require('./routes/mcp-routes');
+const { registerProposalRoutes } = require('./routes/proposal-routes');
 const { createIdempotencyStore } = require('./scripts/coauthor/idempotency-store');
 const { registerDataManagementRoutes } = require('./routes/data-management-routes');
 const { registerNoteRoutes } = require('./routes/note-routes');
@@ -587,7 +588,7 @@ const {
 // contract and the frontend result-type registry need no other changes.
 const searchRegistry = createSearchRegistry({
     providers: [
-        createNotepadSearchProvider({ getCorpus: getSearchCorpus }),
+        createNotepadSearchProvider({ getCorpus: getSearchCorpus, storage }),
         createThoughtSearchProvider({ storage }),
         createInstantDraftSearchProvider({ storage }),
         createCanvasSearchProvider({ storage })
@@ -686,6 +687,16 @@ registerNoteRoutes(app, {
     pageHistoryCookieAge,
     findNotepadById,
     broadcastUpdate,
+    broadcastWebSocketMessage,
+    scheduleIndexNotepads,
+    idempotencyStore
+});
+
+registerProposalRoutes(app, {
+    storage,
+    findNotepadById,
+    broadcastUpdate,
+    broadcastWebSocketMessage,
     scheduleIndexNotepads,
     idempotencyStore
 });

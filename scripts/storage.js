@@ -39,6 +39,8 @@ const CANVASES_META_FILE = path.join(DATA_DIR, 'canvases-meta.json');
 const CANVASES_DIR = path.join(DATA_DIR, 'canvases');
 const CANVAS_PREVIEWS_DIR = path.join(DATA_DIR, 'canvases.previews');
 const KEYPOINTS_DIR = path.join(DATA_DIR, 'keypoints');
+const EDIT_LEDGER_DIR = path.join(DATA_DIR, 'edit-ledger');
+const PROPOSALS_DIR = path.join(DATA_DIR, 'proposals');
 const SHARE_THEME_FILE = path.join(DATA_DIR, 'share-theme.json');
 const STORAGE_LAYOUT = process.env.STORAGE_LAYOUT === 'split' ? 'split' : 'legacy';
 const STORAGE_BACKEND = process.env.STORAGE_BACKEND === 's3' ? 's3' : 'local';
@@ -114,6 +116,16 @@ async function withKeypointWriteLock(noteId, task) {
             keypointWriteLocks.delete(key);
         }
     });
+    return run;
+}
+
+// Async mutex for co-authoring proposal read-modify-write operations.
+// Acyclic lock order: withNotepadWriteLock / withThoughtWriteLock / withCanvasWriteLock
+// -> withProposalWriteLock -> withRelationWriteLock -> withTrashWriteLock.
+let proposalWriteLock = Promise.resolve();
+async function withProposalWriteLock(task) {
+    const run = proposalWriteLock.then(task, task);
+    proposalWriteLock = run.catch(() => {});
     return run;
 }
 
@@ -1596,11 +1608,15 @@ function normalizeCanvasMetaEntry(entry) {
         ? Number(entry.version)
         : 1;
     const pinned = entry.pinned === true;
+    const rawStatus = String(entry.status || 'active').trim().toLowerCase();
+    const normalizedStatus = (rawStatus === 'inbox' || rawStatus === 'archived' || rawStatus === 'active')
+        ? rawStatus
+        : 'active';
     return {
         id,
         name: String(entry.name || '未命名画布').trim().slice(0, 120) || '未命名画布',
         type: String(entry.type || 'freeform').trim().toLowerCase() || 'freeform',
-        status: String(entry.status || 'active').trim().toLowerCase() === 'archived' ? 'archived' : 'active',
+        status: normalizedStatus,
         projects: Array.isArray(entry.projects) ? entry.projects.map(v => String(v || '').trim()).filter(Boolean) : [],
         tags: Array.isArray(entry.tags) ? entry.tags.map(v => String(v || '').trim()).filter(Boolean) : [],
         pinned,
@@ -1793,6 +1809,143 @@ async function listAllKeypointNoteIds() {
         .filter(entry => entry.isFile() && entry.name.endsWith('.json'))
         .map(entry => entry.name.slice(0, -5))
         .filter(Boolean);
+}
+
+function editLedgerPath(entityType, entityId) {
+    const safeType = safeId(entityType) || 'notepad';
+    const safeEntity = safeId(entityId);
+    if (!safeEntity) throw new Error('Entity id is required for edit ledger');
+    return path.join(EDIT_LEDGER_DIR, safeType, `${safeEntity}.json`);
+}
+
+function editLedgerKey(entityType, entityId) {
+    const safeType = safeId(entityType) || 'notepad';
+    const safeEntity = safeId(entityId);
+    if (!safeEntity) throw new Error('Entity id is required for edit ledger');
+    return `edit-ledger/${safeType}/${safeEntity}.json`;
+}
+
+function normalizeEditLedgerDoc(raw) {
+    const list = Array.isArray(raw?.entries) ? raw.entries.filter(item => item && item.entryId) : [];
+    return {
+        schemaVersion: 1,
+        entries: list
+    };
+}
+
+async function readEditLedger(entityType, entityId) {
+    await init();
+    const safeEntity = safeId(entityId);
+    if (!safeEntity) return { schemaVersion: 1, entries: [] };
+    if (isS3Backend()) {
+        return normalizeEditLedgerDoc(await s3ReadJSON(editLedgerKey(entityType, safeEntity), { schemaVersion: 1, entries: [] }));
+    }
+    return normalizeEditLedgerDoc(await readJSON(editLedgerPath(entityType, safeEntity), { schemaVersion: 1, entries: [] }));
+}
+
+async function writeEditLedger(entityType, entityId, doc) {
+    await init();
+    const normalized = normalizeEditLedgerDoc(doc);
+    if (isS3Backend()) {
+        await s3WriteJSON(editLedgerKey(entityType, entityId), normalized);
+        return normalized;
+    }
+    await writeJSON(editLedgerPath(entityType, entityId), normalized);
+    return normalized;
+}
+
+async function deleteEditLedger(entityType, entityId) {
+    await init();
+    const safeEntity = safeId(entityId);
+    if (!safeEntity) return;
+    if (isS3Backend()) {
+        await s3.deleteObject(s3Key(editLedgerKey(entityType, safeEntity)));
+        return;
+    }
+    await fs.rm(editLedgerPath(entityType, safeEntity), { force: true });
+}
+
+function proposalFilePath(proposalId) {
+    const filename = safeId(proposalId);
+    if (!filename) throw new Error('Proposal id is required');
+    return path.join(PROPOSALS_DIR, `${filename}.json`);
+}
+
+async function readProposal(proposalId) {
+    await init();
+    const filename = safeId(proposalId);
+    if (!filename) return null;
+    if (isS3Backend()) {
+        return s3ReadJSON(`proposals/${filename}.json`, null);
+    }
+    return readJSON(proposalFilePath(filename), null);
+}
+
+async function writeProposal(proposal) {
+    await init();
+    if (!proposal || !proposal.id) throw new Error('Proposal with id is required');
+    const filename = safeId(proposal.id);
+    if (!filename) throw new Error('Proposal id is invalid');
+    if (isS3Backend()) {
+        await s3WriteJSON(`proposals/${filename}.json`, proposal);
+        return proposal;
+    }
+    await writeJSON(proposalFilePath(filename), proposal);
+    return proposal;
+}
+
+async function deleteProposal(proposalId) {
+    await init();
+    const filename = safeId(proposalId);
+    if (!filename) return;
+    if (isS3Backend()) {
+        await s3.deleteObject(s3Key(`proposals/${filename}.json`));
+        return;
+    }
+    await fs.rm(proposalFilePath(filename), { force: true });
+}
+
+async function listProposals({ status = '', targetType = '', targetId = '', limit = 100 } = {}) {
+    await init();
+    const statusFilter = String(status || '').trim().toLowerCase();
+    const typeFilter = String(targetType || '').trim().toLowerCase();
+    const idFilter = String(targetId || '').trim();
+    const maxItems = Math.max(1, Math.min(500, Number(limit) || 100));
+
+    let ids = [];
+    if (isS3Backend()) {
+        const entries = await s3.listObjects(s3Key('proposals/'));
+        const prefix = s3Key('proposals/');
+        ids = entries
+            .map(entry => String(entry.key || ''))
+            .filter(key => key.startsWith(prefix) && key.endsWith('.json'))
+            .map(key => key.slice(prefix.length, -5))
+            .filter(Boolean);
+    } else {
+        await fs.mkdir(PROPOSALS_DIR, { recursive: true });
+        const entries = await fs.readdir(PROPOSALS_DIR, { withFileTypes: true });
+        ids = entries
+            .filter(entry => entry.isFile() && entry.name.endsWith('.json'))
+            .map(entry => entry.name.slice(0, -5))
+            .filter(Boolean);
+    }
+
+    const loaded = await Promise.all(ids.map(id => readProposal(id).catch(() => null)));
+    const filtered = loaded.filter(item => {
+        if (!item || !item.id) return false;
+        if (statusFilter && statusFilter !== 'all' && String(item.status || '').toLowerCase() !== statusFilter) return false;
+        if (typeFilter && String(item.targetType || '').toLowerCase() !== typeFilter) return false;
+        if (idFilter && String(item.targetId || '') !== idFilter) return false;
+        return true;
+    });
+
+    filtered.sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+    return filtered.slice(0, maxItems);
+}
+
+async function countPendingProposals() {
+    const pending = await listProposals({ status: 'pending', limit: 500 });
+    return pending.length;
 }
 
 async function moveCanvasToTrash(canvas) {
@@ -2132,6 +2285,8 @@ async function getSearchDocuments() {
             title: String(thought.text || '').split('\n')[0].slice(0, 80) || 'Untitled Thought',
             content,
             tags: Array.isArray(thought.tags) ? thought.tags : [],
+            projects: Array.isArray(thought.projects) ? thought.projects : [],
+            status: thought.status || 'active',
             updatedAt: thought.updatedAt || thought.createdAt || 0
         };
     });
@@ -2139,9 +2294,12 @@ async function getSearchDocuments() {
     const notepadDocuments = await Promise.all(notepads.notepads.map(async (notepad) => ({
         id: notepad.id,
         type: 'notepad',
+        docType: notepad.type || 'scratch',
         title: notepad.name || '',
         content: await readNoteContent(notepad),
-        tags: [],
+        tags: Array.isArray(notepad.tags) ? notepad.tags : [],
+        projects: Array.isArray(notepad.projects) ? notepad.projects : [],
+        status: notepad.status || 'active',
         updatedAt: notepad.updatedAt || notepad.createdAt || 0
     })));
 
@@ -2170,6 +2328,7 @@ module.exports = {
     withNotepadWriteLock,
     withCanvasWriteLock,
     withKeypointWriteLock,
+    withProposalWriteLock,
     withAgentRunWriteLock,
     withTrashWriteLock,
     readThoughts,
@@ -2228,6 +2387,14 @@ module.exports = {
     writeNoteKeypoints,
     deleteNoteKeypoints,
     listAllKeypointNoteIds,
+    readEditLedger,
+    writeEditLedger,
+    deleteEditLedger,
+    readProposal,
+    writeProposal,
+    deleteProposal,
+    listProposals,
+    countPendingProposals,
     listTrashItems,
     getTrashItem,
     readTrashPayload,
@@ -2261,6 +2428,8 @@ module.exports = {
         CANVASES_DIR,
         CANVAS_PREVIEWS_DIR,
         KEYPOINTS_DIR,
+        EDIT_LEDGER_DIR,
+        PROPOSALS_DIR,
         SHARE_THEME_FILE
     },
     getS3Prefix,

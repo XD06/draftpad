@@ -94,6 +94,11 @@ Thought 恢复会过滤已经不存在的 relation 目标，并补回仍存在�
 - `readNoteKeypoints(noteId)` / `writeNoteKeypoints(noteId, doc)` / `deleteNoteKeypoints(noteId)`（`keypoints/<noteId>.json`）
 - `listAllKeypointNoteIds()`
 
+人机共维主数据（Canonical，纳入备份）：
+
+- **旁路变更账本**：`readEditLedger(entityType, entityId)` / `writeEditLedger(entityType, entityId, doc)` / `deleteEditLedger(entityType, entityId)`（`edit-ledger/<entityType>/<entityId>.json`，单篇环形保留最近 50 条，在对应主实体写锁内连带写入）
+- **待确认提案**：`withProposalWriteLock(task)`（无环锁序：`withNotepadWriteLock` -> `withProposalWriteLock` -> `withTrashWriteLock`），`readProposal(id)` / `writeProposal(proposal)` / `deleteProposal(id)` / `listProposals(filter)` / `countPendingProposals()`（`proposals/<proposalId>.json`）
+
 约束：
 
 - 派生数据损坏时应允许重建，不应阻塞核心 Note/Thought 保存。

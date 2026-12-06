@@ -1947,3 +1947,24 @@ Relations 更新事件：
 - JSON-RPC 2.0 协议，支持 `initialize`（`protocolVersion: "2025-03-26"`）、`notifications/initialized`（HTTP `202`）、`ping`、`tools/list` 与 `tools/call`。
 - 内置 8 个标准工具：`get_workspace_overview`、`search_workspace`、`get_document_outline`（支持 `notepad` 与 `canvas` 拓扑投影）、`read_targeted_content`、`read_full_content`、`capture_content`、`update_metadata_and_keypoints`、`edit_article_content`。
 - 附零依赖本地转发脚本 `scripts/mcp-stdio-bridge.js`（环境变量 `DUMBPAD_URL`、`DUMBPAD_AGENT_TOKEN`），供仅支持本地 `stdio` 的 MCP 客户端直接接入。
+
+---
+
+## 人机共维：侧车组织、变更账本与待确认提案（Stage 2 后端）
+
+### 统一侧车组织与筛选
+- `status` 取值：`inbox` / `active` / `archived`。存量缺少 `status` 的老数据读取归一化为 `active`（避免升级后涌入收件箱）；新建未指定 `projects` 且未指定非默认 `type` 的条目默认为 `inbox`；`archived` 默认从 `GET /api/notepads`、`GET /api/canvases` 与 `GET /api/search` 隐藏（显式传 `?includeArchived=1` 或 `?status=archived` 才返回）。
+- `GET /api/notepads` 新增筛选参数：`?project=&type=&status=&includeArchived=1`。
+- `GET /api/organization/projects?project=&includeArchived=1`：跨文章、Thought 与画布按项目集合聚合并返回 `statusCounts`。
+
+### 旁路变更账本与安全撤回
+- `GET /api/notes/:id/ledger?limit=50`：读取单篇文章的旁路变更账本（环形保留最近 50 条，最新在前）。
+- `POST /api/notes/:id/ledger/:entryId/revert`：在 `withNotepadWriteLock` 内用该条记录的唯一上下文 `reverseEdit` 对当前正文执行正向增量撤回并生成 `version + 1`；若目标片段已被后续人工修改覆盖，返回 `409 REVERT_CONFLICT`（绝不回退整篇旧快照覆盖后续人工修改）。
+
+### 待确认提案（Proposals）
+- 当 `req.actor.kind === 'agent'` 且 `writePolicy === 'proposal'`（默认）时：
+  - 修改 `type: "project" | "reference"` 文章，或对 `type: "scratch"` 文章执行非追加类改写时，`PATCH /api/notes/:id`、`POST /api/notes/:id/edits`（返回 HTTP `202`，`mode: "proposal"`）及 MCP `edit_article_content` 自动转为创建 `pending` 提案，不改动正文与 `version`，并广播 WebSocket `proposals_update`。
+- `GET /api/proposals?status=pending&targetType=notepad&targetId=&limit=50`、`GET /api/proposals/:id`：查询提案列表与详情。
+- `POST /api/proposals`：显式提交待确认提案（校验 `baseVersion` 并预演 `applyNoteEdits` 生成 `previewDiff`，返回 `201`）。
+- `POST /api/proposals/:id/accept`：原子接受提案（禁止 `proposal` 策略 Agent 自批，返回 `403 PROPOSAL_APPROVAL_FORBIDDEN`）；当正文版本未变或虽升版但提案涉及的小节原文未变时原子落盘、写入变更账本并广播 `notes_update` + `proposals_update`；否则标记为 `stale` 并返回 `409 PROPOSAL_STALE`。
+- `POST /api/proposals/:id/reject`：拒绝提案（可选 `reason`），不改动正文并广播 `proposals_update`。

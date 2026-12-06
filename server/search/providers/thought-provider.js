@@ -62,10 +62,14 @@ function createThoughtSearchProvider({ storage }) {
     return {
         type: 'thought',
         scope: 'thoughts',
-        async search(keywords) {
+        async search(keywords, options = {}) {
+            const includeArchived = Boolean(options?.includeArchived);
             const thoughts = await storage.searchThoughtsLight({ keywords, limit: MAX_RESULTS });
+            const visible = includeArchived
+                ? thoughts
+                : thoughts.filter(thought => String(thought?.status || 'active').toLowerCase() !== 'archived');
             return rankSearchResults(
-                thoughts.map(thought => buildThoughtResult(thought, keywords)),
+                visible.map(thought => buildThoughtResult(thought, keywords)),
                 MAX_RESULTS
             );
         }

@@ -20,15 +20,30 @@ const {
 const MAX_RESULTS = 30;
 const MAX_OCCURRENCES = 50;
 
-function createNotepadSearchProvider({ getCorpus }) {
+function createNotepadSearchProvider({ getCorpus, storage = null }) {
     return {
         type: 'notepad',
         scope: 'notepads',
-        async search(keywords) {
-            const corpus = await getCorpus();
+        async search(keywords, options = {}) {
+            const includeArchived = Boolean(options?.includeArchived);
+            const [corpus, meta] = await Promise.all([
+                getCorpus(),
+                (!includeArchived && storage && typeof storage.readNotepadsMeta === 'function')
+                    ? storage.readNotepadsMeta().catch(() => null)
+                    : Promise.resolve(null)
+            ]);
+            const liveStatusById = meta && Array.isArray(meta.notepads)
+                ? new Map(meta.notepads.map(n => [n.id, n.status || 'active']))
+                : null;
             const results = [];
             for (const doc of Array.isArray(corpus) ? corpus : []) {
                 if (doc?.type !== 'notepad') continue;
+                if (!includeArchived) {
+                    const effectiveStatus = liveStatusById && liveStatusById.has(doc.id)
+                        ? liveStatusById.get(doc.id)
+                        : (doc.status || 'active');
+                    if (effectiveStatus === 'archived') continue;
+                }
                 if (!documentMatches(doc, keywords)) continue;
 
                 const title = String(doc.title || '');

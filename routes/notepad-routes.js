@@ -1,21 +1,11 @@
-const ALLOWED_NOTE_TYPES = new Set(['scratch', 'project', 'reference', 'log']);
-const ALLOWED_NOTE_STATUSES = new Set(['inbox', 'active', 'archived']);
-
-function normalizeSidecarList(list, { maxItems = 10, maxLength = 60 } = {}) {
-    if (!Array.isArray(list)) return [];
-    const seen = new Set();
-    const out = [];
-    for (const raw of list) {
-        const clean = String(raw || '').trim().slice(0, maxLength);
-        if (!clean) continue;
-        const key = clean.toLowerCase();
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push(clean);
-        if (out.length >= maxItems) break;
-    }
-    return out;
-}
+const {
+    ALLOWED_NOTE_TYPES,
+    ALLOWED_STATUSES: ALLOWED_NOTE_STATUSES,
+    normalizeSidecarList,
+    resolveNewItemStatus,
+    normalizeNotepadMetaView,
+    matchesOrgFilters
+} = require('../scripts/coauthor/metadata-org');
 
 function registerNotepadRoutes(app, context) {
     const {
@@ -34,7 +24,19 @@ function registerNotepadRoutes(app, context) {
     app.get('/api/notepads', async (req, res) => {
         try {
             res.set('Cache-Control', 'no-store, private');
-            let notepadsList = await loadNotepadsList();
+            let notepadsList = (await loadNotepadsList()).map(normalizeNotepadMetaView);
+
+            const includeArchived = req.query.includeArchived === '1' || req.query.includeArchived === 'true';
+            const projectFilter = String(req.query.project || '').trim();
+            const typeFilter = String(req.query.type || '').trim();
+            const statusFilter = String(req.query.status || '').trim();
+
+            notepadsList = notepadsList.filter(item => matchesOrgFilters(item, {
+                project: projectFilter,
+                type: typeFilter,
+                status: statusFilter,
+                includeArchived
+            }));
 
             if (req.query.title) {
                 const titleQuery = req.query.title.toLowerCase();
@@ -95,7 +97,11 @@ function registerNotepadRoutes(app, context) {
                 if (cleanType) np.type = cleanType;
                 if (cleanProjects) np.projects = cleanProjects;
                 if (cleanTags) np.tags = cleanTags;
-                if (cleanStatus) np.status = cleanStatus;
+                np.status = resolveNewItemStatus({
+                    status: cleanStatus,
+                    projects: cleanProjects,
+                    type: cleanType
+                });
                 data.notepads.push(np);
                 await storage.saveNotepadsMeta(data);
                 await storage.writeNoteContent(np, content || '');
@@ -185,7 +191,7 @@ function registerNotepadRoutes(app, context) {
             res.set('Cache-Control', 'no-store, private');
             const { notepad } = await findNotepadById(req.params.id);
             if (!notepad) return res.status(404).json({ error: 'Notepad not found' });
-            res.json(notepad);
+            res.json(normalizeNotepadMetaView(notepad));
         } catch (err) {
             console.error('Error reading notepad metadata:', err);
             res.status(500).json({ error: 'Error reading notepad metadata' });
@@ -340,6 +346,8 @@ function registerNotepadRoutes(app, context) {
             if (result.notFound) {
                 return res.status(404).json({ error: 'Notepad not found' });
             }
+
+            scheduleIndexNotepads?.(250);
 
             res.json({
                 id: result.notepad.id,

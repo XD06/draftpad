@@ -38,7 +38,7 @@ const TRANSIENT_APP_STATE_KEYS = new Set([
 ]);
 
 const ALLOWED_CANVAS_KINDS = new Set(['freeform', 'flowchart', 'mindmap', 'architecture', 'wireframe']);
-const ALLOWED_CANVAS_STATUSES = new Set(['active', 'archived']);
+const ALLOWED_CANVAS_STATUSES = new Set(['inbox', 'active', 'archived']);
 
 function normalizeCanvasKind(value, fallback = 'freeform') {
     const clean = String(value || '').trim().toLowerCase();

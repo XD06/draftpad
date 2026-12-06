@@ -15,6 +15,7 @@ const {
     projectCanvasToTopology,
     buildPlaceholderPreviewSvg
 } = require('../scripts/canvas-projection');
+const { resolveNewItemStatus } = require('../scripts/coauthor/metadata-org');
 
 const MUTATION_CACHE_LIMIT = 256;
 
@@ -154,7 +155,7 @@ function registerCanvasRoutes(app, context) {
                     id: createCanvasId(),
                     name,
                     type: kind,
-                    status: 'active',
+                    status: resolveNewItemStatus({ status: body.status, projects, type: kind }),
                     projects,
                     tags,
                     pinned: false,

@@ -18,6 +18,16 @@ const {
 } = require('../scripts/keypoints');
 const { projectCanvasToTopology } = require('../scripts/canvas-projection');
 const { createIdempotencyStore } = require('../scripts/coauthor/idempotency-store');
+const {
+    createLedgerEntry,
+    appendNotepadLedgerEntry
+} = require('../scripts/coauthor/edit-ledger');
+const {
+    shouldRouteToProposal,
+    buildProposalRecord,
+    saveNewProposal
+} = require('../scripts/coauthor/proposal-service');
+const { resolveNewItemStatus } = require('../scripts/coauthor/metadata-org');
 
 const MCP_PROTOCOL_VERSION = '2025-03-26';
 const MCP_SERVER_INFO = Object.freeze({ name: 'dumbpad-mcp', version: '1.0.0' });
@@ -251,18 +261,21 @@ function registerMcpRoutes(app, context) {
 
         switch (name) {
             case 'get_workspace_overview': {
-                const [notepadsMeta, canvasesMeta, thoughts, drafts] = await Promise.all([
+                const [notepadsMeta, canvasesMeta, thoughts, drafts, pendingProposals] = await Promise.all([
                     storage.readNotepadsMeta(),
                     storage.readCanvasesMeta(),
                     storage.readThoughts(),
-                    storage.readInstantDrafts()
+                    storage.readInstantDrafts(),
+                    storage.countPendingProposals()
                 ]);
                 const notepads = Array.isArray(notepadsMeta?.notepads) ? notepadsMeta.notepads : [];
                 const canvases = Array.isArray(canvasesMeta?.canvases) ? canvasesMeta.canvases : [];
+                const thoughtList = Array.isArray(thoughts) ? thoughts : [];
                 const projectCounts = new Map();
                 const noteTypeCounts = { scratch: 0, project: 0, reference: 0, log: 0 };
 
                 for (const np of notepads) {
+                    if ((np.status || 'active') === 'archived') continue;
                     const t = ALLOWED_NOTE_TYPES.has(np.type) ? np.type : 'scratch';
                     noteTypeCounts[t] += 1;
                     for (const p of Array.isArray(np.projects) ? np.projects : []) {
@@ -270,13 +283,20 @@ function registerMcpRoutes(app, context) {
                     }
                 }
                 for (const cv of canvases) {
+                    if ((cv.status || 'active') === 'archived') continue;
                     for (const p of Array.isArray(cv.projects) ? cv.projects : []) {
+                        projectCounts.set(p, (projectCounts.get(p) || 0) + 1);
+                    }
+                }
+                for (const th of thoughtList) {
+                    if ((th.status || 'active') === 'archived') continue;
+                    for (const p of Array.isArray(th.projects) ? th.projects : []) {
                         projectCounts.set(p, (projectCounts.get(p) || 0) + 1);
                     }
                 }
 
                 const recent = [
-                    ...notepads.map(n => ({
+                    ...notepads.filter(n => (n.status || 'active') !== 'archived').map(n => ({
                         kind: 'notepad',
                         id: n.id,
                         title: n.name || n.id,
@@ -285,7 +305,7 @@ function registerMcpRoutes(app, context) {
                         version: n.version || 1,
                         updatedAt: Number(n.updatedAt || n.createdAt || 0)
                     })),
-                    ...canvases.map(c => ({
+                    ...canvases.filter(c => (c.status || 'active') !== 'archived').map(c => ({
                         kind: 'canvas',
                         id: c.id,
                         title: c.name || '未命名画布',
@@ -294,7 +314,7 @@ function registerMcpRoutes(app, context) {
                         version: c.version || 1,
                         updatedAt: Number(c.updatedAt || c.createdAt || 0)
                     })),
-                    ...(Array.isArray(thoughts) ? thoughts : []).slice(0, 15).map(t => ({
+                    ...thoughtList.filter(t => (t.status || 'active') !== 'archived').slice(0, 15).map(t => ({
                         kind: 'thought',
                         id: t.id,
                         title: String(t.text || '').split('\n')[0].slice(0, 80) || 'Thought',
@@ -312,9 +332,9 @@ function registerMcpRoutes(app, context) {
                         notepads: notepads.length,
                         notepadsByType: noteTypeCounts,
                         canvases: canvases.length,
-                        thoughts: Array.isArray(thoughts) ? thoughts.length : 0,
+                        thoughts: thoughtList.length,
                         instantDrafts: Array.isArray(drafts) ? drafts.length : 0,
-                        pendingProposals: 0
+                        pendingProposals
                     },
                     recentUpdates: recent
                 });
@@ -337,7 +357,11 @@ function registerMcpRoutes(app, context) {
 
                 let items = [];
                 if (query) {
-                    const { results } = await searchRegistry.search({ query, scope });
+                    const { results } = await searchRegistry.search({
+                        query,
+                        scope,
+                        includeArchived: statusFilter === 'archived'
+                    });
                     items = results.map(r => {
                         const meta = r.type === 'notepad' ? notepadById.get(r.id) : (r.type === 'canvas' ? canvasById.get(r.id) : null);
                         return {
@@ -616,7 +640,7 @@ function registerMcpRoutes(app, context) {
                             type: cleanType,
                             projects,
                             tags,
-                            status: projects.length === 0 && !args.type ? 'inbox' : 'active',
+                            status: resolveNewItemStatus({ projects, type: args.type }),
                             version: 1,
                             createdAt: now,
                             updatedAt: now
@@ -684,11 +708,22 @@ function registerMcpRoutes(app, context) {
                         if (!batch.ok) {
                             return { editError: batch, outline: buildOutline(current) };
                         }
+                        const prevVersion = notepad.version || 1;
                         await storage.writeNoteContent(notepad, batch.content);
                         notepad.updatedAt = Date.now();
-                        notepad.version = (notepad.version || 1) + 1;
+                        notepad.version = prevVersion + 1;
                         await storage.saveNotepadsMeta(data);
-                        return { notepad, content: batch.content };
+                        const ledgerEntry = createLedgerEntry({
+                            beforeContent: current,
+                            afterContent: batch.content,
+                            edits: [editOp],
+                            baseVersion: prevVersion,
+                            version: notepad.version,
+                            actor,
+                            summary: 'capture_content: log_append'
+                        });
+                        await appendNotepadLedgerEntry(storage, notepad.id, ledgerEntry);
+                        return { notepad, content: batch.content, ledgerEntryId: ledgerEntry.entryId };
                     });
                     if (appendResult.notFound) {
                         return toolError({ code: 'NOTEPAD_NOT_FOUND', error: 'Notepad not found' });
@@ -928,18 +963,56 @@ function registerMcpRoutes(app, context) {
                         };
                     }
 
+                    if (shouldRouteToProposal(actor, notepad, edits)) {
+                        const proposal = buildProposalRecord({
+                            notepad,
+                            currentContent,
+                            afterContent: batch.content,
+                            edits,
+                            actor,
+                            summary: args.summary,
+                            citations: args.citations
+                        });
+                        await saveNewProposal(storage, proposal);
+                        return {
+                            proposalCreated: proposal,
+                            payload: {
+                                success: true,
+                                mode: 'proposal',
+                                proposalCreated: true,
+                                noteId,
+                                modified: false,
+                                version: currentVersion,
+                                proposal
+                            }
+                        };
+                    }
+
                     await storage.writeNoteContent(notepad, batch.content);
                     notepad.updatedAt = Date.now();
                     notepad.version = currentVersion + 1;
                     await storage.saveNotepadsMeta(data);
 
+                    const ledgerEntry = createLedgerEntry({
+                        beforeContent: currentContent,
+                        afterContent: batch.content,
+                        edits,
+                        baseVersion: currentVersion,
+                        version: notepad.version,
+                        actor,
+                        summary: args.summary
+                    });
+                    await appendNotepadLedgerEntry(storage, notepad.id, ledgerEntry);
+
                     return {
                         broadcast: { content: batch.content, version: notepad.version },
                         payload: {
                             success: true,
+                            mode: 'direct',
                             noteId,
                             modified: true,
                             version: notepad.version,
+                            ledgerEntryId: ledgerEntry.entryId,
                             results: batch.results,
                             summary: String(args.summary || '').trim() || undefined
                         }
@@ -948,6 +1021,13 @@ function registerMcpRoutes(app, context) {
 
                 if (outcome.error) {
                     return toolError(outcome.error);
+                }
+                if (outcome.proposalCreated) {
+                    broadcastWebSocketMessage?.({
+                        type: 'proposals_update',
+                        action: 'created',
+                        proposal: outcome.proposalCreated
+                    });
                 }
                 if (outcome.broadcast) {
                     broadcastUpdate?.(noteId, outcome.broadcast.content, actor.id, outcome.broadcast.version, {

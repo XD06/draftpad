@@ -17,7 +17,8 @@ function registerSearchRoutes(app, context) {
             return res.status(400).json({ error: `scope must be ${SCOPES.join(', ')}`, code: 'INVALID_SEARCH_SCOPE' });
         }
 
-        const { keywords, results } = await searchRegistry.search({ query, scope });
+        const includeArchived = req.query.includeArchived === '1' || req.query.includeArchived === 'true';
+        const { keywords, results } = await searchRegistry.search({ query, scope, includeArchived });
 
         const page = parseInt(req.query.page) || 1;
         const requestedPageSize = parseInt(req.query.pageSize);

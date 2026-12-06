@@ -26,7 +26,7 @@ function normalizeScope(scope) {
 function createSearchRegistry({ providers }) {
     const providerList = Array.isArray(providers) ? providers : [];
 
-    async function search({ query = '', scope = DEFAULT_SCOPE } = {}) {
+    async function search({ query = '', scope = DEFAULT_SCOPE, includeArchived = false } = {}) {
         const keywords = splitKeywords(query);
         if (keywords.length === 0) return { keywords, results: [] };
 
@@ -36,7 +36,7 @@ function createSearchRegistry({ providers }) {
         ));
         const batches = await Promise.all(selected.map(async provider => {
             try {
-                return await provider.search(keywords);
+                return await provider.search(keywords, { includeArchived: Boolean(includeArchived) });
             } catch (error) {
                 console.error(`[search] provider "${provider.type}" failed:`, error.message);
                 return [];
