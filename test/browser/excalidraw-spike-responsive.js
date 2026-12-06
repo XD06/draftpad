@@ -310,27 +310,55 @@ async function testTouchSurface(browser, url, viewport, expected) {
                 };
                 return {
                     surface: shell?.dataset?.dpTouchSurface,
+                    shapeSubtool: shell?.dataset?.dpShapeSubtool,
+                    diamondInMain: document.querySelectorAll('.App-toolbar [data-testid="toolbar-diamond"]:not(.tool-popover-content *)').length,
+                    ellipseInMain: document.querySelectorAll('.App-toolbar [data-testid="toolbar-ellipse"]:not(.tool-popover-content *)').length,
+                    arrowInMain: document.querySelectorAll('.App-toolbar [data-testid="toolbar-arrow"]:not(.tool-popover-content *)').length,
+                    lineInMain: document.querySelectorAll('.App-toolbar [data-testid="toolbar-line"]:not(.tool-popover-content *)').length,
                     freedraw: readIcon('toolbar-freedraw'),
                     eraser: readIcon('toolbar-eraser'),
                     stickynote: readIcon('toolbar-stickynote'),
+                    bucketfill: readIcon('toolbar-bucketfill'),
+                    laser: readIcon('toolbar-laser'),
                     lock: readIcon('toolbar-lock'),
                 };
             });
             assert.equal(tabletPenCaseCheck.surface, 'tablet');
-            for (const tid of ['freedraw', 'eraser', 'stickynote']) {
+            assert.equal(tabletPenCaseCheck.shapeSubtool, 'shapes', 'tablet initial shape trigger must show combo shapes icon');
+            assert.equal(tabletPenCaseCheck.diamondInMain, 0, 'tablet diamond must collapse under shapes trigger');
+            assert.equal(tabletPenCaseCheck.ellipseInMain, 0, 'tablet ellipse must collapse under shapes trigger');
+            assert.equal(tabletPenCaseCheck.arrowInMain, 1, 'tablet arrow must stay independent');
+            assert.equal(tabletPenCaseCheck.lineInMain, 1, 'tablet line/ruler must stay independent');
+            for (const tid of ['freedraw', 'eraser', 'stickynote', 'bucketfill', 'laser']) {
                 assert.ok(tabletPenCaseCheck[tid].bg.includes('data:image/svg+xml'), `tablet ${tid} missing pen-case data URI`);
                 assert.equal(tabletPenCaseCheck[tid].svgOpacity, '0', `tablet ${tid} native svg must yield to pen-case`);
             }
             assert.equal(tabletPenCaseCheck.lock.svgOpacity, '1', 'tablet lock icon must stay native visible');
             await page.screenshot({ path: path.join(artifactDir, '768x1024-tap2-config.png'), timeout: 5000 });
             await page.screenshot({ path: path.join(artifactDir, '768x1024-pen-case-tablet.png'), timeout: 5000 });
-            // Single non-grouped button (rectangle on tablet): Tap 1 switches tool (config hidden), Tap 2 expands unified config
+            // Grouped shapes trigger on tablet: Tap 1 opens [rect/diamond/ellipse] popover, pick diamond switches icon, Tap 2 expands unified config
             await tabletToolBtn('rectangle').tap();
-            await page.waitForFunction(() => __STAGE0_DEBUG__.getAppState().activeTool.type === 'rectangle');
+            await page.locator('.tool-popover-content').waitFor({ state: 'visible' });
             assert.equal(await configPop.count(), 0);
+            assert.equal(await page.locator('.tool-popover-content [data-testid="toolbar-diamond"]').isVisible(), true);
+            assert.equal(await page.locator('.tool-popover-content [data-testid="toolbar-ellipse"]').isVisible(), true);
+            await page.locator('.tool-popover-content [data-testid="toolbar-diamond"]').tap();
+            await page.waitForFunction(() => __STAGE0_DEBUG__.getAppState().activeTool.type === 'diamond' && document.querySelector('.dp-excalidraw-shell')?.dataset?.dpShapeSubtool === 'diamond');
+            await page.locator('.tool-popover-content').waitFor({ state: 'hidden' });
             await tabletToolBtn('rectangle').tap();
             await configPop.waitFor({ state: 'visible' });
-            assert.equal(await configPop.getAttribute('data-tool'), 'rectangle');
+            assert.equal(await configPop.getAttribute('data-tool'), 'diamond');
+            // Promoted bucketfill & laser on tablet main bar (zero duplicates in extra tools dropdown)
+            await tabletToolBtn('bucketfill').tap();
+            await page.waitForFunction(() => __STAGE0_DEBUG__.getAppState().activeTool.type === 'bucketfill');
+            await tabletToolBtn('laser').tap();
+            await page.waitForFunction(() => __STAGE0_DEBUG__.getAppState().activeTool.type === 'laser');
+            await page.locator('.App-toolbar__extra-tools-trigger').tap();
+            await page.locator('.App-toolbar__extra-tools-dropdown').waitFor({ state: 'visible' });
+            assert.equal(await page.locator('.App-toolbar__extra-tools-dropdown [data-testid="toolbar-bucketfill"]').count(), 0, 'tablet extra dropdown must not duplicate bucketfill');
+            assert.equal(await page.locator('.App-toolbar__extra-tools-dropdown [data-testid="toolbar-laser"]').count(), 0, 'tablet extra dropdown must not duplicate laser');
+            await page.locator('.App-toolbar__extra-tools-trigger').tap();
+            await page.locator('.App-toolbar__extra-tools-dropdown').waitFor({ state: 'hidden' });
             await tabletToolBtn('selection').tap();
             await page.waitForFunction(() => __STAGE0_DEBUG__.getAppState().activeTool.type === 'selection');
         }

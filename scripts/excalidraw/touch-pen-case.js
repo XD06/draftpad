@@ -16,30 +16,43 @@ export const PEN_CASE_TOOL_KEYS = [
   'ellipse',
   'arrow',
   'line',
+  'bucketfill',
+  'laser',
   'text',
   'stickynote',
   'image',
   'frame',
 ];
 
+export const PEN_CASE_COMPOSITE_KEYS = ['shapes'];
+
 export const PEN_CASE_GROUP_OVERRIDES = [
   { attr: 'data-dp-pen-subtool', value: 'autoshape', testid: 'toolbar-freedraw', iconKey: 'autoshape' },
   { attr: 'data-dp-select-subtool', value: 'lasso', testid: 'toolbar-selection', iconKey: 'lasso' },
+  { attr: 'data-dp-shape-subtool', value: 'shapes', testid: 'toolbar-rectangle', iconKey: 'shapes' },
   { attr: 'data-dp-shape-subtool', value: 'diamond', testid: 'toolbar-rectangle', iconKey: 'diamond' },
   { attr: 'data-dp-shape-subtool', value: 'ellipse', testid: 'toolbar-rectangle', iconKey: 'ellipse' },
   { attr: 'data-dp-arrow-subtool', value: 'line', testid: 'toolbar-arrow', iconKey: 'line' },
 ];
 
+const USER_SHAPES_GROUP_PATHS =
+  "<g transform='translate(9.3 12.1) scale(0.0172)' stroke='#000' stroke-width='28' stroke-linejoin='round'>"
+  + "<path d='M931.414 838.293H417.067c-7.573 0-14.613-4.053-18.453-10.667s-3.84-14.72 0-21.333l257.173-445.44c3.84-6.613 10.88-10.667 18.453-10.667s14.613 4.053 18.453 10.667l257.173 445.44a21.192 21.192 0 0 1 0 21.333c-3.733 6.613-10.773 10.667-18.453 10.667z m-477.333-42.666h440.427l-220.267-381.44-220.16 381.44z'/>"
+  + "<path d='M864.321 159.787c-50.773-50.773-118.293-78.72-190.08-78.72s-139.307 27.947-190.08 78.72c-50.773 50.773-78.72 118.293-78.72 190.08 0 13.227 0.96 26.347 2.773 39.147h-220.48c-70.72 0-128.213 57.493-128.213 128.213v311.04c0 70.72 57.493 128.213 128.213 128.213h311.04c70.72 0 128.213-57.493 128.213-128.213v-213.76c15.467 2.773 31.253 4.16 47.253 4.16 71.787 0 139.307-27.947 190.08-78.72 50.773-50.773 78.72-118.293 78.72-190.08s-27.947-139.307-78.72-190.08z m-280 668.48c0 47.147-38.4 85.547-85.547 85.547h-311.04c-47.147 0-85.547-38.4-85.547-85.547v-311.04c0-47.147 38.4-85.547 85.547-85.547h230.4c12.907 40.427 35.307 77.44 66.133 108.267 28.8 28.8 62.933 50.24 100.16 63.36v224.96z m0-270.934c-55.147-24-98.987-69.333-120.853-125.653h35.307c47.147 0 85.547 38.4 85.547 85.547v40.107zM674.241 576c-16.213 0-32-1.707-47.253-5.013v-53.76c0-70.72-57.493-128.213-128.213-128.213h-47.253a225.452 225.452 0 0 1-3.413-39.147c0-124.693 101.44-226.133 226.133-226.133s226.133 101.44 226.133 226.133S798.935 576 674.242 576z'/>"
+  + '</g>';
+
 const INK_MASK_PATHS = {
   freedraw: "<path d='M18 5.2L15.1 13.6Q18 14.3 20.9 13.6Z'/><rect x='11.2' y='21.5' width='13.6' height='2.2' rx='0.6'/>",
   autoshape: "<path d='M18 5.2L16.3 12.2H19.7Z'/><rect x='11.2' y='21.8' width='13.6' height='2.2' rx='0.6'/><path d='M28 5.5L29 8.2L31.7 9.2L29 10.2L28 12.9L27 10.2L24.3 9.2L27 8.2Z'/>",
+  shapes: `${USER_SHAPES_GROUP_PATHS}<rect x='12.5' y='8.8' width='11' height='1.6' rx='0.8'/>`,
   rectangle: "<rect x='11.8' y='13.2' width='12.4' height='12.4' rx='2.2' fill='none' stroke='#000' stroke-width='2.1'/><rect x='12.5' y='8.8' width='11' height='1.6' rx='0.8'/>",
   diamond: "<path d='M18 11.8L25.4 19.2L18 26.6L10.6 19.2Z' fill='none' stroke='#000' stroke-width='2.1' stroke-linejoin='round'/><rect x='12.5' y='8.8' width='11' height='1.6' rx='0.8'/>",
   ellipse: "<circle cx='18' cy='19.4' r='6.6' fill='none' stroke='#000' stroke-width='2.1'/><rect x='12.5' y='8.8' width='11' height='1.6' rx='0.8'/>",
   arrow: "<path d='M18 27.5V12.5' fill='none' stroke='#000' stroke-width='2.4' stroke-linecap='round'/><path d='M13.2 16.8L18 11.4L22.8 16.8' fill='none' stroke='#000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/><rect x='12.5' y='8.2' width='11' height='1.5' rx='0.75'/>",
   line: "<line x1='20.5' y1='10.5' x2='20.5' y2='33' stroke='#000' stroke-width='2.2' stroke-linecap='round'/><rect x='14' y='7.2' width='9.5' height='1.6' rx='0.8'/>",
+  bucketfill: "<path d='M22.8 20.6C25.5 22.8 28.4 26.1 28.4 29.1C28.4 31.4 26.7 33.1 24.7 33.1C22.7 33.1 21.1 31.4 21.1 29.1C21.1 26.5 23.2 23.6 22.8 20.6Z'/><path d='M28.2 35.1C29.5 36.8 30.8 38.4 30.8 39.8C30.8 41.2 29.7 42.3 28.3 42.3C26.9 42.3 25.8 41.2 25.8 39.8C25.8 38.4 27 36.8 28.2 35.1Z'/>",
   text: "<path d='M18 13.5L13.4 25.5H15.5L16.5 22.8H19.5L20.5 25.5H22.6L18 13.5ZM17.1 21L18 18.2L18.9 21H17.1Z'/><rect x='12.2' y='28' width='11.6' height='2.2' rx='1.1'/>",
-  stickynote: "<path fill-rule='evenodd' d='M9.2 10.6Q9.2 9.4 10.4 9.4H26.4Q27.6 9.4 27.6 10.6V25.2L21.8 31H10.4Q9.2 31 9.2 29.8ZM12.4 15.6H24.4V17H12.4ZM12.4 19.6H22.4V21H12.4ZM12.4 23.6H19.2V25H12.4Z' opacity='0.9'/>",
+  stickynote: "<path fill-rule='evenodd' d='M6.5 15.2Q6.5 12.5 9.2 12.5H26.8Q29.5 12.5 29.5 15.2V28.8L22.8 35.5H9.2Q6.5 35.5 6.5 32.8ZM10.4 18.8H25.6V20.2H10.4ZM10.4 23.2H23.2V24.6H10.4ZM10.4 27.6H19V29H10.4Z' opacity='0.92'/>",
 };
 
 const PEN_CASE_SURFACE_SELECTORS = [
@@ -156,21 +169,22 @@ export function buildPenCaseIconSvg(toolKey, theme = 'light') {
       body = `
         <defs>
           <linearGradient id='ger' x1='0' y1='0' x2='1' y2='0.2'>
-            <stop offset='0%' stop-color='${p.eraserRubberTop}'/>
-            <stop offset='55%' stop-color='${p.eraserRubberMid}'/>
-            <stop offset='100%' stop-color='${p.eraserRubberSide}'/>
+            <stop offset='0%' stop-color='${p.isDark ? '#eef1f8' : '#ffffff'}'/>
+            <stop offset='72%' stop-color='${p.isDark ? '#d8deec' : '#f5f7fb'}'/>
+            <stop offset='100%' stop-color='${p.isDark ? '#bfc7da' : '#e6ebf3'}'/>
           </linearGradient>
           <linearGradient id='ges' x1='0' y1='0' x2='1' y2='0'>
-            <stop offset='0%' stop-color='${p.eraserSleeveBottom}'/>
-            <stop offset='34%' stop-color='${p.eraserSleeveTop}'/>
-            <stop offset='100%' stop-color='${p.eraserSleeveBottom}'/>
+            <stop offset='0%' stop-color='${p.isDark ? '#6ba8fb' : '#63a4ff'}'/>
+            <stop offset='50%' stop-color='${p.isDark ? '#4d90f5' : '#4a8ef2'}'/>
+            <stop offset='100%' stop-color='${p.isDark ? '#3a78dc' : '#357ae0'}'/>
           </linearGradient>
         </defs>
-        <path d='M10.2 12.2Q10.2 7.2 15.2 7.2H20.8Q25.8 7.2 25.8 12.2V24.5H10.2Z' fill='url(%23ger)' stroke='${p.eraserRubberSide}' stroke-width='0.75'/>
-        <path d='M12.6 10.4Q18 8.6 23.4 10.4' fill='none' stroke='#ffffff' stroke-width='1.6' stroke-linecap='round' opacity='0.55'/>
-        <path d='M9.4 23.5Q9.4 21.8 11.2 21.8H24.8Q26.6 21.8 26.6 23.5V48H9.4Z' fill='url(%23ges)' stroke='${p.barrelStroke}' stroke-width='0.8'/>
-        <rect x='9.6' y='28.5' width='16.8' height='2.2' fill='${p.eraserRubberMid}' opacity='0.75'/>
-        <rect x='12.2' y='24' width='2.2' height='22' rx='1' fill='#ffffff' opacity='${p.isDark ? '0.14' : '0.65'}'/>
+        <path d='M7.4 11.2Q7.4 7.8 10.8 7.8H25.2Q28.6 7.8 28.6 11.2V22.8H7.4Z' fill='url(#ger)' stroke='${p.cardBorder}' stroke-width='0.85' stroke-linejoin='round'/>
+        <path d='M10.2 10.2H25.8' stroke='#ffffff' stroke-width='1.3' stroke-linecap='round' opacity='${p.isDark ? '0.45' : '0.9'}'/>
+        <path d='M7.4 22.4H28.6V48H7.4Z' fill='url(#ges)' stroke='${p.isDark ? '#7db3ff' : '#3b82f6'}' stroke-width='0.8'/>
+        <line x1='7.8' y1='22.9' x2='28.2' y2='22.9' stroke='#ffffff' stroke-width='0.8' opacity='0.4'/>
+        <rect x='7.8' y='27.2' width='20.4' height='2.2' fill='#ffffff' opacity='0.88'/>
+        <rect x='9.8' y='24' width='2' height='22.5' rx='1' fill='#ffffff' opacity='0.22'/>
       `;
       break;
 
@@ -217,6 +231,7 @@ export function buildPenCaseIconSvg(toolKey, theme = 'light') {
       `;
       break;
 
+    case 'shapes':
     case 'rectangle':
     case 'diamond':
     case 'ellipse':
@@ -273,18 +288,54 @@ export function buildPenCaseIconSvg(toolKey, theme = 'light') {
       `;
       break;
 
-    case 'stickynote':
+    case 'bucketfill':
       body = `
         <defs>
-          <linearGradient id='gsn' x1='0' y1='0' x2='0' y2='1'>
-            <stop offset='0%' stop-color='${p.cardTop}'/>
-            <stop offset='100%' stop-color='${p.cardBottom}'/>
+          <linearGradient id='gbf' x1='0' y1='0' x2='1' y2='0.4'>
+            <stop offset='0%' stop-color='${p.isDark ? '#585e75' : '#ffffff'}'/>
+            <stop offset='72%' stop-color='${p.isDark ? '#4a5064' : '#f8fafe'}'/>
+            <stop offset='100%' stop-color='${p.isDark ? '#3d4254' : '#ebeff6'}'/>
           </linearGradient>
         </defs>
-        <rect x='11' y='28' width='15' height='20' rx='2' fill='${p.barrelDark}' opacity='0.5'/>
-        <path d='M9.2 10.6Q9.2 9.4 10.4 9.4H26.4Q27.6 9.4 27.6 10.6V25.2L21.8 31H10.4Q9.2 31 9.2 29.8Z' fill='url(%23gsn)' stroke='${p.cardBorder}' stroke-width='0.85'/>
-        <path d='M12.4 15.6H24.4M12.4 19.6H22.4M12.4 23.6H19.2' stroke='${p.lineMute}' stroke-width='1.2' stroke-linecap='round'/>
-        <path d='M21.8 31V26.2Q21.8 25.2 22.8 25.2H27.6Z' fill='${p.barrelDark}' stroke='${p.cardBorder}' stroke-width='0.7'/>
+        <g transform='rotate(-26 16 25)'>
+          <path d='M9.6 22.8C9.6 13.8 22.4 13.8 22.4 22.8' fill='none' stroke='${p.cardBorder}' stroke-width='1.2' stroke-linecap='round'/>
+          <path d='M8.4 19.6H23.6L22.4 33.4Q22.1 35.6 19.9 35.6H12.1Q9.9 35.6 9.6 33.4Z' fill='url(#gbf)' stroke='${p.cardBorder}' stroke-width='0.9' stroke-linejoin='round'/>
+          <ellipse cx='16' cy='19.6' rx='7.6' ry='2.5' fill='${p.isDark ? '#3a3f50' : '#ffffff'}' stroke='${p.cardBorder}' stroke-width='0.85'/>
+          <line x1='11.2' y1='23' x2='11.9' y2='32.6' stroke='#ffffff' stroke-width='1.2' stroke-linecap='round' opacity='${p.isDark ? '0.18' : '0.85'}'/>
+        </g>
+      `;
+      break;
+
+    case 'laser':
+      body = `
+        <defs>
+          <radialGradient id='glsr' cx='50%' cy='50%' r='50%'>
+            <stop offset='0%' stop-color='#ff5a5a' stop-opacity='0.78'/>
+            <stop offset='48%' stop-color='#ff8787' stop-opacity='0.34'/>
+            <stop offset='100%' stop-color='#ff8787' stop-opacity='0'/>
+          </radialGradient>
+          <linearGradient id='glsb' x1='0' y1='0' x2='1' y2='0'>
+            <stop offset='0%' stop-color='${p.isDark ? '#4d5368' : '#f7f9fc'}'/>
+            <stop offset='38%' stop-color='${p.isDark ? '#5d637b' : '#ffffff'}'/>
+            <stop offset='100%' stop-color='${p.isDark ? '#3f4457' : '#edf1f7'}'/>
+          </linearGradient>
+        </defs>
+        <path d='M10.4 13Q10.4 7.8 15.6 7.8H20.4Q25.6 7.8 25.6 13V19.4H10.4Z' fill='${p.isDark ? '#545a70' : '#ffffff'}' stroke='${p.cardBorder}' stroke-width='0.85'/>
+        <circle cx='18' cy='13.4' r='5.6' fill='url(#glsr)'/>
+        <circle cx='18' cy='13.4' r='2.1' fill='#ff5c5c' opacity='0.9'/>
+        <circle cx='17.3' cy='12.7' r='0.7' fill='#ffffff' opacity='0.85'/>
+        <path d='M9.8 19.6Q9.8 18.2 11.2 18.2H24.8Q26.2 18.2 26.2 19.6V48H9.8Z' fill='url(#glsb)' stroke='${p.cardBorder}' stroke-width='0.85'/>
+        <line x1='10.4' y1='21.8' x2='25.6' y2='21.8' stroke='${p.cardBorder}' stroke-width='0.7' opacity='0.65'/>
+        <path d='M15.4 28.4a4.2 4.2 0 1 0 5.2 0M18 26.4V30.6' fill='none' stroke='${p.lineMute}' stroke-width='1.25' stroke-linecap='round' opacity='0.85'/>
+        <rect x='12.4' y='23.4' width='1.8' height='22.6' rx='0.9' fill='#ffffff' opacity='${p.isDark ? '0.16' : '0.8'}'/>
+      `;
+      break;
+
+    case 'stickynote':
+      body = `
+        <path d='M6.5 15.2Q6.5 12.5 9.2 12.5H26.8Q29.5 12.5 29.5 15.2V28.8L22.8 35.5H9.2Q6.5 35.5 6.5 32.8Z' fill='${p.isDark ? '#4a4630' : '#fff9db'}' stroke='${p.cardBorder}' stroke-width='0.9' stroke-linejoin='round'/>
+        <path d='M10.4 19.5H25.6M10.4 23.9H23.2M10.4 28.3H19' stroke='${p.lineMute}' stroke-width='1.2' stroke-linecap='round' opacity='0.7'/>
+        <path d='M22.8 35.5V30.4Q22.8 28.8 24.4 28.8H29.5Z' fill='${p.isDark ? '#8b7b38' : '#e9d88b'}' stroke='${p.cardBorder}' stroke-width='0.75' stroke-linejoin='round'/>
       `;
       break;
 
@@ -373,7 +424,7 @@ export function resolveEffectiveFillColor(appState = {}, activeToolType = 'recta
   if (typeof raw === 'string' && raw.trim() && raw !== 'transparent') {
     return raw.trim();
   }
-  return activeToolType === 'stickynote' ? '#fff3bf' : '#e0dfff';
+  return activeToolType === 'stickynote' ? '#fff3bf' : '#74c0fc';
 }
 
 /**
@@ -396,7 +447,11 @@ function buildToolIconRule(surfaceSelector, testid, iconKey, theme) {
     rules.push(`${baseTarget}::before{background-image:url("${baseUri}");}`);
     if (maskSvg) {
       const maskUri = encodeSvgDataUri(maskSvg);
-      const colorVar = iconKey === 'stickynote' ? 'var(--dp-sticky-color,#fff3bf)' : 'var(--dp-ink-color,#1e1e1e)';
+      const colorVar = iconKey === 'stickynote'
+        ? 'var(--dp-sticky-color,#fff3bf)'
+        : iconKey === 'bucketfill'
+          ? 'var(--dp-fill-color,#74c0fc)'
+          : 'var(--dp-ink-color,#1e1e1e)';
       rules.push(
         `${baseTarget}::after{background-color:${colorVar};-webkit-mask-image:url("${maskUri}");mask-image:url("${maskUri}");}`
       );

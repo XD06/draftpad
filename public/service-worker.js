@@ -151,7 +151,9 @@ const WARM_ASSETS = [];
 // carry-over across cache versions is gated by RUNTIME_FINGERPRINT; app JS/CSS
 // carrying ?v=<8hex> content hashes also go straight to cacheFirst (0ms hit).
 const CACHE_FIRST_PATH_PREFIXES = ['/vendor/', '/font/'];
-const isCacheFirstPath = (pathname) => CACHE_FIRST_PATH_PREFIXES.some(prefix => pathname.startsWith(prefix));
+const isCacheFirstPath = (pathname) =>
+  pathname !== '/vendor/excalidraw/spike.html' &&
+  CACHE_FIRST_PATH_PREFIXES.some(prefix => pathname.startsWith(prefix));
 const VERSION_HASH_QUERY_RE = /(?:^|&)v=[0-9a-f]{8,}(?:&|$)/i;
 const isVersionedImmutableAsset = (url) =>
   url.origin === self.location.origin &&

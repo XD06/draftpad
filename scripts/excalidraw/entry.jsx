@@ -49,7 +49,7 @@ export {
   computeSmartSelectionBarPosition,
 };
 
-import React, { memo, useCallback, useEffect, useImperativeHandle, useRef, useState, forwardRef } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useImperativeHandle, useRef, useState, forwardRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Excalidraw,
@@ -1305,7 +1305,7 @@ const ExcalidrawHost = forwardRef(function ExcalidrawHost(props, ref) {
   const lastPenCaseSigRef = useRef('');
   const lastPenSubtoolRef = useRef('freedraw');
   const lastSelectSubtoolRef = useRef('selection');
-  const lastShapeSubtoolRef = useRef('rectangle');
+  const lastShapeSubtoolRef = useRef('shapes');
   const lastArrowSubtoolRef = useRef('arrow');
   const themeRef = useRef(theme);
   themeRef.current = theme;
@@ -1602,7 +1602,7 @@ const ExcalidrawHost = forwardRef(function ExcalidrawHost(props, ref) {
     setThemePreference(initialTheme);
   }, [initialTheme]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     injectPenCaseIconStyles();
     syncPenCaseHostAttrs();
     const onViewportResize = () => syncPenCaseHostAttrs();
@@ -2128,6 +2128,7 @@ export function mountExcalidrawHost(container, options = {}) {
   if (!container) {
     throw new Error('mountExcalidrawHost requires a DOM container');
   }
+  injectPenCaseIconStyles();
   const hostRef = React.createRef();
   let root = createRoot(container);
   let unmounted = false;

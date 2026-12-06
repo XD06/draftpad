@@ -31,6 +31,7 @@ async function main() {
   const mod = await import('../scripts/excalidraw/touch-pen-case.js');
   const {
     PEN_CASE_TOOL_KEYS,
+    PEN_CASE_COMPOSITE_KEYS,
     PEN_CASE_GROUP_OVERRIDES,
     encodeSvgDataUri,
     buildPenCaseIconSvg,
@@ -41,22 +42,25 @@ async function main() {
     buildPenCaseStylesheet,
   } = mod;
 
-  assert.equal(PEN_CASE_TOOL_KEYS.length, 15, 'expected 15 mapped pen-case tools');
+  assert.equal(PEN_CASE_TOOL_KEYS.length, 17, 'expected 17 mapped pen-case tools');
+  assert.deepEqual(PEN_CASE_COMPOSITE_KEYS, ['shapes']);
 
   const inkTools = new Set([
     'freedraw',
     'autoshape',
+    'shapes',
     'rectangle',
     'diamond',
     'ellipse',
     'arrow',
     'line',
+    'bucketfill',
     'text',
     'stickynote',
   ]);
 
-  // 1. All 15 tool SVGs across light & dark themes
-  for (const key of PEN_CASE_TOOL_KEYS) {
+  // 1. All 17 tool SVGs + composite shapes across light & dark themes
+  for (const key of [...PEN_CASE_TOOL_KEYS, ...PEN_CASE_COMPOSITE_KEYS]) {
     const lightSvg = buildPenCaseIconSvg(key, 'light');
     const darkSvg = buildPenCaseIconSvg(key, 'dark');
     for (const [theme, svg] of [['light', lightSvg], ['dark', darkSvg]]) {
@@ -79,6 +83,10 @@ async function main() {
   assert.notEqual(buildPenCaseIconSvg('freedraw', 'light'), buildPenCaseIconSvg('freedraw', 'dark'), 'freedraw barrel must differ across light/dark');
   assert.notEqual(buildPenCaseIconSvg('eraser', 'light'), buildPenCaseIconSvg('eraser', 'dark'), 'eraser sleeve must differ across light/dark');
   assert.notEqual(buildPenCaseIconSvg('freedraw', 'light'), buildPenCaseIconSvg('autoshape', 'light'), 'freedraw vs autoshape icons must be distinct');
+  assert.ok(buildPenCaseInkMaskSvg('shapes').includes('M931.414 838.293'), 'shapes composite mask must embed user combo SVG');
+  assert.equal(buildPenCaseIconSvg('stickynote', 'light').includes("y='28' width='15' height='20'"), false, 'stickynote must not have bottom stem decoration');
+  assert.equal(buildPenCaseIconSvg('bucketfill', 'light').includes('%23'), false, 'bucketfill must use raw # gradient refs');
+  assert.equal(buildPenCaseIconSvg('laser', 'light').includes('%23'), false, 'laser must use raw # gradient refs');
 
   // 2. High-contrast ink color helpers
   assert.equal(resolveEffectiveInkColor({ currentItemStrokeColor: '#e03131' }, 'freedraw', 'light'), '#e03131');
@@ -88,6 +96,7 @@ async function main() {
   assert.equal(resolveEffectiveInkColor({ currentItemStrokeColor: 'transparent' }, 'rectangle', 'light'), '#1e1e1e');
   assert.equal(resolveEffectiveStickyColor({ currentItemStickynoteBackgroundColor: '#ffc9c9' }, 'light'), '#ffc9c9');
   assert.equal(resolveEffectiveFillColor({ currentItemBackgroundColor: '#a5d8ff' }, 'rectangle'), '#a5d8ff');
+  assert.equal(resolveEffectiveFillColor({ currentItemBackgroundColor: 'transparent' }, 'bucketfill'), '#74c0fc');
 
   // 3. Generated stylesheet scoping & sub-tool overrides
   const sheet = buildPenCaseStylesheet();
@@ -110,6 +119,8 @@ async function main() {
       `missing group override CSS for ${ov.attr}=${ov.value}`,
     );
   }
+  assert.ok(sheet.includes('[data-testid="toolbar-bucketfill"] .ToolIcon__icon::after{background-color:var(--dp-fill-color,#74c0fc)'), 'bucketfill mask must tint via --dp-fill-color');
+  assert.ok(sheet.includes('[data-testid="toolbar-laser"] .ToolIcon__icon::after{display:none;content:none;}'), 'laser uses fixed crimson tip material');
 
   // 4. Static CSS integrity & mobile min-width preservation
   const penCaseCss = fs.readFileSync(path.join(ROOT, 'scripts/excalidraw/touch-pen-case.css'), 'utf8');
@@ -117,6 +128,7 @@ async function main() {
   assertBalancedBraces(penCaseCss, 'touch-pen-case.css');
   assertBalancedBraces(toolPanelCss, 'touch-tool-panel.css');
   assert.equal(/data-dp-touch-surface=["'](?:none|desktop)/.test(penCaseCss), false, 'touch-pen-case.css must never target desktop');
+  assert.ok(penCaseCss.includes('toolbar-bucketfill') && penCaseCss.includes('toolbar-laser'), 'touch-pen-case.css must style bucketfill & laser');
   assert.equal(/\.mobile-toolbar\s+\.ToolIcon\s*\{[^}]*min-width/s.test(penCaseCss), false, 'must not override .mobile-toolbar .ToolIcon min-width');
   assert.equal(/\.dp-tool-config-popover\[data-form-factor="tablet"\]\s*\{[^}]*top:\s*7[2-9]px/s.test(toolPanelCss), true, 'tablet config popover must clear tablet toolbar height');
 

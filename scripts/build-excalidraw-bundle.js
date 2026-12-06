@@ -3,6 +3,7 @@
  * 输出到 public/vendor/excalidraw/ 并完整自托管字体目录与 MIT 许可证声明，
  * 保证安卓/鸿蒙离线与内网部署场景零外网 CDN 请求；产物随源码提交以适配 --omit=dev。
  */
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
@@ -85,6 +86,28 @@ function measureStaticEntryClosure(outDir) {
   return { raw, gzip };
 }
 
+function stampSpikeAssetVersion(outDir) {
+  const spikePath = path.join(outDir, 'spike.html');
+  const entryJsPath = path.join(outDir, 'entry.js');
+  const entryCssPath = path.join(outDir, 'entry.css');
+  if (!fs.existsSync(spikePath) || !fs.existsSync(entryJsPath) || !fs.existsSync(entryCssPath)) {
+    return;
+  }
+  const hash = crypto
+    .createHash('sha1')
+    .update(fs.readFileSync(entryJsPath))
+    .update(fs.readFileSync(entryCssPath))
+    .digest('hex')
+    .slice(0, 8);
+  const original = fs.readFileSync(spikePath, 'utf8');
+  const updated = original
+    .replace(/href="\.\/entry\.css(?:\?v=[0-9a-f]+)?"/, `href="./entry.css?v=${hash}"`)
+    .replace(/import\('\.\/entry\.js(?:\?v=[0-9a-f]+)?'\)/, `import('./entry.js?v=${hash}')`);
+  if (updated !== original) {
+    fs.writeFileSync(spikePath, updated, 'utf8');
+  }
+}
+
 function summarizeOutputs(outDir) {
   let jsRaw = 0;
   let jsGzip = 0;
@@ -153,6 +176,18 @@ const MS_TRIGGER_REPLACEMENT = 'Gm(A1.Trigger,{asChild:!0,children:Gm(ee,{classN
 const MS_OPTION_TARGET = 'onSelect:()=>{e.state.activeTool.type!==u&&(fe("toolbar",u,"ui"),e.setActiveTool({type:u}),i?.(u))}},u))})]})};';
 const MS_OPTION_REPLACEMENT = 'onSelect:()=>{e.state.activeTool.type!==u&&(fe("toolbar",u,"ui"),e.setActiveTool({type:u}),i?.(u));if(typeof globalThis<"u"&&typeof globalThis.__DUMBPAD_ON_TOOL_GROUP_OPTION__==="function"){let __dp=globalThis.__DUMBPAD_ON_TOOL_GROUP_OPTION__({optionType:u,groupTypes:t.map(x=>x.type)});__dp&&__dp.closeSubPopover&&l(!1)}}},u))})]})};';
 
+const TOOL_FACTORIES_TARGET = 'eu=po("eraser"),f9=po("frame")';
+const TOOL_FACTORIES_REPLACEMENT = 'eu=po("eraser"),f9=po("frame"),dpBf=po("bucketfill"),dpLs=po("laser"),dpSh=({app:e,activeTool:t})=>{let o=["rectangle","diamond","ellipse"].map(a=>({type:a,icon:lt[a].icon,fillable:lt[a].fillable,title:Ji(h(`toolBar.${a}`))})),[r,n]=YX(t.type==="diamond"||t.type==="ellipse"?t.type:"rectangle");KX(()=>{(t.type==="rectangle"||t.type==="diamond"||t.type==="ellipse")&&n(t.type)},[t.type]);let i=o.find(a=>a.type===r)||o[0];return N1(ms,{app:e,options:o,activeTool:t,defaultOption:r,"data-testid":"toolbar-rectangle",onToolChange:a=>{(a==="rectangle"||a==="diamond"||a==="ellipse")&&(n(a),e.setActiveTool({type:a}))},displayedOption:i})}';
+
+const TABLET_TOOLBAR_TARGET = 'Oe(a9,{...p}),Oe(s9,{...p}),Oe(l9,{...p}),Oe(c9,{...p}),Oe(d9,{...p}),l?Oe(ou,{...p}):Oe(p9,{...p}),Oe(jm,{...p}),Oe(m9,{...p}),Oe(eu,{...p}),Oe("div",{className:"App-toolbar__divider",style:{marginLeft:"0.25rem"}}),Oe(fbe,{app:e,activeTool:c,setAppState:o,UIOptions:r})';
+const TABLET_TOOLBAR_REPLACEMENT = 'l?Oe(dpSh,{...p}):jd(gbe,{children:[Oe(a9,{...p}),Oe(s9,{...p}),Oe(l9,{...p})]}),Oe(c9,{...p}),Oe(d9,{...p}),l?Oe(ou,{...p}):Oe(p9,{...p}),Oe(jm,{...p}),Oe(m9,{...p}),Oe(eu,{...p}),l&&Oe(dpBf,{...p}),l&&Oe(dpLs,{...p}),Oe("div",{className:"App-toolbar__divider",style:{marginLeft:"0.25rem"}}),Oe(fbe,{app:e,activeTool:c,setAppState:o,UIOptions:r})';
+
+const FBE_TRIGGER_TARGET = '"App-toolbar__extra-tools-trigger--selected":l||c||f||a&&p||u||d||m&&!e.props.isCollaborating}),onToggle:()=>{i(!n),o({openMenu:null,openPopup:null})},title:h("toolBar.extraTools"),children:l?Cn:c?Ir:f?Rn:a&&p?Di:m&&!e.props.isCollaborating?Sr:u?Vl:d?lo:Ri})';
+const FBE_TRIGGER_REPLACEMENT = '"App-toolbar__extra-tools-trigger--selected":l||c||f||a&&p||u||a&&d||a&&m&&!e.props.isCollaborating}),onToggle:()=>{i(!n),o({openMenu:null,openPopup:null})},title:h("toolBar.extraTools"),children:l?Cn:c?Ir:f?Rn:a&&p?Di:a&&m&&!e.props.isCollaborating?Sr:u?Vl:a&&d?lo:Ri})';
+
+const FBE_ITEMS_TARGET = 'Oe(re.Item,{onSelect:()=>e.setActiveTool({type:"laser"}),icon:Sr,"data-testid":"toolbar-laser",selected:m,shortcut:jg.K.toLocaleUpperCase(),disabled:st(e,"laser"),children:h("toolBar.laser")}),Oe(re.Item,{onSelect:()=>e.setActiveTool({type:"bucketfill"}),icon:lo,"data-testid":"toolbar-bucketfill",selected:d,shortcut:jg.B.toLocaleUpperCase(),disabled:st(e,"bucketfill"),children:h("toolBar.bucketfill")})';
+const FBE_ITEMS_REPLACEMENT = 'a&&Oe(re.Item,{onSelect:()=>e.setActiveTool({type:"laser"}),icon:Sr,"data-testid":"toolbar-laser",selected:m,shortcut:jg.K.toLocaleUpperCase(),disabled:st(e,"laser"),children:h("toolBar.laser")}),a&&Oe(re.Item,{onSelect:()=>e.setActiveTool({type:"bucketfill"}),icon:lo,"data-testid":"toolbar-bucketfill",selected:d,shortcut:jg.B.toLocaleUpperCase(),disabled:st(e,"bucketfill"),children:h("toolBar.bucketfill")})';
+
 function assertSingleReplace(source, target, replacement, label, counter) {
   const count = source.split(target).length - 1;
   if (count !== 1) {
@@ -205,6 +240,34 @@ function createExcalidrawProdPatchPlugin(patchCounters) {
             'Patch E (ms group option hook)',
             patchCounters.msOption
           );
+          source = assertSingleReplace(
+            source,
+            TOOL_FACTORIES_TARGET,
+            TOOL_FACTORIES_REPLACEMENT,
+            'Patch F1 (tablet dpBf/dpLs/dpSh factories)',
+            patchCounters.dpToolFactories
+          );
+          source = assertSingleReplace(
+            source,
+            TABLET_TOOLBAR_TARGET,
+            TABLET_TOOLBAR_REPLACEMENT,
+            'Patch F2a (tablet collapse shapes + promote bucketfill/laser)',
+            patchCounters.dpTabletToolbar
+          );
+          source = assertSingleReplace(
+            source,
+            FBE_TRIGGER_TARGET,
+            FBE_TRIGGER_REPLACEMENT,
+            'Patch F2b-trigger (fbe tablet trigger dedup)',
+            patchCounters.dpTabletExtraTrigger
+          );
+          source = assertSingleReplace(
+            source,
+            FBE_ITEMS_TARGET,
+            FBE_ITEMS_REPLACEMENT,
+            'Patch F2b-items (fbe tablet items dedup)',
+            patchCounters.dpTabletExtraItems
+          );
           changed = true;
         }
 
@@ -244,6 +307,10 @@ async function build() {
     finalizeGuard: { value: 0 },
     msTrigger: { value: 0 },
     msOption: { value: 0 },
+    dpToolFactories: { value: 0 },
+    dpTabletToolbar: { value: 0 },
+    dpTabletExtraTrigger: { value: 0 },
+    dpTabletExtraItems: { value: 0 },
   };
 
   fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -291,6 +358,7 @@ async function build() {
 
   fs.cpSync(FONTS_SRC, FONTS_DEST, { recursive: true });
   writeNoticesFile(OUT_DIR);
+  stampSpikeAssetVersion(OUT_DIR);
   summarizeOutputs(OUT_DIR);
 }
 

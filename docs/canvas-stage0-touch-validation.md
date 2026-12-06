@@ -42,10 +42,10 @@
    - **双向大纲抽屉与零入侵桌面入口**（[mindmap-outline.jsx](../scripts/excalidraw/mindmap-outline.jsx)、[mindmap-outline.css](../scripts/excalidraw/mindmap-outline.css)、[entry.jsx](../scripts/excalidraw/entry.jsx)）：内置响应式 `[data-testid="mindmap-outline-drawer"]`（桌面/平板侧边抽屉，手机底抽屉），支持层级缩进、文本实时双向同步（含中文 IME 输入法合成态隔离与快捷键 `Enter` 同级 / `Tab` 缩进 / `Shift+Tab` 提升 / `Backspace` 删空节点 / 遮罩 `onPointerDown` 武装防幽灵点击）、5 布局与 6 配色一键切换。桌面端通过原生 `☰` 主菜单条目 `[data-testid="menu-mindmap-outline"]` 进入（默认零挂载自定义浮层）；手机/平板经顶栏升级后的毛玻璃 `#touch-studio-bar` 内 `#touch-outline-btn` 一键切换，且 `#touch-templates-popover` 升级为结构图视觉缩略图卡片 + 配色色板面板。
    - **双端定向 `⊕` 快捷手柄与智能防遮挡上下文条**：`getMindmapDirectionalHandles()` 在手机与平板（桌面保持原生零浮层）均按当前布局动态渲染蓝色 `⊕` 快捷添加圆点（如导图中心左右添加、分支外延 `child` + 向下 `sibling`、组织图向下下级 + 向右同级、时间轴上下外延子项 + 向右后续时间点），窄屏贴边水平自动收拢且严禁压住选中图元中心或垂直错位；`computeSmartSelectionBarPosition()` 综合非选中节点碰撞区、手柄占区与 `#touch-studio-bar` 评分择优安放 `#touch-selection-bar`，彻底避免在选中分支节点时遮盖中心主题/父节点。
 
-8. **模块 C：手机 / 平板拟真文具笔盒图标、实时墨水映射与质感抛光**：
-   - **纯 CSS 伪元素 + 离线自包含文具 SVG 架构**（[touch-pen-case.js](../scripts/excalidraw/touch-pen-case.js)、[touch-pen-case.css](../scripts/excalidraw/touch-pen-case.css)、[entry.jsx](../scripts/excalidraw/entry.jsx)）：为 `hand`、`selection`、`lasso`、`freedraw`（钢笔）、`autoshape`（星芒魔法笔）、`eraser`（纸套橡皮）、`rectangle`/`diamond`/`ellipse`（镂空模板卡）、`arrow`、`line`（刻度直尺）、`text`（活字印章）、`stickynote`（折叠便签）、`image`（拍立得相纸）、`frame`（取景画框）共 15 项触屏工具生成 `viewBox="0 0 36 48"` 3D 渐变文具 SVG `data:image/svg+xml` 与动态 `mask-image` 墨水层，并构建明暗两套对比度调色（零外网请求、`External Req = 0`）。
-   - **桌面端 100% 零入侵与零 React DOM 冲突**：桌面端（`data-dp-touch-surface="none"`）完全不命中任何笔盒规则；触屏端仅对上述 15 项映射工具在 `.ToolIcon__icon::before` / `::after` 绘制文具图像（同步隐藏原生单色 `<svg>`），完整避开 `.mobile-toolbar` `min-width` 改动（保障 320px 窄屏 `⋮` 扩展按钮完好）、`.App-toolbar__extra-tools-dropdown` 与 `[data-testid="toolbar-lock"]`，且通过 `.mobile-shape-actions` 排除与 `.App-bottom-bar > .Island:not(.mobile-shape-actions)` 层级置顶彻底消除子工具气泡与原生撤销行的遮挡及幽灵空边框。
-   - **实时墨水反馈与零 `setState` 更新**：`ExcalidrawHost` 通过纯 DOM `dataset` / `--dp-ink-color` / `--dp-sticky-color` 变量同步当前激活颜色与分组子工具，不触发多余 React 重渲染与 `tunnel-rat` 状态回流；选中激活工具呈「微浮出笔袋 + 柔和柔光托底」质感，同时在 [touch-tool-panel.css](../scripts/excalidraw/touch-tool-panel.css) 中将一体浮窗圆角与色板升级为圆形高亮色点（平板端 `top: 72px` 稳定让位顶部工具栏）。
+8. **模块 C：手机 / 平板拟真文具笔盒图标、平板形状收拢提拔与质感抛光**：
+   - **纯 CSS 伪元素 + 离线自包含文具 SVG 架构**（[touch-pen-case.js](../scripts/excalidraw/touch-pen-case.js)、[touch-pen-case.css](../scripts/excalidraw/touch-pen-case.css)、[entry.jsx](../scripts/excalidraw/entry.jsx)）：为 `hand`、`selection`、`lasso`、`freedraw`（钢笔）、`autoshape`（星芒魔法笔）、`eraser`（纸套橡皮）、`shapes`（默认圆+方+三角组合形状入口）、`rectangle`/`diamond`/`ellipse`（镂空模板卡）、`arrow`、`line`（刻度直尺）、`bucketfill`（倾斜油漆桶 + `--dp-fill-color` 漆滴）、`laser`（直立红光激光笔）、`text`（活字印章）、`stickynote`（纯折角便利贴，去除底部灰杆装饰）、`image`（拍立得相纸）、`frame`（取景画框）共 17 项工具 + `shapes` 复合图标生成 `viewBox="0 0 36 48"` 拟真文具 SVG `data:image/svg+xml` 与动态 `mask-image` 墨水/漆色/便签层，并构建明暗两套对比度调色（零外网请求、`External Req = 0`）。
+   - **平板形状收拢、主栏补入油漆桶/激光笔与零入侵隔离**（[build-excalidraw-bundle.js](../scripts/build-excalidraw-bundle.js) `Patch F1` / `Patch F2a` / `Patch F2b`）：平板端（`tablet`）将「矩形 / 菱形 / 椭圆」3 项收拢为 1 个形状分组按钮（默认显示圆+方+三角组合图标，点击展开 3 项并在选中后切换为对应形状图标，箭头与直尺保持各自独立），腾出的 2 个主栏槽位补入**油漆桶填充（`bucketfill`）**与**激光笔（`laser`）**并在 `⋮` 扩展菜单同步去重；手机端（`phone`）保持原有槽位不增删（形状入口同步使用圆+方+三角默认图标，油漆桶与激光笔仍留在 `⋮` 内防溢出）；桌面端（`data-dp-touch-surface="none"`）完全不命中任何笔盒或收拢规则，100% 维持官网原生扁平图标与工具布局。
+   - **实时墨水/漆色反馈与零 `setState` 更新**：`ExcalidrawHost` 通过纯 DOM `dataset` / `--dp-ink-color` / `--dp-fill-color` / `--dp-sticky-color` 变量同步当前激活颜色与分组子工具，不触发多余 React 重渲染与 `tunnel-rat` 状态回流；选中激活工具呈「微浮出笔袋 + 柔和柔光托底」质感，同时在 [touch-tool-panel.css](../scripts/excalidraw/touch-tool-panel.css) 中将一体浮窗圆角与色板升级为圆形高亮色点（平板端 `top: 72px` 稳定让位顶部工具栏）。
 
 ## 三、自动回归结果
 
@@ -63,12 +63,12 @@ npm run test:excalidraw-spike-tools-browser
 npm run test:excalidraw-spike-responsive-browser
 ```
 
-2026-12-04 模块 C（移动端 / 平板端拟真文具笔盒与视觉抛光）合入验证后上述十一项门禁全部退出 0 通过：
+2026-12-06 模块 C 微调（平板形状 3 合 1 组合图标与选中切换、平板主栏补入油漆桶与激光笔及 `⋮` 去重、纯折角便利贴去灰杆，手机槽位与桌面原生保持不变）验证后上述十一项门禁全部退出 0 通过：
 
-- **构建体积**：`entry.js` `1754.6 KB raw / 553.6 KB gzip`；首载闭包（JS 闭包 + `zh-CN` + CSS）`2162.7 KB raw / 655.3 KB gzip`；全量 JS `7300.6 KB raw / 2393.0 KB gzip`；CSS `216.0 KB raw / 33.2 KB gzip`；自托管字体 `234` 个（`12.50 MB`）；5 处生产构建补丁均精确命中 `1` 次，零 `esm.sh` 外链。
-- **静态、单测与缓存**：`test:excalidraw-pen-case` 校验 15 套明暗 SVG `data URI` 编码、墨水遮罩与高对比自适应色值、`buildPenCaseStylesheet()` 严格触屏作用域与 5 组 `.dumbpad-tool-group-trigger` 子工具覆盖，以及静态样式括号配平与零 `.mobile-toolbar .ToolIcon` 宽度篡改；`test:excalidraw-mindmap-suite`、`test:excalidraw-geometry-snap`、`test:excalidraw-touch-tool-disclosure`、`test:excalidraw-extended-shapes`、`check`（394 个 JS 文件 + 服务冒烟）、`test:css-integrity` 与 `test:pwa-cache` 全绿。
+- **构建体积**：`entry.js` `1759.4 KB raw / 555.7 KB gzip`；首载闭包（JS 闭包 + `zh-CN` + CSS）`2167.9 KB raw / 657.4 KB gzip`；全量 JS `7305.3 KB raw / 2395.0 KB gzip`；CSS `216.5 KB raw / 33.3 KB gzip`；自托管字体 `234` 个（`12.50 MB`）；9 处生产构建补丁（`Patch A~E` + 平板 `Patch F1/F2a/F2b`）均精确命中 `1` 次，零 `esm.sh` 外链。
+- **静态、单测与缓存**：`test:excalidraw-pen-case` 校验 17 项工具 + `shapes` 复合图标的明暗 SVG `data URI` 编码、11 项墨水/填充/便签遮罩与高对比自适应色值、`buildPenCaseStylesheet()` 严格触屏作用域与 6 组 `.dumbpad-tool-group-trigger` 子工具覆盖（含 `shapes`/`diamond`/`ellipse` 切换），以及静态样式括号配平与零 `.mobile-toolbar .ToolIcon` 宽度篡改；`test:excalidraw-mindmap-suite`、`test:excalidraw-geometry-snap`、`test:excalidraw-touch-tool-disclosure`、`test:excalidraw-extended-shapes`、`check`（407 个 JS 文件 + 服务冒烟）、`test:css-integrity` 与 `test:pwa-cache` 全绿。
 - **浏览器工具回归**（`test:excalidraw-spike-tools-browser`）：验证桌面端 `line` 近邻裁剪/延伸与 `30px` 远端不误吸、`arrow` 近邻 `FixedPointBinding`、`autoshape` 多边形实时预览与 `~12%` 缺口圆闭合 vs `~30%` 开放 C 弧拒闭合、`bucketfill` 填充闭环三角、原生 13 扩展素材库及手机笔绘防自锁/防掌托/慢起笔；两端 `External Req = 0`。
-- **浏览器响应式回归**（`test:excalidraw-spike-responsive-browser`）：覆盖桌面 `1440×900`（`data-dp-touch-surface="none"` 且原生 SVG `opacity === 1`，默认零自研浮层 + 原生菜单打开双向大纲创建逻辑图并关闭）与手机 `320×720`、`412×850`、`850×412`、平板 `768×1024`、`1024×768` 五个触屏视口——验证手机/平板双端 15 项拟真笔盒 SVG 渲染、`#e03131` 实时墨水 `--dp-ink-color` 跟随、切换 `autoshape` 实时更换魔法笔图标、明暗双主题与无遮挡子工具浮窗，以及导图布局/配色/大纲/`⊕` 手柄/手势/WebP 导出全链路；六个视口均 `External Req = 0`；Chrome `412×850` 十次挂载卸载采样 `21.5→25.9→23.1 MB (Δ1.5*)`（未强制 GC）。
+- **浏览器响应式回归**（`test:excalidraw-spike-responsive-browser`）：覆盖桌面 `1440×900`（`data-dp-touch-surface="none"` 且原生 SVG `opacity === 1`，默认零自研浮层 + 原生菜单打开双向大纲创建逻辑图并关闭）与手机 `320×720`、`412×850`、`850×412`、平板 `768×1024`、`1024×768` 五个触屏视口——验证平板形状收拢（初始显示圆+方+三角组合图标、展开选菱形/椭圆切换图标，箭头与直尺独立保留）、平板主栏直达 `bucketfill` 与 `laser` 且 `⋮` 零重复、纯折角便利贴、手机原有槽位零变动、`#e03131` 实时墨水 `--dp-ink-color` 跟随、明暗双主题与无遮挡子工具浮窗，以及导图布局/配色/大纲/`⊕` 手柄/手势/WebP 导出全链路；六个视口均 `External Req = 0`；Chrome `412×850` 十次挂载卸载采样 `21.4→27.9→27.9 MB (Δ6.6*)`（未强制 GC）。
 
 ## 四、实体真机复测清单
 
@@ -83,6 +83,6 @@ npm run test:excalidraw-spike-responsive-browser
 7. 手机/平板点击工具图标第 1 次切换工具/展开子工具浮条且不被样式行遮挡（手机底栏右侧撤销重做不跳位）；第 2 次点击或画图落笔后再次点击同一工具时收起子工具并展开一体化工具配置浮窗（可一次性调节描边/填充/粗细/压感/边框/质感/箭头/字体/智能边界吸附/透明度）；点击 `⋮ -> 油漆桶填充` 立即弹出无透明格子的填充色浮窗。
 8. 在矩形/椭圆/多边形内画超出或差一点（近邻范围内）的分割直线自动贴合边缘，远离边界（如 ≥30px）的内部划线不误拉；拉箭头靠近图形边缘或四边中点自动磁吸对齐且拖动图形跟随；微缺口或画过头的 `autoshape` 手绘圆/矩形/三角自动补齐闭合并锐化识别，而 30% 大缺口开放弧线不误强行闭合。
 9. 手机/平板点击顶栏样式弹窗可切换思维导图/逻辑图/组织架构图/树形图/时间轴 5 种结构与 6 套配色主题并保持文字无损同步；选中分支节点后上下文操作条自动避开父节点/相邻节点不遮挡、节点边缘显现蓝底 `⊕` 快捷添加点；点击顶栏大纲图标（桌面从 `☰ -> 思维导图与大纲` 打开）可双向编辑文本与节点层级，关闭后画布即时排版。
-10. 手机/平板端底部与顶部工具栏呈拟真文具笔盒造型（选中工具微浮出、未选中稳坐笔袋，钢笔/魔法笔/直尺/形状/文字随描边颜色实时着色，便签随便签背景着色，深浅双主题均清晰且子工具气泡不被撤销行遮挡）；桌面端保持 100% Excalidraw 原生扁平图标与布局不变。
+10. 手机/平板端底部与顶部工具栏呈拟真文具笔盒造型（选中工具微浮出、未选中稳坐笔袋，平板将矩形/菱形/椭圆收拢为圆+方+三角组合入口且选中后切换对应图标、箭头与直尺独立保留，平板主栏直达油漆桶填充与直立红光激光笔且 `⋮` 去重，便利贴为纯折角便签无底杆装饰，手机端槽位保持不变且深浅双主题清晰无遮挡）；桌面端保持 100% Excalidraw 原生扁平图标与布局不变。
 
 实体设备确认前保留 `spike.html`，不提前开始 Stage 1B 或修改主站业务路由/存储/Tiptap。
