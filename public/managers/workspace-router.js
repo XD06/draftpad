@@ -14,6 +14,7 @@ function workspaceFromHash(hash = '', fallback = 'editor') {
     if (hash === HASH_BY_WORKSPACE.editor) return 'editor';
     if (hash === HASH_BY_WORKSPACE.thoughts) return 'thoughts';
     if (hash === HASH_BY_WORKSPACE.today) return 'today';
+    if (typeof hash === 'string' && hash.startsWith('#canvas/')) return 'editor';
     return isWorkspace(fallback) ? fallback : 'editor';
 }
 
@@ -37,7 +38,7 @@ export function persistLastWorkspace(storage, workspace) {
 }
 
 export function resolveWorkspace({ hash = '', search = '', storage } = {}) {
-    if (hash === HASH_BY_WORKSPACE.editor || hash === HASH_BY_WORKSPACE.thoughts || hash === HASH_BY_WORKSPACE.today) {
+    if (hash === HASH_BY_WORKSPACE.editor || hash === HASH_BY_WORKSPACE.thoughts || hash === HASH_BY_WORKSPACE.today || (typeof hash === 'string' && hash.startsWith('#canvas/'))) {
         return workspaceFromHash(hash);
     }
     if (new URLSearchParams(search).has('id')) return 'editor';
@@ -49,7 +50,7 @@ export function resolveWorkspace({ hash = '', search = '', storage } = {}) {
  * render only inside their own view and never compete over `main` visibility.
  */
 export class WorkspaceRouter {
-    constructor({ editorView, editorMain = null, thoughtsView, todayView, floatingActions, ensureThoughts, ensureToday, openEditorView, isUnifiedWorkbench = null, onBeforeWorkspaceChange = null, onWorkspaceChange = null, storage = globalThis.localStorage }) {
+    constructor({ editorView, editorMain = null, thoughtsView, todayView, floatingActions, ensureThoughts, ensureToday, openEditorView, isUnifiedWorkbench = null, onBeforeWorkspaceChange = null, onWorkspaceChange = null, onHashRouteChange = null, storage = globalThis.localStorage }) {
         this.editorView = editorView;
         this.editorMain = editorMain;
         this.thoughtsView = thoughtsView;
@@ -61,10 +62,12 @@ export class WorkspaceRouter {
         this.isUnifiedWorkbench = isUnifiedWorkbench;
         this.onBeforeWorkspaceChange = onBeforeWorkspaceChange;
         this.onWorkspaceChange = onWorkspaceChange;
+        this.onHashRouteChange = onHashRouteChange;
         this.storage = storage;
         this.thoughtsToggle = document.getElementById('toggle-thoughts');
         this.todayToggle = document.getElementById('toggle-today-drafts');
         this.activeWorkspace = null;
+        this._lastHash = null;
         this._routeSequence = 0;
         this._onHashChange = () => this.syncFromLocation();
     }
@@ -96,8 +99,16 @@ export class WorkspaceRouter {
     }
 
     async syncFromLocation({ force = false } = {}) {
+        const currentHash = window.location.hash || '';
         const workspace = this.getWorkspaceFromLocation();
-        if (!force && workspace === this.activeWorkspace) return;
+        if (!force && workspace === this.activeWorkspace) {
+            if (currentHash !== this._lastHash) {
+                this._lastHash = currentHash;
+                await this.onHashRouteChange?.(currentHash, workspace);
+            }
+            return;
+        }
+        this._lastHash = currentHash;
 
         const token = ++this._routeSequence;
         const previousWorkspace = this.activeWorkspace;
@@ -120,16 +131,23 @@ export class WorkspaceRouter {
         }
 
         if (workspace === 'editor') {
-            await this.openEditorView?.();
+            if (currentHash.startsWith('#canvas/')) {
+                await this.onHashRouteChange?.(currentHash, workspace);
+            } else {
+                await this.openEditorView?.();
+                await this.onHashRouteChange?.(currentHash, workspace);
+            }
             return;
         }
         if (workspace === 'thoughts') {
+            await this.onHashRouteChange?.(currentHash, workspace);
             const manager = await this.ensureThoughts();
             if (token !== this._routeSequence) return;
             await manager.activate?.();
             return;
         }
 
+        await this.onHashRouteChange?.(currentHash, workspace);
         const manager = await this.ensureToday();
         if (token !== this._routeSequence) return;
         manager.activate?.();

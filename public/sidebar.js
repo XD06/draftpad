@@ -453,3 +453,125 @@ export function trackRecentFile(notepad) {
         // Ignore storage errors.
     }
 }
+
+function formatCanvasUpdatedTime(ts) {
+    const num = Number(ts) || 0;
+    if (!num) return '';
+    const d = new Date(num);
+    const now = new Date();
+    const sameDay = d.getFullYear() === now.getFullYear()
+        && d.getMonth() === now.getMonth()
+        && d.getDate() === now.getDate();
+    if (sameDay && itemTimeFormatter) {
+        return `今天 ${itemTimeFormatter.format(d)}`;
+    }
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${mm}-${dd}`;
+}
+
+export function renderCanvasSidebarList(canvases = [], activeCanvasId = null, callbacks = {}, titleQuery = '') {
+    const container = document.getElementById('canvases-list-panel');
+    if (!container) return;
+
+    const state = getContainerState(container);
+    state.callbacks = callbacks || {};
+
+    if (!state.bound) {
+        state.bound = true;
+        container.addEventListener('click', (event) => {
+            const target = event.target instanceof Element ? event.target : null;
+            if (!target) return;
+
+            const createBtn = target.closest('[data-canvas-empty-create]');
+            if (createBtn && container.contains(createBtn)) {
+                state.callbacks.onCreate?.();
+                return;
+            }
+
+            const actionBtn = target.closest('[data-canvas-action]');
+            if (actionBtn && container.contains(actionBtn)) {
+                event.stopPropagation();
+                const id = actionBtn.getAttribute('data-canvas-id');
+                const action = actionBtn.getAttribute('data-canvas-action');
+                if (action === 'pin') {
+                    state.callbacks.onPin?.(id, actionBtn.dataset.pinned !== 'true');
+                } else if (action === 'rename') {
+                    state.callbacks.onRename?.(id);
+                } else if (action === 'delete') {
+                    state.callbacks.onDelete?.(id, actionBtn.closest('.canvas-sidebar-card'));
+                }
+                return;
+            }
+
+            const card = target.closest('.canvas-sidebar-card');
+            if (card && container.contains(card)) {
+                state.callbacks.onSelect?.(card.getAttribute('data-canvas-id'));
+            }
+        });
+    }
+
+    const query = String(titleQuery || '').trim().toLocaleLowerCase();
+    const list = Array.isArray(canvases) ? canvases : [];
+    const filtered = query
+        ? list.filter(item => String(item?.name || '').toLocaleLowerCase().includes(query))
+        : list;
+
+    if (filtered.length === 0) {
+        container.innerHTML = query
+            ? '<div class="canvas-sidebar-empty"><div>没有匹配的画布</div></div>'
+            : `<div class="canvas-sidebar-empty">
+                    <div>还没有画布</div>
+                    <button type="button" class="canvas-sidebar-empty-btn" data-canvas-empty-create="1">+ 新建画布</button>
+               </div>`;
+        return;
+    }
+
+    container.innerHTML = filtered.map(canvas => {
+        const id = escapeHtml(canvas.id);
+        const name = escapeHtml(canvas.name || '未命名画布');
+        const isActive = canvas.id === activeCanvasId;
+        const isPinned = canvas.pinned === true;
+        const stamp = Number(canvas.previewUpdatedAt || canvas.updatedAt || canvas.version || 0);
+        const previewSrc = `/api/canvases/${encodeURIComponent(canvas.id)}/preview${stamp ? `?v=${stamp}` : ''}`;
+        const timeText = formatCanvasUpdatedTime(canvas.updatedAt || canvas.createdAt);
+        const countText = `${Number(canvas.elementCount) || 0} 元素`;
+        const subText = [countText, timeText].filter(Boolean).join(' · ');
+
+        return `
+            <div class="canvas-sidebar-card${isActive ? ' is-active' : ''}" data-canvas-id="${id}" role="button" tabindex="0">
+                <div class="canvas-sidebar-thumb-wrap">
+                    <img class="canvas-sidebar-thumb" src="${previewSrc}" alt="${name}" loading="lazy" decoding="async" />
+                    ${isPinned ? '<span class="canvas-sidebar-pin-badge">置顶</span>' : ''}
+                </div>
+                <div class="canvas-sidebar-body">
+                    <div class="canvas-sidebar-meta">
+                        <div class="canvas-sidebar-title" title="${name}">${name}</div>
+                        <div class="canvas-sidebar-sub">${escapeHtml(subText)}</div>
+                    </div>
+                    <div class="canvas-sidebar-actions">
+                        <button type="button" class="canvas-card-action-btn" data-canvas-action="pin" data-canvas-id="${id}" data-pinned="${isPinned ? 'true' : 'false'}" title="${isPinned ? '取消置顶' : '置顶'}" aria-label="${isPinned ? '取消置顶' : '置顶'}">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="${isPinned ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M12 17v5"></path>
+                                <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
+                            </svg>
+                        </button>
+                        <button type="button" class="canvas-card-action-btn" data-canvas-action="rename" data-canvas-id="${id}" title="重命名" aria-label="重命名">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M12 20h9"></path>
+                                <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+                            </svg>
+                        </button>
+                        <button type="button" class="canvas-card-action-btn is-danger" data-canvas-action="delete" data-canvas-id="${id}" title="删除" aria-label="删除">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M3 6h18"></path>
+                                <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
+                                <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
+}

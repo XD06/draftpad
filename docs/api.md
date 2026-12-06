@@ -1911,3 +1911,18 @@ Relations 更新事件：
   "payload": { "id": "today-standup-01", "version": 2 }
 }
 ```
+
+---
+
+## 画布（Canvases，Excalidraw）
+
+- `GET /api/canvases`：列出画布元数据（支持 `?kind=`、`?project=`、`?status=`、`?includeArchived=1`，按置顶优先 + `updatedAt` 降序，`Cache-Control: no-store, private`）。
+- `POST /api/canvases`：创建画布（支持 `template: "blank" | "flowchart" | "mindmap"`，返回 `201 { canvas, scene, version: 1 }`，广播 `canvas_change`）。
+- `GET /api/canvases/:id`：获取单张画布元数据、场景 JSON 与 `version`。
+- `GET /api/canvases/:id/projection`：获取服务端语义拓扑投影（`nodes/edges/notes/elementCount/freedrawCount/hasHandwriting/searchableText`）。
+- `GET /api/canvases/:id/preview`：返回 WebP 预览图（带 `ETag` / `304`）或离线占位 SVG；文章公开分享页会在 SSR 阶段将此地址降级为静态隐私占位卡。
+- `PUT /api/canvases/:id`：保存画布场景（必填 `baseVersion`，支持 `mutationId` 幂等与可选 `previewWebpBase64`；版本冲突返回 `409 VERSION_CONFLICT` 含远端最新 `canvas/scene`；场景超 4MB 返回 `413`；成功后广播轻量 `canvas_update`）。
+- `PATCH /api/canvases/:id`：更新 `name/pinned/type/status/projects/tags`（可选 `baseVersion` 校验，广播 `canvas_change`）。
+- `DELETE /api/canvases/:id`：软删除移入垃圾桶（返回 `{ success: true, trashId }`，可通过 `POST /api/trash/:trashId/restore` 恢复）。
+
+全局搜索 `/api/search` 已新增 `scope=canvases`（并纳入 `scope=all`），返回 `type: "canvas"` 结果。

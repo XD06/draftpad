@@ -2270,6 +2270,159 @@ main {
     color: #0d9488;
 }
 
+.command-item-badge.badge-canvas {
+    border-color: transparent;
+    background: color-mix(in srgb, #4f46e5 14%, transparent);
+    color: #4f46e5;
+}
+
+/* 文章内嵌画布卡片（匹配 Mermaid 预览卡设计语言） */
+.vditor-reset .dumbpad-canvas-card {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 100%;
+    margin: 12px 0 16px;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--border-color) 82%, transparent);
+    background: var(--textarea-bg, #ffffff);
+    overflow: hidden;
+    cursor: pointer;
+    user-select: none;
+    transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+.vditor-reset .dumbpad-canvas-card:hover,
+.vditor-reset .dumbpad-canvas-card:focus-visible {
+    border-color: color-mix(in srgb, var(--primary-color) 52%, var(--border-color));
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
+    outline: none;
+}
+
+.vditor-reset .dumbpad-canvas-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 12px;
+    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+    background: color-mix(in srgb, var(--code-bg) 72%, var(--textarea-bg));
+    line-height: 1.3;
+}
+
+.vditor-reset .dumbpad-canvas-card-meta {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.vditor-reset .dumbpad-canvas-card-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--primary-color, #16a34a);
+    flex-shrink: 0;
+}
+
+.vditor-reset .dumbpad-canvas-card-badge {
+    display: inline-flex;
+    align-items: center;
+    height: 18px;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+    background: color-mix(in srgb, var(--primary-color, #16a34a) 13%, transparent);
+    color: var(--primary-color, #16a34a);
+    flex-shrink: 0;
+}
+
+.vditor-reset .dumbpad-canvas-card-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-color, #1e293b);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.vditor-reset .dumbpad-canvas-card-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.vditor-reset .dumbpad-canvas-card-open-hint {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--muted-text, #64748b);
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--border-color) 28%, transparent);
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+.vditor-reset .dumbpad-canvas-card:hover .dumbpad-canvas-card-open-hint {
+    background: color-mix(in srgb, var(--primary-color, #16a34a) 14%, transparent);
+    color: var(--primary-color, #16a34a);
+}
+
+.vditor-reset .dumbpad-canvas-card-delete {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted-text, #64748b);
+    cursor: pointer;
+    opacity: 0.65;
+    transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.vditor-reset .dumbpad-canvas-card-delete:hover {
+    opacity: 1;
+    background: rgba(239, 68, 68, 0.12);
+    color: #dc2626;
+}
+
+.typora-editor-shell.is-reading-mode .vditor-reset .dumbpad-canvas-card-delete {
+    display: none;
+}
+
+.vditor-reset .dumbpad-canvas-card-stage {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    min-height: 120px;
+    background-color: color-mix(in srgb, var(--code-bg) 36%, var(--textarea-bg));
+    background-image: radial-gradient(color-mix(in srgb, var(--border-color) 70%, transparent) 1px, transparent 1px);
+    background-size: 18px 18px;
+}
+
+.vditor-reset .dumbpad-canvas-card-img {
+    display: block;
+    max-width: 100%;
+    max-height: 420px;
+    width: auto;
+    height: auto;
+    margin: 0;
+    border: 0;
+    border-radius: 6px;
+    object-fit: contain;
+}
+
+.hybrid-editor img[title*="dumbpad-canvas="] {
+    cursor: pointer;
+}
+
 .command-item-ordinal {
     flex-shrink: 0;
     margin-left: auto;

@@ -33,7 +33,11 @@ const AGENT_RUNS_ACTIVE_INDEX_FILE = path.join(AGENT_RUNS_DIR, 'active-index.jso
 const TRASH_DIR = path.join(DATA_DIR, 'trash');
 const TRASH_NOTEPADS_DIR = path.join(TRASH_DIR, 'notepads');
 const TRASH_THOUGHTS_DIR = path.join(TRASH_DIR, 'thoughts');
+const TRASH_CANVASES_DIR = path.join(TRASH_DIR, 'canvases');
 const TRASH_INDEX_FILE = path.join(TRASH_DIR, 'index.json');
+const CANVASES_META_FILE = path.join(DATA_DIR, 'canvases-meta.json');
+const CANVASES_DIR = path.join(DATA_DIR, 'canvases');
+const CANVAS_PREVIEWS_DIR = path.join(DATA_DIR, 'canvases.previews');
 const SHARE_THEME_FILE = path.join(DATA_DIR, 'share-theme.json');
 const STORAGE_LAYOUT = process.env.STORAGE_LAYOUT === 'split' ? 'split' : 'legacy';
 const STORAGE_BACKEND = process.env.STORAGE_BACKEND === 's3' ? 's3' : 'local';
@@ -83,6 +87,15 @@ let instantDraftWriteLock = Promise.resolve();
 async function withInstantDraftWriteLock(task) {
     const run = instantDraftWriteLock.then(task, task);
     instantDraftWriteLock = run.catch(() => {});
+    return run;
+}
+
+// Async mutex for serializing Canvas metadata + scene read-modify-write.
+// Acyclic lock order: withCanvasWriteLock -> withTrashWriteLock (never reverse).
+let canvasWriteLock = Promise.resolve();
+async function withCanvasWriteLock(task) {
+    const run = canvasWriteLock.then(task, task);
+    canvasWriteLock = run.catch(() => {});
     return run;
 }
 
@@ -387,12 +400,12 @@ function normalizeTrashIndex(index) {
 }
 
 function trashPayloadKey(type, trashId) {
-    const folder = type === 'thought' ? 'thoughts' : 'notepads';
+    const folder = type === 'thought' ? 'thoughts' : (type === 'canvas' ? 'canvases' : 'notepads');
     return `trash/${folder}/${safeId(trashId)}.json`;
 }
 
 function trashPayloadPath(type, trashId) {
-    const dir = type === 'thought' ? TRASH_THOUGHTS_DIR : TRASH_NOTEPADS_DIR;
+    const dir = type === 'thought' ? TRASH_THOUGHTS_DIR : (type === 'canvas' ? TRASH_CANVASES_DIR : TRASH_NOTEPADS_DIR);
     return path.join(dir, `${safeId(trashId)}.json`);
 }
 
@@ -448,7 +461,7 @@ async function addTrashItem({ type, sourceId, title, preview, payload }) {
             title: String(title || 'Untitled'),
             preview: trashPreview(preview),
             deletedAt: now,
-            originalUpdatedAt: payload?.notepad?.updatedAt || payload?.thought?.updatedAt || payload?.notepad?.createdAt || payload?.thought?.createdAt || 0,
+            originalUpdatedAt: payload?.notepad?.updatedAt || payload?.thought?.updatedAt || payload?.canvas?.updatedAt || payload?.draft?.updatedAt || payload?.notepad?.createdAt || payload?.thought?.createdAt || payload?.canvas?.createdAt || payload?.draft?.createdAt || 0,
             payloadKey: trashPayloadKey(type, trashId)
         };
         await writeTrashPayload(type, trashId, {
@@ -631,6 +644,9 @@ async function initStorage() {
     await fs.mkdir(AGENT_RUNS_DIR, { recursive: true });
     await fs.mkdir(TRASH_NOTEPADS_DIR, { recursive: true });
     await fs.mkdir(TRASH_THOUGHTS_DIR, { recursive: true });
+    await fs.mkdir(TRASH_CANVASES_DIR, { recursive: true });
+    await fs.mkdir(CANVASES_DIR, { recursive: true });
+    await fs.mkdir(CANVAS_PREVIEWS_DIR, { recursive: true });
 
     if (!await pathExists(NOTEPADS_FILE)) {
         const now = Date.now();
@@ -1538,6 +1554,178 @@ async function moveInstantDraftToTrash(draft) {
     });
 }
 
+function canvasScenePath(id) {
+    const filename = safeId(id);
+    if (!filename) throw new Error('Canvas id is required');
+    return path.join(CANVASES_DIR, `${filename}.json`);
+}
+
+function canvasPreviewPath(id) {
+    const filename = safeId(id);
+    if (!filename) throw new Error('Canvas id is required');
+    return path.join(CANVAS_PREVIEWS_DIR, `${filename}.webp`);
+}
+
+function normalizeCanvasMetaEntry(entry) {
+    if (!entry || typeof entry !== 'object') return null;
+    const id = safeId(entry.id);
+    if (!id) return null;
+    const now = Date.now();
+    const createdAt = Number.isFinite(Number(entry.createdAt)) ? Number(entry.createdAt) : now;
+    const updatedAt = Number.isFinite(Number(entry.updatedAt)) ? Number(entry.updatedAt) : createdAt;
+    const version = Number.isInteger(Number(entry.version)) && Number(entry.version) >= 1
+        ? Number(entry.version)
+        : 1;
+    const pinned = entry.pinned === true;
+    return {
+        id,
+        name: String(entry.name || '未命名画布').trim().slice(0, 120) || '未命名画布',
+        type: String(entry.type || 'freeform').trim().toLowerCase() || 'freeform',
+        status: String(entry.status || 'active').trim().toLowerCase() === 'archived' ? 'archived' : 'active',
+        projects: Array.isArray(entry.projects) ? entry.projects.map(v => String(v || '').trim()).filter(Boolean) : [],
+        tags: Array.isArray(entry.tags) ? entry.tags.map(v => String(v || '').trim()).filter(Boolean) : [],
+        pinned,
+        pinnedAt: pinned ? (Number.isFinite(Number(entry.pinnedAt)) ? Number(entry.pinnedAt) : updatedAt) : 0,
+        elementCount: Number.isFinite(Number(entry.elementCount)) ? Math.max(0, Math.floor(Number(entry.elementCount))) : 0,
+        previewUpdatedAt: Number.isFinite(Number(entry.previewUpdatedAt)) ? Number(entry.previewUpdatedAt) : 0,
+        version,
+        createdAt,
+        updatedAt
+    };
+}
+
+function normalizeCanvasesMeta(raw) {
+    const list = Array.isArray(raw?.canvases) ? raw.canvases : [];
+    const seen = new Set();
+    const canvases = [];
+    for (const item of list) {
+        const normalized = normalizeCanvasMetaEntry(item);
+        if (!normalized || seen.has(normalized.id)) continue;
+        seen.add(normalized.id);
+        canvases.push(normalized);
+    }
+    return { version: 1, canvases };
+}
+
+async function readCanvasesMeta() {
+    await init();
+    if (isS3Backend()) {
+        return normalizeCanvasesMeta(await s3ReadJSON('canvases-meta.json', { version: 1, canvases: [] }));
+    }
+    return normalizeCanvasesMeta(await readJSON(CANVASES_META_FILE, { version: 1, canvases: [] }));
+}
+
+async function saveCanvasesMeta(meta) {
+    await init();
+    const normalized = normalizeCanvasesMeta(meta);
+    if (isS3Backend()) {
+        await s3WriteJSON('canvases-meta.json', normalized);
+        return normalized;
+    }
+    await writeJSON(CANVASES_META_FILE, normalized);
+    return normalized;
+}
+
+async function readCanvasScene(id) {
+    await init();
+    const filename = safeId(id);
+    if (!filename) return null;
+    if (isS3Backend()) {
+        return s3ReadJSON(`canvases/${filename}.json`, null);
+    }
+    return readJSON(canvasScenePath(filename), null);
+}
+
+async function writeCanvasScene(id, scene) {
+    await init();
+    const filename = safeId(id);
+    if (!filename) throw new Error('Canvas id is required');
+    if (isS3Backend()) {
+        await s3WriteJSON(`canvases/${filename}.json`, scene);
+        return;
+    }
+    await writeJSON(canvasScenePath(filename), scene);
+}
+
+async function deleteCanvasScene(id) {
+    await init();
+    const filename = safeId(id);
+    if (!filename) return;
+    if (isS3Backend()) {
+        await s3.deleteObject(s3Key(`canvases/${filename}.json`));
+        return;
+    }
+    await fs.rm(canvasScenePath(filename), { force: true });
+}
+
+async function readCanvasPreview(id) {
+    await init();
+    const filename = safeId(id);
+    if (!filename) return null;
+    if (isS3Backend()) {
+        return s3.getObjectBuffer(s3Key(`canvases.previews/${filename}.webp`));
+    }
+    try {
+        return await fs.readFile(canvasPreviewPath(filename));
+    } catch (error) {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+    }
+}
+
+async function writeCanvasPreview(id, buffer) {
+    await init();
+    const filename = safeId(id);
+    if (!filename) throw new Error('Canvas id is required');
+    const data = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
+    if (isS3Backend()) {
+        await s3.putObject(s3Key(`canvases.previews/${filename}.webp`), data, 'image/webp');
+        return;
+    }
+    const targetPath = canvasPreviewPath(filename);
+    await fs.mkdir(path.dirname(targetPath), { recursive: true });
+    const tempPath = `${targetPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+    await fs.writeFile(tempPath, data);
+    for (let attempt = 0; attempt < 5; attempt++) {
+        try {
+            await fs.rename(tempPath, targetPath);
+            return;
+        } catch (err) {
+            if (err.code !== 'EPERM' && err.code !== 'EBUSY') throw err;
+            if (attempt === 4) throw err;
+            await new Promise(resolve => setTimeout(resolve, 20 * (attempt + 1)));
+        }
+    }
+}
+
+async function deleteCanvasPreview(id) {
+    await init();
+    const filename = safeId(id);
+    if (!filename) return;
+    if (isS3Backend()) {
+        await s3.deleteObject(s3Key(`canvases.previews/${filename}.webp`));
+        return;
+    }
+    await fs.rm(canvasPreviewPath(filename), { force: true });
+}
+
+async function moveCanvasToTrash(canvas) {
+    if (!canvas?.id) throw new Error('moveCanvasToTrash requires a canvas');
+    const scene = await readCanvasScene(canvas.id);
+    const previewBuffer = await readCanvasPreview(canvas.id);
+    return addTrashItem({
+        type: 'canvas',
+        sourceId: canvas.id,
+        title: canvas.name || canvas.id,
+        preview: `${canvas.type || 'freeform'} · ${Number(canvas.elementCount) || 0} 元素`,
+        payload: {
+            canvas: { ...canvas },
+            scene: scene || { type: 'excalidraw', version: 2, source: 'dumbpad-canvas', elements: [], appState: {}, files: {} },
+            ...(previewBuffer && previewBuffer.length ? { previewWebpBase64: previewBuffer.toString('base64') } : {})
+        }
+    });
+}
+
 function normalizeRestoredRelations(relations, ownerId, validTargetIds, now) {
     const normalized = { ...(relations || {}) };
     const cleanEdges = (items) => (Array.isArray(items) ? items : [])
@@ -1639,7 +1827,48 @@ async function restoreTrashItem(trashId) {
         return withInstantDraftWriteLock(() => restoreInstantDraftFromTrash(trash, now));
     }
 
+    if (trash.item.type === 'canvas') {
+        return withCanvasWriteLock(() => restoreCanvasFromTrash(trash, now));
+    }
+
     return null;
+}
+
+async function restoreCanvasFromTrash(trash, now) {
+    const trashId = trash.item.trashId;
+    const original = trash.payload.payload?.canvas;
+    if (!original?.id) return null;
+    const meta = await readCanvasesMeta();
+    const existingIds = new Set(meta.canvases.map(item => item.id));
+    const restored = normalizeCanvasMetaEntry({
+        ...original,
+        id: uniqueRestoredId(original.id, existingIds),
+        name: uniqueRestoredName(original.name || '未命名画布', meta.canvases),
+        restoredAt: now,
+        updatedAt: now,
+        version: (Number(original.version) || 1) + 1
+    });
+    meta.canvases.push(restored);
+    await saveCanvasesMeta(meta);
+    const restoredScene = trash.payload.payload?.scene || {
+        type: 'excalidraw',
+        version: 2,
+        source: 'dumbpad-canvas',
+        elements: [],
+        appState: { viewBackgroundColor: '#ffffff' },
+        files: {}
+    };
+    await writeCanvasScene(restored.id, restoredScene);
+    const previewBase64 = trash.payload.payload?.previewWebpBase64;
+    if (typeof previewBase64 === 'string' && previewBase64.length > 0) {
+        try {
+            await writeCanvasPreview(restored.id, Buffer.from(previewBase64, 'base64'));
+        } catch {
+            // Preview is derived data; never fail restore because of preview write.
+        }
+    }
+    await deleteTrashItem(trashId);
+    return { type: 'canvas', item: restored };
 }
 
 async function restoreInstantDraftFromTrash(trash, now) {
@@ -1853,6 +2082,7 @@ module.exports = {
     withThoughtWriteLock,
     withInstantDraftWriteLock,
     withNotepadWriteLock,
+    withCanvasWriteLock,
     withAgentRunWriteLock,
     withTrashWriteLock,
     readThoughts,
@@ -1898,6 +2128,15 @@ module.exports = {
     moveNotepadToTrash,
     moveThoughtToTrash,
     moveInstantDraftToTrash,
+    moveCanvasToTrash,
+    readCanvasesMeta,
+    saveCanvasesMeta,
+    readCanvasScene,
+    writeCanvasScene,
+    deleteCanvasScene,
+    readCanvasPreview,
+    writeCanvasPreview,
+    deleteCanvasPreview,
     listTrashItems,
     getTrashItem,
     readTrashPayload,
@@ -1925,7 +2164,11 @@ module.exports = {
         AGENT_RUNS_DIR,
         AGENT_RUNS_ACTIVE_INDEX_FILE,
         TRASH_DIR,
+        TRASH_CANVASES_DIR,
         TRASH_INDEX_FILE,
+        CANVASES_META_FILE,
+        CANVASES_DIR,
+        CANVAS_PREVIEWS_DIR,
         SHARE_THEME_FILE
     },
     getS3Prefix,

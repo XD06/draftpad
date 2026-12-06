@@ -176,6 +176,8 @@ AI 日志应保留在后端控制台，用于定位任务是否入队、模型�
 - `relations_update`：某个 Thought 的 relation 数量或内容发生变化。
 - `ai_status_update`：某个 Thought 的 AI 状态发生变化。
 - `instant_drafts_update`：3 天窗口内的一条草稿被创建、更新或删除，payload 为该条草稿（含 `day`）。改名前的 `today_drafts_update` 与之同时发出、内容相同。
+- `canvas_change`：画布发生创建、重命名/置顶更新、删除或从垃圾桶恢复。
+- `canvas_update`：画布场景保存后的轻量通知，仅携带 `canvasId/version/updatedAt/previewUpdatedAt/elementCount/name/mutationId`，不广播完整场景 JSON。
 
 WebSocket 只负责通知：
 
@@ -185,7 +187,7 @@ WebSocket 只负责通知：
 
 ## 8. 冲突与版本
 
-Notepad、Thought 和 Instant Draft 使用 `version/baseVersion` 做乐观并发：
+Notepad、Thought、Instant Draft 和 Canvas 使用 `version/baseVersion` 做乐观并发：
 
 - 客户端保存时带上 `baseVersion`。
 - 服务端发现当前版本更高时，若远端正文已经等于本次保存正文，应返回成功并标记 `unchanged=true`；否则返回 `409`。

@@ -58,16 +58,17 @@ async function main() {
         filterSlashCommands,
     } = await import('../public/managers/tiptap-slash-menu.js');
 
-    const expectedIds = 'code,doing,file,frontmatter,h1,h2,h3,hr,mermaid,note,quote,table,time,tip,todo,warning';
-    check('registry auto-registers all 16 built-in commands without /date',
-        slashCommandRegistry.length === 16
+    const expectedIds = 'canvas,code,doing,file,frontmatter,h1,h2,h3,hr,mermaid,note,quote,table,time,tip,todo,warning';
+    check('registry auto-registers all 17 built-in commands without /date',
+        slashCommandRegistry.length === 17
         && slashCommandRegistry.map(entry => entry.id).sort().join(',') === expectedIds
         && !slashCommandRegistry.some(entry => entry.id === 'date'));
     check('filter ranks prefix match /time first for t', filterSlashCommands('t')[0]?.id === 'time');
     check('filter by prefix tim narrows to time', filterSlashCommands('tim').map(entry => entry.id).join(',') === 'time');
     check('filter ranks /file first for f', filterSlashCommands('f')[0]?.id === 'file');
     check('filter by keyword', filterSlashCommands('附件').map(entry => entry.id).join(',') === 'file');
-    check('empty query lists everything', filterSlashCommands('').length === 16);
+    check('filter by canvas keyword', filterSlashCommands('画布')[0]?.id === 'canvas');
+    check('empty query lists everything', filterSlashCommands('').length === 17);
 
     const container = document.createElement('div');
     document.body.appendChild(container);
@@ -95,12 +96,12 @@ async function main() {
         return event.defaultPrevented;
     };
 
-    // 1. 空段落里输入 /：菜单打开，全部 16 条命令都在
+    // 1. 空段落里输入 /：菜单打开，全部 17 条命令都在
     editor.setValue('', false);
     caretEnd();
     type('/');
     check('typing / opens the menu', menuVisible());
-    check('typing / lists all 16 commands', itemEls().length === 16,
+    check('typing / lists all 17 commands', itemEls().length === 17,
         { count: itemEls().length });
     check('first item is selected by default', itemEls()[0]?.classList.contains('is-selected'));
 

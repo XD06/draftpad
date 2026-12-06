@@ -76,6 +76,14 @@ function registerTrashRoutes(app, context) {
                         payload: restored.item
                     });
                 }
+            } else if (restored.type === 'canvas') {
+                broadcastWebSocketMessage({
+                    type: 'canvas_change',
+                    action: 'restore',
+                    canvasId: restored.item.id,
+                    canvasName: restored.item.name,
+                    canvas: restored.item
+                });
             }
 
             res.json({ success: true, restored });

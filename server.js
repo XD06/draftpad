@@ -25,6 +25,7 @@ const { createSearchRegistry } = require('./server/search/registry');
 const { createNotepadSearchProvider } = require('./server/search/providers/notepad-provider');
 const { createThoughtSearchProvider } = require('./server/search/providers/thought-provider');
 const { createInstantDraftSearchProvider } = require('./server/search/providers/today-draft-provider');
+const { createCanvasSearchProvider } = require('./server/search/providers/canvas-provider');
 const { createWebSocketHub } = require('./server/websocket');
 const storage = require('./scripts/storage');
 const aiQueue = require('./scripts/ai-queue');
@@ -36,6 +37,7 @@ const { createAuthServiceFromEnv } = require('./scripts/security/auth-service');
 const { AuditLogger } = require('./scripts/security/audit-log');
 const { registerAssetRoutes } = require('./routes/asset-routes');
 const { registerAgentRoutes } = require('./routes/agent-routes');
+const { registerCanvasRoutes } = require('./routes/canvas-routes');
 const { registerDataManagementRoutes } = require('./routes/data-management-routes');
 const { registerNoteRoutes } = require('./routes/note-routes');
 const { registerNotepadRoutes } = require('./routes/notepad-routes');
@@ -228,6 +230,7 @@ app.use(compression({ threshold: 1024 }));
 for (const prefix of ['/api/notes', '/api/thoughts', '/api/notepads', '/api/instant-drafts', '/api/today-drafts']) {
     app.use(prefix, express.json({ limit: '50mb' }));
 }
+app.use('/api/canvases', express.json({ limit: '6mb' }));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ limit: '1mb', extended: true }));
 app.use(cookieParser());
@@ -583,7 +586,8 @@ const searchRegistry = createSearchRegistry({
     providers: [
         createNotepadSearchProvider({ getCorpus: getSearchCorpus }),
         createThoughtSearchProvider({ storage }),
-        createInstantDraftSearchProvider({ storage })
+        createInstantDraftSearchProvider({ storage }),
+        createCanvasSearchProvider({ storage })
     ]
 });
 
@@ -654,6 +658,11 @@ registerInstantDraftRoutes(app, {
 
 registerAgentRoutes(app, {
     agentRunService
+});
+
+registerCanvasRoutes(app, {
+    storage,
+    broadcastWebSocketMessage
 });
 
 registerTrashRoutes(app, {

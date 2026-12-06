@@ -9,7 +9,7 @@
     <title id="page-title">DumbPad - Simple Notes</title>
     <!-- 首帧背景：styles.css 到达前画布是 UA 默认白底，慢网/暗色主题下会闪一帧
          白。这里按 data-theme 直接给 html 上色，主题内联脚本写入属性后立即生效。 -->
-    <style>html { background: #f2f2f7; } html[data-theme="dark"] { background: #1c1c1e; } html { color-scheme: light; } html[data-theme="dark"] { color-scheme: dark; } body { background: inherit; margin: 0; }</style>
+    <style>html { background: #f2f2f7; } html[data-theme="dark"] { background: #1c1c1e; } html { color-scheme: light; } html[data-theme="dark"] { color-scheme: dark; } body { background: inherit; margin: 0; } html[data-initial-canvas="true"] #editor-main, html[data-initial-canvas="true"] #desktop-center-topbar, html[data-initial-canvas="true"] #sidebar-right, html[data-initial-canvas="true"] #desktop-resizer-right, html[data-initial-canvas="true"] .container > header, html[data-initial-canvas="true"] .floating-actions, html[data-initial-canvas="true"] #directory-tree, html[data-initial-canvas="true"] #recent-files-panel { display: none !important; } html[data-initial-canvas="true"] #canvas-main { display: flex !important; }</style>
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <!-- default（黑字、状态栏不透明）：浅色 UI 下 black-translucent 会强制白色
@@ -84,7 +84,11 @@
         // Resolve the last workspace before the body can paint its editor fallback.
         (function () {
             const workspaceByHash = { '#editor': 'editor', '#thoughts': 'thoughts', '#today': 'today' };
-            const hashWorkspace = workspaceByHash[window.location.hash];
+            const isInitialCanvas = typeof window.location.hash === 'string' && window.location.hash.indexOf('#canvas/') === 0;
+            if (isInitialCanvas) {
+                document.documentElement.dataset.initialCanvas = 'true';
+            }
+            const hashWorkspace = isInitialCanvas ? 'editor' : workspaceByHash[window.location.hash];
             let workspace = hashWorkspace;
             if (!workspace && !new URLSearchParams(window.location.search).has('id')) {
                 try {
@@ -101,7 +105,19 @@
                 var wsTarget = workspace || 'editor';
                 var earlyFetches = {};
                 try {
-                    if (wsTarget === 'today') {
+                    if (isInitialCanvas) {
+                        var bootCanvasId = '';
+                        try {
+                            bootCanvasId = decodeURIComponent(window.location.hash.slice('#canvas/'.length)).trim();
+                        } catch (_cvErr) {}
+                        if (bootCanvasId) {
+                            earlyFetches.initialCanvas = {
+                                id: bootCanvasId,
+                                promise: fetch('/api/canvases/' + encodeURIComponent(bootCanvasId), { cache: 'no-store', credentials: 'same-origin' }).catch(function () { return null; })
+                            };
+                        }
+                        earlyFetches.canvases = fetch('/api/canvases', { cache: 'no-store', credentials: 'same-origin' }).catch(function () { return null; });
+                    } else if (wsTarget === 'today') {
                         earlyFetches.todayDrafts = fetch('/api/instant-drafts', { cache: 'no-store', credentials: 'same-origin' }).catch(function () { return null; });
                     } else if (wsTarget === 'thoughts') {
                         earlyFetches.thoughts = fetch('/api/thoughts?status=all&sort=timeline&limit=30&light=1&format=page', { cache: 'no-store', credentials: 'same-origin' }).catch(function () { return null; });
@@ -304,9 +320,23 @@
         }
     </script>
     <link id="vditor-editor-css" rel="stylesheet" href="/vendor/vditor/index.css" media="print" onload="this.media='all';this.dataset.loaded='true'">
+    <link id="canvas-stylesheet" rel="stylesheet" href="/Assets/canvas.css" media="print">
     <script>
         if (document.documentElement.dataset.initialWorkspace === 'editor') {
             document.getElementById('vditor-editor-css').media = 'all';
+        }
+        if (window.location.hash && window.location.hash.indexOf('#canvas/') === 0) {
+            var canvasCss = document.getElementById('canvas-stylesheet');
+            if (canvasCss) canvasCss.media = 'all';
+            var exModPreload = document.createElement('link');
+            exModPreload.rel = 'modulepreload';
+            exModPreload.href = '/vendor/excalidraw/entry.js';
+            document.head.appendChild(exModPreload);
+            var exCssPreload = document.createElement('link');
+            exCssPreload.rel = 'preload';
+            exCssPreload.as = 'style';
+            exCssPreload.href = '/vendor/excalidraw/entry.css';
+            document.head.appendChild(exCssPreload);
         }
     </script>
     <noscript><link rel="stylesheet" href="/vendor/vditor/index.css"></noscript>
@@ -461,6 +491,14 @@
                                 <path d="M12 7v5l4 2"></path>
                             </svg>
                         </button>
+                        <button id="tab-canvases" class="sidebar-tab" aria-label="画布列表" title="画布">
+                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <rect x="3" y="3" width="18" height="14" rx="2.5"></rect>
+                                <path d="M8 21h8"></path>
+                                <path d="M12 17v4"></path>
+                                <path d="m7.5 11.5 3-3 2.5 2.5 3.5-3.5"></path>
+                            </svg>
+                        </button>
                     </div>
                     <div id="desktop-left-header-actions" class="desktop-left-header-actions">
                         <button id="directory-search-toggle" class="icon-button directory-search-toggle" type="button" title="搜索文章标题" aria-label="搜索文章标题" aria-expanded="false">
@@ -495,6 +533,9 @@
                     <!-- Populated by JS -->
                 </div>
                 <div id="recent-files-panel" class="recent-files-list sidebar-content-section">
+                    <!-- Populated by JS -->
+                </div>
+                <div id="canvases-list-panel" class="canvases-list-panel sidebar-content-section">
                     <!-- Populated by JS -->
                 </div>
                 <div id="workbench-drafts-left-panel" class="workbench-context-panel sidebar-content-section" hidden>
@@ -564,6 +605,7 @@
                     placeholder="开始输入…" autocomplete="off" autocapitalize="sentences" spellcheck="false"></textarea>
                 <div id="desktop-scroll-slot" class="desktop-scroll-slot"></div>
                 </section>
+                <section id="canvas-main" class="canvas-main" hidden aria-label="画布编辑器"></section>
             </div>
             <div id="desktop-resizer-right" class="desktop-resizer" role="separator" aria-orientation="vertical" aria-label="调整右侧栏宽度" hidden></div>
 

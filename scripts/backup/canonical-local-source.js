@@ -3,6 +3,7 @@ const path = require('path');
 
 const DERIVED_PREFIXES = [
     'agent-runs/',
+    'canvases.previews/',
     'indexes/',
     'thoughts.meta/'
 ];

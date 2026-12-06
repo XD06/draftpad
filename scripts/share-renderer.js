@@ -374,6 +374,25 @@ function stripDuplicateLeadingHeading(html, title) {
     });
 }
 
+function degradeCanvasImagesForShare(html) {
+    // Public share pages are unauthenticated and must not leak or request
+    // private /api/canvases/<id>/preview endpoints. Replace canvas embeds with
+    // a clean static placeholder card during SSR.
+    return html.replace(/<img\b([^>]*)>/gi, (match, attrs) => {
+        const srcMatch = attrs.match(/\bsrc=(?:"([^"]*)"|'([^']*)')/i);
+        const titleMatch = attrs.match(/\btitle=(?:"([^"]*)"|'([^']*)')/i);
+        const srcVal = srcMatch ? (srcMatch[1] !== undefined ? srcMatch[1] : srcMatch[2]) : '';
+        const titleVal = titleMatch ? (titleMatch[1] !== undefined ? titleMatch[1] : titleMatch[2]) : '';
+        const isCanvasEmbed = /^\/api\/canvases\/[A-Za-z0-9_-]+\/preview(?:\?[^"']*)?$/i.test(srcVal.trim())
+            || /(?:^|[\s;])dumbpad-canvas=[A-Za-z0-9_-]+/i.test(titleVal);
+        if (!isCanvasEmbed) return match;
+        const altMatch = attrs.match(/\balt=(?:"([^"]*)"|'([^']*)')/i);
+        const rawAlt = altMatch ? (altMatch[1] !== undefined ? altMatch[1] : altMatch[2]) : '画布';
+        const safeLabel = escapeHtml(decodeBasicEntities(rawAlt || '画布'));
+        return `<div class="dumbpad-share-canvas-placeholder" role="note" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;margin:16px 0;border:1px dashed rgba(100,116,139,0.45);border-radius:12px;background:rgba(148,163,184,0.08);font-size:14px;color:inherit;"><span><strong>${safeLabel}</strong></span><span style="opacity:0.72;font-size:13px;">画布预览仅登录后可见</span></div>`;
+    });
+}
+
 function applyImageWidthHints(html) {
     // Preserve DumbPad's explicit dumbpad-width=N hint directly in SSR HTML so
     // images render at their intended measure immediately with zero layout shift.
@@ -614,6 +633,7 @@ function renderShareBody({ content, notepadName, marked, sanitizeHtml }) {
         htmlBody = highlightShareCodeBlocks(htmlBody);
     }
     htmlBody = stripDuplicateLeadingHeading(htmlBody, notepadName);
+    htmlBody = degradeCanvasImagesForShare(htmlBody);
     htmlBody = applyImageWidthHints(htmlBody);
     return htmlBody;
 }
@@ -3569,6 +3589,7 @@ module.exports = {
     tokenizeDumbPadMarks,
     preprocessTaskLists,
     stripDuplicateLeadingHeading,
+    degradeCanvasImagesForShare,
     applyImageWidthHints,
     computeReadingStats,
     escapeHtml,

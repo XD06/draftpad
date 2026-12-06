@@ -66,11 +66,20 @@
     html[data-desktop-workbench][data-initial-workspace="today"] #directory-tree,
     html[data-desktop-workbench][data-initial-workspace="thoughts"] #recent-files-panel,
     html[data-desktop-workbench][data-initial-workspace="today"] #recent-files-panel,
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #canvases-list-panel,
+    html[data-desktop-workbench][data-initial-workspace="today"] #canvases-list-panel,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-left .sidebar-tabs,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #desktop-left-header-actions,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #directory-search-row,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #directory-tree,
-    body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #recent-files-panel {
+    body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #recent-files-panel,
+    body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #canvases-list-panel {
+        display: none !important;
+    }
+
+    body.desktop-workbench-active.canvas-active #desktop-center-topbar,
+    body.desktop-workbench-active.canvas-active #sidebar-right,
+    body.desktop-workbench-active.canvas-active #desktop-resizer-right {
         display: none !important;
     }
 

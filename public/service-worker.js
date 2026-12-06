@@ -48,6 +48,7 @@ const CORE_ASSETS = [
   "/Assets/today-drafts.css",
   "/Assets/ios-theme.css",
   "/Assets/desktop-workbench.css",
+  "/Assets/canvas.css",
   "/Assets/manifest.json",
   // 唯一被 SW 控制页（index.html favicon/apple-touch）引用的图标；maskable
   // 与 512 只在安装期由系统拉取，login.html 不受 SW 控制都不进预缓存。
@@ -94,6 +95,9 @@ const CORE_ASSETS = [
   "/managers/today-drafts/today-drafts-store.js",
   "/managers/workspace-router.js",
   "/managers/desktop-workbench.js",
+  "/managers/canvas-api-client.js",
+  "/managers/excalidraw-host.js",
+  "/managers/canvas-manager.js",
   "/managers/agent-api-client.js",
   "/managers/thought-agent-state.js",
   "/managers/thought-agent-panel.js",

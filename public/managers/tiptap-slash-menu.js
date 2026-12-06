@@ -118,6 +118,7 @@ const WARNING_CALLOUT_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24
 const HR_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="3" y1="12" x2="21" y2="12"></line></svg>';
 const TABLE_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="3" y1="10" x2="21" y2="10"></line><line x1="3" y1="15" x2="21" y2="15"></line><line x1="9" y1="10" x2="9" y2="20"></line><line x1="15" y1="10" x2="15" y2="20"></line></svg>';
 const FRONTMATTER_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"></path><path d="M4 10h10"></path><path d="M4 14h16"></path><path d="M4 18h8"></path></svg>';
+const CANVAS_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="14" rx="2.5"></rect><path d="M8 21h8"></path><path d="M12 17v4"></path><path d="m7.5 11.5 3-3 2.5 2.5 3.5-3.5"></path></svg>';
 
 function insertTimeMarkerAt(editor, pos) {
     const marker = buildTimeMarker(new Date(), 'create', 1);
@@ -404,6 +405,29 @@ registerSlashCommand({
         runBlockSlashCommand(editor, range, chain => (
             chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true })
         ));
+    },
+});
+
+registerSlashCommand({
+    id: 'canvas',
+    title: '插入画布',
+    hint: '/canvas',
+    keywords: ['canvas', 'draw', '画布', '白板', '流程图', '思维导图', 'diagram', 'excalidraw'],
+    icon: CANVAS_ICON_SVG,
+    run: ({ editor, range }) => {
+        editor.chain().focus().deleteRange(range).run();
+        const insertCanvasEmbed = (canvas) => {
+            if (!canvas?.id) return;
+            const alt = String(canvas.name || '未命名画布').trim() || '未命名画布';
+            const src = `/api/canvases/${encodeURIComponent(canvas.id)}/preview`;
+            const title = `dumbpad-canvas=${canvas.id}`;
+            editor.chain().focus().setImage({ src, alt, title }).run();
+        };
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('dumbpad:pick-canvas', {
+                detail: { editor, insertCanvasEmbed }
+            }));
+        }
     },
 });
 

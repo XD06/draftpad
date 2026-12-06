@@ -28,6 +28,8 @@ const { Decoration, DecorationSet } = PM.view;
 
 const ASSET_URL_RE = /\/api\/assets\/([a-f0-9-]{16,64})\/(?:preview|original)(?:$|[?#])/i;
 const ASSET_DOWNLOAD_URL_RE = /\/api\/assets\/[a-f0-9-]{16,64}\/download(?:$|[?#])/i;
+const CANVAS_PREVIEW_URL_RE = /\/api\/canvases\/([A-Za-z0-9_-]+)\/preview(?:$|[?#])/i;
+const CANVAS_TITLE_RE = /(?:^|[\s;])dumbpad-canvas=([A-Za-z0-9_-]+)/i;
 const IMAGE_WIDTH_RE = /dumbpad-width=(\d{2,4})/;
 const COMPACT_IMAGE_MAX_WIDTH = 180;
 const MIN_IMAGE_WIDTH = 120;
@@ -85,6 +87,24 @@ export function openArticleLightbox(payload) {
 export function readImageWidth(title) {
     const match = String(title || '').match(IMAGE_WIDTH_RE);
     return match ? Number(match[1]) : 0;
+}
+
+/** 从画布节点属性提取画布 ID（支持 title="dumbpad-canvas=<id>" 或 src="/api/canvases/<id>/preview"）。 */
+export function extractCanvasIdFromAttrs(attrs) {
+    if (!attrs || typeof attrs !== 'object') return '';
+    const titleMatch = String(attrs.title || '').match(CANVAS_TITLE_RE);
+    if (titleMatch) return titleMatch[1];
+    const srcMatch = String(attrs.src || '').match(CANVAS_PREVIEW_URL_RE);
+    return srcMatch ? srcMatch[1] : '';
+}
+
+/** 从画布预览图提取画布 ID（支持 title="dumbpad-canvas=<id>" 或 src="/api/canvases/<id>/preview"）。 */
+export function extractCanvasIdFromImage(image) {
+    if (!image?.getAttribute) return '';
+    return extractCanvasIdFromAttrs({
+        title: image.getAttribute('title'),
+        src: image.getAttribute('src')
+    });
 }
 
 /** 图片 src → 资产 id（旧 getArticleAssetId 的 URL 分支）。 */
@@ -177,6 +197,126 @@ export function buildArticleImageDecorations(state) {
  * - 非资产外链图保留裸 `<img>`，维持既有测试契约。
  */
 function createArticleImageNodeView({ node, view, getPos }) {
+    const initialCanvasId = extractCanvasIdFromAttrs(node.attrs);
+    if (initialCanvasId) {
+        const card = document.createElement('div');
+        card.className = 'dumbpad-canvas-card';
+        card.setAttribute('contenteditable', 'false');
+        card.setAttribute('role', 'button');
+        card.setAttribute('tabindex', '0');
+
+        const header = document.createElement('div');
+        header.className = 'dumbpad-canvas-card-header';
+
+        const headerLeft = document.createElement('div');
+        headerLeft.className = 'dumbpad-canvas-card-meta';
+        headerLeft.innerHTML = `
+            <span class="dumbpad-canvas-card-icon" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="3" width="18" height="14" rx="2.5"></rect>
+                    <path d="M8 21h8"></path>
+                    <path d="M12 17v4"></path>
+                    <path d="m7.5 11.5 3-3 2.5 2.5 3.5-3.5"></path>
+                </svg>
+            </span>
+            <span class="dumbpad-canvas-card-badge">画布</span>
+            <span class="dumbpad-canvas-card-title"></span>
+        `;
+        const titleSpan = headerLeft.querySelector('.dumbpad-canvas-card-title');
+
+        const headerRight = document.createElement('div');
+        headerRight.className = 'dumbpad-canvas-card-actions';
+
+        const openHint = document.createElement('span');
+        openHint.className = 'dumbpad-canvas-card-open-hint';
+        openHint.textContent = '点击编辑 ↗';
+
+        const deleteBtn = document.createElement('button');
+        deleteBtn.type = 'button';
+        deleteBtn.className = 'dumbpad-canvas-card-delete';
+        deleteBtn.setAttribute('aria-label', '移除画布卡片');
+        deleteBtn.setAttribute('title', '从文章中移除画布卡片');
+        deleteBtn.innerHTML = IMAGE_QUICK_DELETE_SVG;
+
+        const stopDeleteDown = (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+        };
+        deleteBtn.addEventListener('pointerdown', stopDeleteDown);
+        deleteBtn.addEventListener('mousedown', stopDeleteDown);
+        deleteBtn.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!view?.editable) return;
+            const pos = typeof getPos === 'function' ? getPos() : null;
+            if (typeof pos !== 'number' || pos < 0) return;
+            const liveNode = view.state.doc.nodeAt(pos);
+            if (!liveNode || liveNode.type.name !== 'image') return;
+            preserveViewportScroll(view, () => {
+                view.dispatch(view.state.tr.delete(pos, pos + liveNode.nodeSize));
+            });
+            settleEditorFocusAfterAction(view, { keepFocusOnDesktop: true, clearDomSelection: true, event });
+            window.toaster?.show?.('已从文章移除画布引用', 'info', false, 1500);
+        });
+
+        headerRight.append(openHint, deleteBtn);
+        header.append(headerLeft, headerRight);
+
+        const stage = document.createElement('div');
+        stage.className = 'dumbpad-canvas-card-stage';
+
+        const img = document.createElement('img');
+        img.className = 'dumbpad-canvas-card-img';
+        img.draggable = false;
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        stage.appendChild(img);
+
+        card.append(header, stage);
+
+        let currentCanvasId = initialCanvasId;
+        const syncCanvasCard = (currentNode) => {
+            currentCanvasId = extractCanvasIdFromAttrs(currentNode.attrs);
+            const label = String(currentNode.attrs.alt || '未命名画布').trim() || '未命名画布';
+            card.dataset.canvasId = currentCanvasId;
+            card.setAttribute('aria-label', `打开画布：${label}`);
+            titleSpan.textContent = label;
+            if (currentNode.attrs.src) img.setAttribute('src', currentNode.attrs.src);
+            else img.removeAttribute('src');
+            img.setAttribute('alt', label);
+            if (currentNode.attrs.title != null) img.setAttribute('title', currentNode.attrs.title);
+            else img.removeAttribute('title');
+        };
+        syncCanvasCard(node);
+
+        const triggerOpen = (event) => {
+            if (event.target?.closest?.('.dumbpad-canvas-card-delete')) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (!currentCanvasId) return;
+            window.dispatchEvent(new CustomEvent('dumbpad:open-canvas', {
+                detail: { canvasId: currentCanvasId, fromArticle: true }
+            }));
+        };
+        card.addEventListener('click', triggerOpen);
+        card.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                triggerOpen(event);
+            }
+        });
+
+        return {
+            dom: card,
+            stopEvent: (event) => Boolean(event?.target?.closest?.('.dumbpad-canvas-card-delete')),
+            update(updatedNode) {
+                if (updatedNode.type !== node.type) return false;
+                if (!extractCanvasIdFromAttrs(updatedNode.attrs)) return false;
+                syncCanvasCard(updatedNode);
+                return true;
+            },
+        };
+    }
+
     if (!isArticleAssetImageSource(node.attrs.src)) {
         const img = document.createElement('img');
         const syncExternal = (currentNode) => {
@@ -1645,6 +1785,18 @@ class ArticleImageInteractionView {
         }
         const image = target?.closest?.('img');
         if (!image || !this.view.dom.contains(image)) return;
+        // 画布卡片 NodeView 自己监听 click，此处直接放行避免重复派发 dumbpad:open-canvas。
+        if (image.closest?.('.dumbpad-canvas-card')) return;
+        const canvasId = extractCanvasIdFromImage(image);
+        if (canvasId) {
+            event.preventDefault();
+            event.stopPropagation();
+            event.stopImmediatePropagation?.();
+            window.dispatchEvent(new CustomEvent('dumbpad:open-canvas', {
+                detail: { canvasId, fromArticle: true }
+            }));
+            return;
+        }
         if (!isArticleAssetImageSource(image.getAttribute('src'))) return;
         // 触屏点按已在 pointerup 处理（preventDefault 的 pointerdown 不产生 click）。
         if (Date.now() - this.lastTapAt < TAP_CLICK_GUARD_MS) return;

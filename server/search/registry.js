@@ -10,7 +10,7 @@
 
 const { splitKeywords } = require('./matcher.js');
 
-const SCOPES = ['notepads', 'thoughts', 'instant_drafts', 'today_drafts', 'all'];
+const SCOPES = ['notepads', 'thoughts', 'instant_drafts', 'today_drafts', 'canvases', 'all'];
 const DEFAULT_SCOPE = 'all';
 
 // `today_drafts` is the pre-rename spelling of `instant_drafts`. It stays in

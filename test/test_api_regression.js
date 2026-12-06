@@ -99,7 +99,8 @@ function assertThoughtsFrontendRegressions() {
         trashRoutesSource.includes("app.post('/api/trash/:trashId/restore'") &&
         storageSource.includes("s3WriteJSON('trash/index.json'") &&
         storageSource.includes('function trashPayloadKey') &&
-        storageSource.includes("const folder = type === 'thought' ? 'thoughts' : 'notepads'") &&
+        storageSource.includes("type === 'thought' ? 'thoughts'") &&
+        storageSource.includes("type === 'canvas' ? 'canvases'") &&
         indexSource.includes('id="settings-trash-section"') &&
         appSource.includes('refreshTrashList(false)'),
         'settings trash should be wired through backend routes and storage-backed trash index/payload files'

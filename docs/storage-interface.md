@@ -60,6 +60,7 @@
 - `trash/index.json`：轻量列表，包含 `trashId/type/sourceId/title/preview/deletedAt/originalUpdatedAt/payloadKey`。
 - `trash/notepads/<trashId>.json`：文章元数据和正文内容。
 - `trash/thoughts/<trashId>.json`：Thought 本体，以及删除时可读取到的 AI meta、relations、suppressed relations。
+- `trash/canvases/<trashId>.json`：画布元数据、Excalidraw v2 场景 JSON 及可选 WebP 预览备份。
 
 恢复时从 payload 写回当前数据空间，并从垃圾桶删除对应 payload 和 index 记录。永久删除只删除垃圾桶 payload，不影响活动数据。
 
@@ -78,6 +79,14 @@ Thought 恢复会过滤已经不存在的 relation 目标，并补回仍存在�
 - `readIndex()`
 - `writeIndex(index)`
 - `rebuildIndexes()`
+- `readCanvasPreview(id)` / `writeCanvasPreview(id, buffer)` / `deleteCanvasPreview(id)`（存于 `canvases.previews/<id>.webp`，已加入备份 `DERIVED_PREFIXES` 排除列表）
+
+画布主数据（Canonical，纳入备份与垃圾桶）：
+
+- `withCanvasWriteLock(task)`（无环锁序：`withCanvasWriteLock` -> `withTrashWriteLock`）
+- `readCanvasesMeta()` / `saveCanvasesMeta(meta)`（`canvases-meta.json`）
+- `readCanvasScene(id)` / `writeCanvasScene(id, scene)` / `deleteCanvasScene(id)`（`canvases/<id>.json`）
+- `moveCanvasToTrash(canvas)` / `restoreTrashItem(trashId)`（`trash/canvases/<trashId>.json`）
 
 约束：
 

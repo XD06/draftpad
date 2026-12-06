@@ -18,6 +18,7 @@ import {
     getStartupNotepadId,
     renderSidebar,
     renderRecentFiles,
+    renderCanvasSidebarList,
     trackRecentFile,
     updateSidebarSelection
 } from './sidebar.js';
@@ -927,6 +928,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         // 仅在文章工作区真正可见时采写滚动位置：在 #today / #thoughts 下滚动或退出触发
         // pagehide / visibilitychange 时，文章容器已隐藏（scrollTop=0），不能覆盖已保存的位置。
         if (workspaceRouter?.activeWorkspace && workspaceRouter.activeWorkspace !== 'editor') return;
+        if (document.body.classList.contains('canvas-active')) return;
         const editorViewEl = document.querySelector('main.three-column-layout');
         const editorMainEl = document.getElementById('editor-main');
         if ((editorViewEl && editorViewEl.style.display === 'none')
@@ -1547,7 +1549,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         debouncedUpdateToC();
     });
 
-    window.addEventListener('notepad_change', (event) => {
+        window.addEventListener('notepad_change', (event) => {
         const detail = event?.detail || {};
         if (detail.action === 'delete' && detail.notepadId
             && (exitingNotepads.has(detail.notepadId) || restoringNotepadIds.has(detail.notepadId))) {
@@ -1556,6 +1558,636 @@ document.addEventListener('DOMContentLoaded', async () => {
         loadNotepads({ loadCurrentNote: false, silent: true })
             .then(() => reconcileCurrentNote('notepad_change', { force: true }))
             .catch(err => console.warn('Error syncing after notepad change:', err));
+    });
+
+    /* ===== Lazy Excalidraw Canvas Integration (zero static import on article cold start) ===== */
+    let currentCanvases = [];
+    let canvasesLoadedOnce = false;
+    let canvasApiClientPromise = null;
+    let canvasManagerPromise = null;
+    let canvasManager = null;
+    let activeCanvasId = null;
+    let canvasReturnArticleState = null;
+    let newItemPopoverEl = null;
+    let newItemPopoverOpen = false;
+    let canvasPickerBackdropEl = null;
+    const exitingCanvases = new Set();
+
+    function ensureCanvasStylesheet() {
+        const link = document.getElementById('canvas-stylesheet');
+        if (link && link.media !== 'all') {
+            link.media = 'all';
+        }
+    }
+
+    function activateSidebarTab(target) {
+        const tabDirectory = document.getElementById('tab-directory');
+        const tabRecent = document.getElementById('tab-recent');
+        const tabCanvases = document.getElementById('tab-canvases');
+        const directoryTree = document.getElementById('directory-tree');
+        const recentFilesMobile = document.getElementById('recent-files-panel');
+        const canvasesPanel = document.getElementById('canvases-list-panel');
+
+        tabDirectory?.classList.toggle('active', target === 'directory');
+        tabRecent?.classList.toggle('active', target === 'recent');
+        tabCanvases?.classList.toggle('active', target === 'canvases');
+        directoryTree?.classList.toggle('active', target === 'directory');
+        recentFilesMobile?.classList.toggle('active', target === 'recent');
+        canvasesPanel?.classList.toggle('active', target === 'canvases');
+        if (target === 'canvases') {
+            ensureCanvasStylesheet();
+            void loadCanvasesList();
+        }
+    }
+
+    function ensureCanvasApiClient() {
+        if (!canvasApiClientPromise) {
+            canvasApiClientPromise = import('./managers/canvas-api-client.js').catch((err) => {
+                canvasApiClientPromise = null;
+                throw err;
+            });
+        }
+        return canvasApiClientPromise;
+    }
+
+    function ensureCanvasManager() {
+        ensureCanvasStylesheet();
+        if (canvasManager) return Promise.resolve(canvasManager);
+        if (!canvasManagerPromise) {
+            canvasManagerPromise = import('./managers/canvas-manager.js').then(({ createCanvasManager }) => {
+                const container = document.getElementById('canvas-main');
+                canvasManager = createCanvasManager({
+                    container,
+                    onBack: (returnCtx) => {
+                        void exitCanvasToEditor({ returnTo: returnCtx });
+                    },
+                    onCanvasMetaUpdated: (updatedMeta) => {
+                        if (!updatedMeta?.id) return;
+                        const idx = currentCanvases.findIndex(item => item.id === updatedMeta.id);
+                        if (idx >= 0) currentCanvases[idx] = updatedMeta;
+                        else currentCanvases.unshift(updatedMeta);
+                        renderCanvasesSidebar();
+                        refreshEmbeddedCanvasPreviewImages(updatedMeta.id, updatedMeta.previewUpdatedAt || updatedMeta.updatedAt || Date.now());
+                    },
+                    onToast: (msg, type) => {
+                        toaster.show(msg, type || 'info', false, 2000);
+                    }
+                });
+                return canvasManager;
+            }).catch((err) => {
+                canvasManagerPromise = null;
+                throw err;
+            });
+        }
+        return canvasManagerPromise;
+    }
+
+    function refreshEmbeddedCanvasPreviewImages(canvasId, stamp) {
+        if (!canvasId) return;
+        const encoded = encodeURIComponent(canvasId);
+        const expectedPrefix = `/api/canvases/${encoded}/preview`;
+        document.querySelectorAll('#hybrid-editor img, #boot-preview img').forEach((img) => {
+            const rawSrc = img.getAttribute('src') || '';
+            const rawTitle = img.getAttribute('title') || '';
+            if (rawSrc.startsWith(expectedPrefix) || rawTitle.includes(`dumbpad-canvas=${canvasId}`)) {
+                img.src = `${expectedPrefix}?v=${Number(stamp) || Date.now()}`;
+            }
+        });
+    }
+
+    async function loadCanvasesList({ force = false } = {}) {
+        if (canvasesLoadedOnce && !force) {
+            renderCanvasesSidebar();
+            return currentCanvases;
+        }
+        try {
+            const api = await ensureCanvasApiClient();
+            const list = await api.listCanvases();
+            currentCanvases = Array.isArray(list) ? list : [];
+            canvasesLoadedOnce = true;
+            renderCanvasesSidebar();
+            return currentCanvases;
+        } catch (err) {
+            console.warn('[canvas] failed to load canvases list:', err);
+            return currentCanvases;
+        }
+    }
+
+    function renderCanvasesSidebar() {
+        renderCanvasSidebarList(currentCanvases, activeCanvasId, {
+            onSelect: (id) => {
+                if (!id) return;
+                closeMobileSidebar();
+                desktopWorkbench?.closeDrawers?.();
+                void openCanvasById(id, { returnTo: null, updateHash: true });
+            },
+            onCreate: () => {
+                closeMobileSidebar();
+                void createNewCanvas({ template: 'blank' });
+            },
+            onPin: async (id, pinned) => {
+                try {
+                    const api = await ensureCanvasApiClient();
+                    const res = await api.patchCanvas(id, { pinned });
+                    if (res?.canvas) {
+                        const idx = currentCanvases.findIndex(item => item.id === id);
+                        if (idx >= 0) currentCanvases[idx] = res.canvas;
+                        currentCanvases.sort((a, b) => {
+                            const ap = a.pinned ? 1 : 0;
+                            const bp = b.pinned ? 1 : 0;
+                            if (ap !== bp) return bp - ap;
+                            if (ap) return (b.pinnedAt || 0) - (a.pinnedAt || 0);
+                            return (b.updatedAt || 0) - (a.updatedAt || 0);
+                        });
+                        renderCanvasesSidebar();
+                        toaster.show(pinned ? '已置顶画布' : '已取消置顶', 'success', false, 1400);
+                    }
+                } catch (err) {
+                    toaster.show(err.message || '置顶失败', 'error', false, 2200);
+                }
+            },
+            onRename: async (id) => {
+                const target = currentCanvases.find(item => item.id === id);
+                if (!target) return;
+                const nextName = window.prompt('重命名画布', target.name || '未命名画布');
+                if (!nextName || !nextName.trim() || nextName.trim() === target.name) return;
+                try {
+                    const api = await ensureCanvasApiClient();
+                    const res = await api.patchCanvas(id, { name: nextName.trim() });
+                    if (res?.canvas) {
+                        const idx = currentCanvases.findIndex(item => item.id === id);
+                        if (idx >= 0) currentCanvases[idx] = res.canvas;
+                        renderCanvasesSidebar();
+                        toaster.show('画布已重命名', 'success', false, 1500);
+                    }
+                } catch (err) {
+                    toaster.show(err.message || '重命名失败', 'error', false, 2200);
+                }
+            },
+            onDelete: (id, cardEl) => {
+                void deleteCanvasWithUndo(id, cardEl);
+            }
+        }, directorySearchQuery);
+    }
+
+    async function deleteCanvasWithUndo(id, cardEl = null) {
+        const snapshot = currentCanvases.find(item => item.id === id);
+        if (!snapshot) return;
+        const wasActive = activeCanvasId === id;
+        exitingCanvases.add(id);
+
+        if (wasActive) {
+            await closeCanvasSurface({ skipFlush: true, updateHash: true });
+        }
+
+        const motion = listDeleteMotionMod || await ensureListDeleteMotion().catch(() => null);
+        if (cardEl && motion && typeof cardEl.animate === 'function' && !motion.prefersReducedMotion()) {
+            try {
+                const ctl = motion.animateItemExit(cardEl, { duration: 190 });
+                await ctl?.finished;
+            } catch {}
+        }
+
+        currentCanvases = currentCanvases.filter(item => item.id !== id);
+        renderCanvasesSidebar();
+        adjustTrashCount(1);
+
+        const entry = {
+            canvas: snapshot,
+            trashId: null,
+            deletePromise: null
+        };
+
+        void undoSnackbar.show({
+            scope: 'canvases',
+            item: entry,
+            formatMessage: (count, latest) => {
+                if (count > 1) return `已删除 ${count} 个画布`;
+                const raw = String(latest?.canvas?.name || '画布').trim();
+                const snippet = raw.length > 12 ? `${raw.slice(0, 12)}…` : raw;
+                return `已删除画布「${snippet}」`;
+            },
+            onUndo: async (entries) => {
+                const api = await ensureCanvasApiClient();
+                for (const item of entries) {
+                    if (item.deletePromise) await item.deletePromise;
+                    if (!item.trashId) continue;
+                    try {
+                        const restored = await api.restoreCanvasFromTrash(item.trashId);
+                        if (restored?.restored?.item) {
+                            currentCanvases.unshift(restored.restored.item);
+                        }
+                        adjustTrashCount(-1);
+                    } catch (err) {
+                        toaster.show(err.message || '恢复画布失败', 'error', false, 2200);
+                    }
+                }
+                renderCanvasesSidebar();
+            }
+        });
+
+        entry.deletePromise = (async () => {
+            try {
+                const api = await ensureCanvasApiClient();
+                const res = await api.deleteCanvas(id);
+                entry.trashId = res?.trashId || null;
+            } catch (err) {
+                console.error('[canvas] delete failed:', err);
+                adjustTrashCount(-1);
+                if (!currentCanvases.some(c => c.id === id)) {
+                    currentCanvases.unshift(snapshot);
+                }
+                renderCanvasesSidebar();
+                toaster.show(err.message || '删除画布失败', 'error', false, 2200);
+            } finally {
+                exitingCanvases.delete(id);
+            }
+        })();
+    }
+
+    async function createNewCanvas({ template = 'blank', name = '', openAfterCreate = true, returnTo = null } = {}) {
+        ensureCanvasStylesheet();
+        try {
+            const api = await ensureCanvasApiClient();
+            const created = await api.createCanvas({ template, ...(name ? { name } : {}) });
+            if (created?.canvas) {
+                currentCanvases = [created.canvas, ...currentCanvases.filter(c => c.id !== created.canvas.id)];
+                canvasesLoadedOnce = true;
+                renderCanvasesSidebar();
+                if (openAfterCreate) {
+                    await openCanvasById(created.canvas.id, { returnTo, updateHash: true });
+                }
+                return created.canvas;
+            }
+        } catch (err) {
+            toaster.show(err.message || '创建画布失败', 'error', false, 2400);
+        }
+        return null;
+    }
+
+    function captureArticleReturnAnchor() {
+        if (!isValidNotepadId(currentNotepadId) || document.body.classList.contains('canvas-active')) {
+            return null;
+        }
+        flushPendingNoteSave();
+        persistCurrentEditorScroll(currentNotepadId);
+        persistCurrentRenderedSnapshot();
+        noteSyncController.flushPendingCacheWrite();
+        return {
+            type: 'article',
+            notepadId: currentNotepadId
+        };
+    }
+
+    async function openCanvasById(canvasId, { returnTo = null, updateHash = true } = {}) {
+        const cleanId = String(canvasId || '').trim();
+        if (!cleanId) return false;
+        ensureCanvasStylesheet();
+
+        if (!document.body.classList.contains('canvas-active')) {
+            if (returnTo && returnTo.type === 'article') {
+                canvasReturnArticleState = captureArticleReturnAnchor() || returnTo;
+            } else {
+                // Always flush article scroll/edits before hiding #editor-main
+                if ((workspaceRouter?.activeWorkspace ?? 'editor') === 'editor' && activeNotepadLoaded && isValidNotepadId(currentNotepadId)) {
+                    flushPendingNoteSave();
+                    persistCurrentEditorScroll(currentNotepadId);
+                    persistCurrentRenderedSnapshot();
+                    noteSyncController.flushPendingCacheWrite();
+                }
+                canvasReturnArticleState = returnTo;
+            }
+        }
+
+        const targetHash = `#canvas/${encodeURIComponent(cleanId)}`;
+        if (updateHash && window.location.hash !== targetHash) {
+            window.location.hash = targetHash;
+        }
+
+        // Ensure editor shell is visible when jumping from Thoughts / Instant Drafts
+        if (workspaceRouter && workspaceRouter.activeWorkspace !== 'editor') {
+            await workspaceRouter.syncFromLocation({ force: true });
+        }
+
+        activeCanvasId = cleanId;
+        const canvasMainEl = document.getElementById('canvas-main');
+        document.body.classList.add('canvas-active');
+        document.documentElement.removeAttribute('data-initial-canvas');
+        if (canvasMainEl) canvasMainEl.hidden = false;
+        closeMobileSidebar();
+        desktopWorkbench?.closeDrawers?.();
+        activateSidebarTab('canvases');
+        renderCanvasesSidebar();
+
+        const manager = await ensureCanvasManager();
+        return manager.open(cleanId, { returnTo: canvasReturnArticleState });
+    }
+
+    async function closeCanvasSurface({ skipFlush = false, updateHash = false } = {}) {
+        const wasCanvas = document.body.classList.contains('canvas-active') || Boolean(activeCanvasId);
+        const closingId = activeCanvasId;
+        const closingMeta = canvasManager?.getActiveMeta?.();
+        if (canvasManager) {
+            await canvasManager.close({ skipFlush });
+        }
+        activeCanvasId = null;
+        document.body.classList.remove('canvas-active');
+        document.documentElement.removeAttribute('data-initial-canvas');
+        const canvasMainEl = document.getElementById('canvas-main');
+        if (canvasMainEl) canvasMainEl.hidden = true;
+        if (wasCanvas && closingId) {
+            refreshEmbeddedCanvasPreviewImages(closingId, closingMeta?.previewUpdatedAt || Date.now());
+        }
+        if (updateHash && window.location.hash.startsWith('#canvas/')) {
+            window.location.hash = '#editor';
+        }
+        renderCanvasesSidebar();
+    }
+
+    async function exitCanvasToEditor({ returnTo = null } = {}) {
+        const targetReturn = returnTo || canvasReturnArticleState;
+        canvasReturnArticleState = null;
+        await closeCanvasSurface({ skipFlush: false, updateHash: true });
+        if (document.getElementById('tab-canvases')?.classList.contains('active')) {
+            activateSidebarTab('directory');
+        }
+        if (targetReturn?.type === 'article' && targetReturn.notepadId) {
+            if (currentNotepadId !== targetReturn.notepadId || !activeNotepadLoaded) {
+                await selectNotepad(targetReturn.notepadId);
+            } else {
+                requestAnimationFrame(() => {
+                    restoreEditorCaretForNotepad(targetReturn.notepadId);
+                });
+            }
+        } else if (!activeNotepadLoaded) {
+            await openEditorView();
+        }
+    }
+
+    async function handleCanvasHashRoute(hash, workspace) {
+        if (workspace !== 'editor' || !String(hash || '').startsWith('#canvas/')) {
+            const wasCanvas = document.body.classList.contains('canvas-active') || Boolean(activeCanvasId);
+            if (wasCanvas) {
+                await closeCanvasSurface({ skipFlush: false, updateHash: false });
+                if (workspace === 'editor') {
+                    if (document.getElementById('tab-canvases')?.classList.contains('active')) {
+                        activateSidebarTab('directory');
+                    }
+                    if (!activeNotepadLoaded) {
+                        await openEditorView();
+                    }
+                }
+            }
+            return;
+        }
+        const rawId = decodeURIComponent(String(hash).slice('#canvas/'.length)).trim();
+        if (!rawId) {
+            await closeCanvasSurface({ skipFlush: false, updateHash: true });
+            return;
+        }
+        if (activeCanvasId === rawId && canvasManager?.isMounted?.()) return;
+        await openCanvasById(rawId, { returnTo: canvasReturnArticleState, updateHash: false });
+    }
+
+    function closeNewItemPopover() {
+        if (!newItemPopoverEl || !newItemPopoverOpen) return;
+        newItemPopoverOpen = false;
+        newItemPopoverEl.classList.remove('is-open');
+        newItemPopoverEl.setAttribute('aria-hidden', 'true');
+        newNotepadHeaderBtn?.setAttribute('aria-expanded', 'false');
+    }
+
+    function ensureNewItemPopover() {
+        if (newItemPopoverEl) return newItemPopoverEl;
+        ensureCanvasStylesheet();
+        const el = document.createElement('div');
+        el.id = 'new-item-popover';
+        el.className = 'new-item-popover';
+        el.setAttribute('role', 'menu');
+        el.setAttribute('aria-hidden', 'true');
+        el.innerHTML = `
+            <button type="button" class="new-item-popover-option" data-new-item-kind="article" role="menuitem">
+                <span class="new-item-popover-icon is-article" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                        <polyline points="14 2 14 8 20 8"></polyline>
+                        <line x1="8" y1="13" x2="16" y2="13"></line>
+                        <line x1="8" y1="17" x2="13" y2="17"></line>
+                    </svg>
+                </span>
+                <span class="new-item-popover-copy">
+                    <span class="new-item-popover-title">新建文章</span>
+                    <span class="new-item-popover-desc">Markdown 文本笔记</span>
+                </span>
+            </button>
+            <button type="button" class="new-item-popover-option" data-new-item-kind="canvas" role="menuitem">
+                <span class="new-item-popover-icon is-canvas" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="3" width="18" height="14" rx="2.5"></rect>
+                        <path d="M8 21h8"></path>
+                        <path d="M12 17v4"></path>
+                        <path d="m7.5 11.5 3-3 2.5 2.5 3.5-3.5"></path>
+                    </svg>
+                </span>
+                <span class="new-item-popover-copy">
+                    <span class="new-item-popover-title">新建画布</span>
+                    <span class="new-item-popover-desc">白板 / 流程图 / 思维导图</span>
+                </span>
+            </button>
+        `;
+        el.addEventListener('click', (event) => {
+            const option = event.target.closest('[data-new-item-kind]');
+            if (!option) return;
+            const kind = option.dataset.newItemKind;
+            closeNewItemPopover();
+            if (kind === 'article') {
+                if (document.getElementById('tab-canvases')?.classList.contains('active')) {
+                    activateSidebarTab('directory');
+                }
+                if (document.body.classList.contains('canvas-active')) {
+                    void closeCanvasSurface({ skipFlush: false, updateHash: true }).then(() => createNotepad());
+                } else {
+                    void createNotepad();
+                }
+            } else if (kind === 'canvas') {
+                void createNewCanvas({ template: 'blank' });
+            }
+        });
+        document.body.appendChild(el);
+        newItemPopoverEl = el;
+
+        document.addEventListener('pointerdown', (event) => {
+            if (!newItemPopoverOpen) return;
+            if (newItemPopoverEl?.contains(event.target)) return;
+            if (newNotepadHeaderBtn?.contains(event.target)) return;
+            closeNewItemPopover();
+        });
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && newItemPopoverOpen) {
+                closeNewItemPopover();
+            }
+        });
+        return el;
+    }
+
+    function toggleNewItemPopover(anchorEl) {
+        const pop = ensureNewItemPopover();
+        if (newItemPopoverOpen) {
+            closeNewItemPopover();
+            return;
+        }
+        const rect = anchorEl.getBoundingClientRect();
+        const popWidth = 224;
+        const left = Math.max(8, Math.min(window.innerWidth - popWidth - 8, rect.left));
+        const top = Math.min(window.innerHeight - 130, rect.bottom + 8);
+        pop.style.left = `${Math.round(left)}px`;
+        pop.style.top = `${Math.round(top)}px`;
+        pop.classList.add('is-open');
+        pop.setAttribute('aria-hidden', 'false');
+        anchorEl.setAttribute('aria-expanded', 'true');
+        newItemPopoverOpen = true;
+    }
+
+    function closeCanvasPicker() {
+        if (canvasPickerBackdropEl) {
+            canvasPickerBackdropEl.hidden = true;
+        }
+    }
+
+    async function openCanvasSlashPicker({ insertCanvasEmbed }) {
+        ensureCanvasStylesheet();
+        if (!canvasPickerBackdropEl) {
+            const backdrop = document.createElement('div');
+            backdrop.id = 'canvas-picker-backdrop';
+            backdrop.className = 'canvas-picker-backdrop';
+            backdrop.hidden = true;
+            backdrop.innerHTML = `
+                <div class="canvas-picker-dialog" role="dialog" aria-modal="true" aria-label="插入画布">
+                    <div class="canvas-picker-header">
+                        <h3>插入画布</h3>
+                        <button type="button" class="canvas-picker-close" aria-label="关闭">×</button>
+                    </div>
+                    <div class="canvas-picker-body">
+                        <div class="canvas-picker-section-title">新建画布并插入</div>
+                        <div class="canvas-picker-templates">
+                            <button type="button" class="canvas-picker-template-btn" data-canvas-template="blank">
+                                <span>空白画布</span>
+                            </button>
+                            <button type="button" class="canvas-picker-template-btn" data-canvas-template="flowchart">
+                                <span>流程图</span>
+                            </button>
+                            <button type="button" class="canvas-picker-template-btn" data-canvas-template="mindmap">
+                                <span>思维导图</span>
+                            </button>
+                        </div>
+                        <div class="canvas-picker-section-title">或引用已有画布</div>
+                        <div class="canvas-picker-existing-list" id="canvas-picker-existing-list"></div>
+                    </div>
+                </div>
+            `;
+            backdrop.addEventListener('click', (event) => {
+                if (event.target === backdrop || event.target.closest('.canvas-picker-close')) {
+                    closeCanvasPicker();
+                }
+            });
+            document.body.appendChild(backdrop);
+            canvasPickerBackdropEl = backdrop;
+        }
+
+        const listEl = canvasPickerBackdropEl.querySelector('#canvas-picker-existing-list');
+        listEl.innerHTML = '<div style="font-size:12px;color:var(--text-muted,#64748b);padding:6px 0;">加载中…</div>';
+        canvasPickerBackdropEl.hidden = false;
+
+        const onActionClick = async (event) => {
+            const tplBtn = event.target.closest('[data-canvas-template]');
+            if (tplBtn) {
+                const template = tplBtn.dataset.canvasTemplate || 'blank';
+                closeCanvasPicker();
+                const created = await createNewCanvas({ template, openAfterCreate: false });
+                if (created) {
+                    insertCanvasEmbed(created);
+                    flushPendingNoteSave();
+                    await openCanvasById(created.id, {
+                        returnTo: { type: 'article', notepadId: currentNotepadId },
+                        updateHash: true
+                    });
+                }
+                return;
+            }
+            const existingBtn = event.target.closest('[data-pick-canvas-id]');
+            if (existingBtn) {
+                const pickedId = existingBtn.dataset.pickCanvasId;
+                const picked = currentCanvases.find(c => c.id === pickedId);
+                closeCanvasPicker();
+                if (picked) {
+                    insertCanvasEmbed(picked);
+                    flushPendingNoteSave();
+                }
+            }
+        };
+
+        canvasPickerBackdropEl.onclick = onActionClick;
+        const canvases = await loadCanvasesList({ force: true });
+        if (!canvases.length) {
+            listEl.innerHTML = '<div style="font-size:12px;color:var(--text-muted,#64748b);padding:4px 0;">暂无已有画布</div>';
+        } else {
+            listEl.innerHTML = canvases.slice(0, 12).map(item => `
+                <button type="button" class="canvas-picker-existing-item" data-pick-canvas-id="${escapeHtml(item.id)}">
+                    <span>${escapeHtml(item.name || '未命名画布')}</span>
+                    <span style="font-size:11px;opacity:0.65;">${Number(item.elementCount) || 0} 元素</span>
+                </button>
+            `).join('');
+        }
+    }
+
+    window.addEventListener('dumbpad:pick-canvas', (event) => {
+        const detail = event?.detail || {};
+        if (typeof detail.insertCanvasEmbed !== 'function') return;
+        void openCanvasSlashPicker({ insertCanvasEmbed: detail.insertCanvasEmbed });
+    });
+
+    window.addEventListener('dumbpad:open-canvas', (event) => {
+        const detail = event?.detail || {};
+        if (!detail.canvasId) return;
+        void openCanvasById(detail.canvasId, {
+            returnTo: detail.fromArticle ? { type: 'article', notepadId: currentNotepadId } : null,
+            updateHash: true
+        });
+    });
+
+    window.addEventListener('canvas_change', (event) => {
+        const detail = event?.detail || {};
+        if (detail.action === 'delete' && detail.canvasId && exitingCanvases.has(detail.canvasId)) {
+            return;
+        }
+        if (canvasesLoadedOnce || document.getElementById('tab-canvases')?.classList.contains('active')) {
+            void loadCanvasesList({ force: true });
+        }
+        if (canvasManager) {
+            void canvasManager.handleRemoteEvent({ type: 'canvas_change', ...detail });
+        }
+    });
+
+    window.addEventListener('canvas_update', (event) => {
+        const detail = event?.detail || {};
+        if (detail.canvasId) {
+            const idx = currentCanvases.findIndex(c => c.id === detail.canvasId);
+            if (idx >= 0) {
+                currentCanvases[idx] = {
+                    ...currentCanvases[idx],
+                    version: detail.version ?? currentCanvases[idx].version,
+                    updatedAt: detail.updatedAt ?? currentCanvases[idx].updatedAt,
+                    previewUpdatedAt: detail.previewUpdatedAt ?? currentCanvases[idx].previewUpdatedAt,
+                    elementCount: detail.elementCount ?? currentCanvases[idx].elementCount,
+                    name: detail.name ?? currentCanvases[idx].name
+                };
+                renderCanvasesSidebar();
+            }
+            refreshEmbeddedCanvasPreviewImages(detail.canvasId, detail.previewUpdatedAt || detail.updatedAt || Date.now());
+        }
+        if (canvasManager) {
+            void canvasManager.handleRemoteEvent({ type: 'canvas_update', ...detail });
+        }
     });
 
     async function fetchWithPin(url, options = {}, { silent = false } = {}) {
@@ -1911,7 +2543,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         settingsTrashList.innerHTML = items.map(item => {
             const typeLabel = item.type === 'instant_draft'
                 ? '即时草稿'
-                : (item.type === 'thought' ? 'Thought' : '文章');
+                : (item.type === 'canvas' ? '画布' : (item.type === 'thought' ? 'Thought' : '文章'));
             const displayTitle = (item.type === 'thought' || item.type === 'instant_draft')
                 ? compactTrashThoughtTitle(item.title)
                 : item.title || 'Untitled';
@@ -1958,6 +2590,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         await refreshTrashList(false);
         if (result.restored?.type === 'notepad') {
             await loadNotepads();
+        } else if (result.restored?.type === 'canvas') {
+            await loadCanvasesList({ force: true });
         } else if (result.restored?.type === 'instant_draft') {
             await instantDraftsManager?.refreshWindowDrafts?.();
         } else if (thoughtsManager?.isActive) {
@@ -5736,6 +6370,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             openEditorView,
             isUnifiedWorkbench: () => Boolean(desktopWorkbench?.isActive()),
             onBeforeWorkspaceChange: (previousWorkspace, nextWorkspace) => {
+                if (previousWorkspace === 'editor' && nextWorkspace !== 'editor' && document.body.classList.contains('canvas-active')) {
+                    void closeCanvasSurface({ skipFlush: false, updateHash: false });
+                    return;
+                }
                 if (previousWorkspace === 'editor' && nextWorkspace !== 'editor'
                     && activeNotepadLoaded && isValidNotepadId(currentNotepadId)) {
                     // 必须在 editorView 被 display:none 隐藏之前读取并落盘滚动位置与当前文章，
@@ -5746,6 +6384,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     noteSyncController.flushPendingCacheWrite();
                 }
             },
+            onHashRouteChange: (hash, workspace) => handleCanvasHashRoute(hash, workspace),
             onWorkspaceChange: (workspace) => {
                 if (workspace === 'editor') {
                     teardownMobileSidebarHost({ immediate: true });
@@ -5875,6 +6514,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     async function selectNotepad(id, query = "", keywordJump = null) {
         const selectedNotepad = findNotepadByIdOrName(currentNotepads, id);
         if (!selectedNotepad) return;
+        if (document.body.classList.contains('canvas-active') || activeCanvasId) {
+            await closeCanvasSurface({ skipFlush: false, updateHash: true });
+            if (selectedNotepad.id === currentNotepadId && activeNotepadLoaded && !query) return;
+        }
         if (selectedNotepad.id === currentNotepadId && activeNotepadLoaded && !query) return;
         editorPerformanceSwitchToken = editorPerformanceMonitor.beginSwitch();
         const token = ++selectionToken;
@@ -6037,6 +6680,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                     };
                     registerResultType('instant_draft', instantDraftResultType);
                     registerResultType('today_draft', instantDraftResultType);
+                    registerResultType('canvas', {
+                        label: '画布',
+                        badgeClass: 'badge-canvas',
+                        jump: (result) => openCanvasById(result.id, { returnTo: null, updateHash: true })
+                    });
 
                     const manager = createCommandSearchManager({
                         fetchJson: fetchWithPin,
@@ -6145,7 +6793,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         copyLinkBtn.addEventListener('click', copyCurrentNotepadLink);
         if (newNotepadBtn) newNotepadBtn.addEventListener('click', () => createNotepad());
-        if (newNotepadHeaderBtn) newNotepadHeaderBtn.addEventListener('click', () => createNotepad());
+        if (newNotepadHeaderBtn) {
+            newNotepadHeaderBtn.setAttribute('aria-haspopup', 'menu');
+            newNotepadHeaderBtn.setAttribute('aria-expanded', 'false');
+            newNotepadHeaderBtn.addEventListener('click', (event) => {
+                event.stopPropagation();
+                toggleNewItemPopover(newNotepadHeaderBtn);
+            });
+        }
         if (downloadNotepadHeaderBtn) downloadNotepadHeaderBtn.addEventListener('click', () => showModal(downloadModal, downloadCancel));
         if (printNotepadHeaderBtn) printNotepadHeaderBtn.addEventListener('click', printNotepad);
         if (newNotepadSidebarBtn) newNotepadSidebarBtn.addEventListener('click', () => {
@@ -6538,9 +7193,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
 
         window.addEventListener('pagehide', () => {
-            if ((workspaceRouter?.activeWorkspace ?? 'editor') === 'editor') {
+            if ((workspaceRouter?.activeWorkspace ?? 'editor') === 'editor' && !document.body.classList.contains('canvas-active')) {
                 persistCurrentRenderedSnapshot();
                 persistCurrentEditorScroll(currentNotepadId);
+            }
+            if (document.body.classList.contains('canvas-active')) {
+                void canvasManager?.flushSave?.({ keepalive: true });
             }
             noteSyncController.flushPendingCacheWrite();
             // 防抖加长后，关闭/切后台时把还在窗口内的输入立即送出
@@ -6551,15 +7209,22 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'hidden') {
-                if ((workspaceRouter?.activeWorkspace ?? 'editor') === 'editor') {
+                if ((workspaceRouter?.activeWorkspace ?? 'editor') === 'editor' && !document.body.classList.contains('canvas-active')) {
                     persistCurrentRenderedSnapshot();
                     persistCurrentEditorScroll(currentNotepadId);
+                }
+                if (document.body.classList.contains('canvas-active')) {
+                    void canvasManager?.flushSave?.({ keepalive: true });
                 }
                 noteSyncController.flushPendingCacheWrite();
                 flushPendingNoteSave();
                 return;
             }
             if (document.visibilityState === 'visible') {
+                if (document.body.classList.contains('canvas-active')) {
+                    void canvasManager?.reconcileNow?.();
+                    return;
+                }
                 if ((workspaceRouter?.activeWorkspace ?? 'editor') !== 'editor') {
                     editorNeedsReconcile = true;
                     editorNeedsListRefresh = true;
@@ -6815,23 +7480,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     function setupSidebarTabs() {
         const tabDirectory = document.getElementById('tab-directory');
         const tabRecent = document.getElementById('tab-recent');
-        const directoryTree = document.getElementById('directory-tree');
-        const recentFilesMobile = document.getElementById('recent-files-panel');
+        const tabCanvases = document.getElementById('tab-canvases');
 
         if (tabDirectory && tabRecent) {
-            tabDirectory.addEventListener('click', () => {
-                tabDirectory.classList.add('active');
-                tabRecent.classList.remove('active');
-                directoryTree.classList.add('active');
-                recentFilesMobile.classList.remove('active');
-            });
-
-            tabRecent.addEventListener('click', () => {
-                tabRecent.classList.add('active');
-                tabDirectory.classList.remove('active');
-                recentFilesMobile.classList.add('active');
-                directoryTree.classList.remove('active');
-            });
+            tabDirectory.addEventListener('click', () => activateSidebarTab('directory'));
+            tabRecent.addEventListener('click', () => activateSidebarTab('recent'));
+            tabCanvases?.addEventListener('click', () => activateSidebarTab('canvases'));
         }
     }
 
@@ -6842,18 +7496,25 @@ document.addEventListener('DOMContentLoaded', async () => {
         const clear = document.getElementById('directory-search-clear');
         const directoryTab = document.getElementById('tab-directory');
         const recentTab = document.getElementById('tab-recent');
+        const canvasesTab = document.getElementById('tab-canvases');
         const directoryTree = document.getElementById('directory-tree');
         const recentFiles = document.getElementById('recent-files-panel');
+        const canvasesPanel = document.getElementById('canvases-list-panel');
         if (!toggle || !row || !input) return;
 
         const setOpen = (open) => {
             row.hidden = !open;
             toggle.setAttribute('aria-expanded', String(open));
             if (open) {
-                directoryTab?.classList.add('active');
-                recentTab?.classList.remove('active');
-                directoryTree?.classList.add('active');
-                recentFiles?.classList.remove('active');
+                const onCanvases = Boolean(canvasesTab?.classList.contains('active'));
+                if (!onCanvases) {
+                    directoryTab?.classList.add('active');
+                    recentTab?.classList.remove('active');
+                    canvasesTab?.classList.remove('active');
+                    directoryTree?.classList.add('active');
+                    recentFiles?.classList.remove('active');
+                    canvasesPanel?.classList.remove('active');
+                }
                 requestAnimationFrame(() => input.focus());
             }
         };
@@ -6861,6 +7522,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             directorySearchQuery = input.value.trim();
             clear?.toggleAttribute('hidden', !directorySearchQuery);
             renderNotepadLists(currentNotepadId);
+            if (canvasesLoadedOnce || canvasesTab?.classList.contains('active')) {
+                renderCanvasesSidebar();
+            }
         };
 
         toggle.addEventListener('click', () => setOpen(row.hidden));
@@ -7260,6 +7924,28 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (hasPendingStorageOutbox('dumbpad_thoughts_outbox_v1')) {
                 scheduleIdleTask(() => { ensureThoughtsManager().catch(() => {}); });
             }
+            return;
+        }
+
+        if (initialWorkspace === 'editor' && window.location.hash.startsWith('#canvas/')) {
+            ensureCanvasStylesheet();
+            document.body.classList.add('canvas-active');
+            const canvasMainEl = document.getElementById('canvas-main');
+            if (canvasMainEl) canvasMainEl.hidden = false;
+            activateSidebarTab('canvases');
+            await router.init();
+            document.documentElement.removeAttribute('data-initial-canvas');
+            document.documentElement.dataset.appReady = 'true';
+            isInitialLoad = false;
+            editorNeedsListRefresh = true;
+            editorNeedsReconcile = true;
+            loadAppConfig();
+            scheduleIdleTask(() => {
+                if (editorNeedsListRefresh) {
+                    editorNeedsListRefresh = false;
+                    void loadNotepads({ loadCurrentNote: false, silent: true });
+                }
+            });
             return;
         }
 
