@@ -25,6 +25,7 @@ export function countCodeBlockLines(text) {
 }
 // 图标是纯填充路径（无描边），颜色交给 CSS 的 fill: currentColor。
 const MERMAID_FULLSCREEN_ICON_SVG = '<svg viewBox="0 0 1024 1024" aria-hidden="true"><path d="M547.4 197.4v46l200.3 0.1L546.1 444l32.4 32.6 201.9-200.7v200.9h46V197.5zM471.4 584.4l-32.6-32.6L243.6 747V547.9h-46v278.7h279v-46H275z"></path></svg>';
+const MERMAID_TO_CANVAS_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 21h8"></path><path d="M12 17v4"></path><path d="M7.5 11.5l3-3 2.5 2.5 3.5-3.5"></path></svg>';
 
 function normalizeCodeLanguage(language) {
     const value = String(language || 'plaintext').trim().toLowerCase() || 'plaintext';
@@ -1110,6 +1111,7 @@ export function buildCodeBlockNodeView() {
         let mermaidToken = 0;
         let mermaidEditing = false;
         let mermaidFullscreenButton = null;
+        let mermaidToCanvasButton = null;
 
         const paintMermaid = () => {
             wrapper.classList.toggle('is-mermaid-editing', mermaidEditing);
@@ -1168,6 +1170,69 @@ export function buildCodeBlockNodeView() {
             return button;
         };
 
+        const ensureConvertToCanvasButton = () => {
+            if (mermaidToCanvasButton) return mermaidToCanvasButton;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'dumbpad-mermaid-to-canvas';
+            button.title = '转为可编辑画布';
+            button.setAttribute('aria-label', '转为可编辑画布');
+            button.setAttribute('contenteditable', 'false');
+            button.innerHTML = MERMAID_TO_CANVAS_ICON_SVG;
+            button.addEventListener('pointerdown', (event) => {
+                if (event.pointerType === 'mouse') clearTouchPointerActivity();
+                else if (event.pointerType) markTouchPointerActivity();
+                event.stopPropagation();
+            });
+            button.addEventListener('mousedown', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+            });
+            button.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (isTouchInteraction(view, event)) {
+                    releaseEditorFocus(view);
+                }
+                const source = (currentCodeNode?.textContent || '').replace(/[\u200B\uFEFF]/g, '').trim();
+                if (!source) return;
+                const CustomEventCtor = document.defaultView?.CustomEvent || globalThis.CustomEvent;
+                if (typeof CustomEventCtor !== 'function') return;
+                const insertAfterBlock = (canvas) => {
+                    if (!canvas?.id || !editor) return false;
+                    let position;
+                    try {
+                        position = typeof getPos === 'function' ? getPos() : null;
+                    } catch (_err) {
+                        position = null;
+                    }
+                    const alt = String(canvas.name || '未命名画布').trim() || '未命名画布';
+                    const src = `/api/canvases/${encodeURIComponent(canvas.id)}/preview`;
+                    const title = `dumbpad-canvas=${canvas.id}`;
+                    const imageNode = {
+                        type: 'image',
+                        attrs: { src, alt, title }
+                    };
+                    if (typeof position === 'number' && currentCodeNode) {
+                        const afterPos = position + currentCodeNode.nodeSize;
+                        editor.chain().focus().insertContentAt(afterPos, imageNode).run();
+                        return true;
+                    }
+                    editor.chain().focus().setImage({ src, alt, title }).run();
+                    return true;
+                };
+                document.dispatchEvent(new CustomEventCtor('dumbpad-mermaid-to-canvas', {
+                    detail: {
+                        source,
+                        button,
+                        insertAfterBlock
+                    }
+                }));
+            });
+            mermaidToCanvasButton = button;
+            return button;
+        };
+
         const setMermaidHint = (message) => {
             if (!message) {
                 mermaidHintEl?.remove();
@@ -1212,6 +1277,7 @@ export function buildCodeBlockNodeView() {
                 mermaidRenderEl.addEventListener('mousedown', (event) => {
                     // 点全屏按钮不能把光标送进代码块（否则当场切源码、图消失）。
                     if (event.target?.closest?.('.dumbpad-mermaid-fullscreen')) return;
+                    if (event.target?.closest?.('.dumbpad-mermaid-to-canvas')) return;
                     event.preventDefault();
                     event.stopPropagation();
                     const position = typeof getPos === 'function' ? getPos() : null;
@@ -1224,6 +1290,7 @@ export function buildCodeBlockNodeView() {
             mermaidRenderEl.innerHTML = svg;
             // innerHTML 会清掉子节点，按钮每次渲染后重新挂上（同一个节点复用）。
             mermaidRenderEl.appendChild(ensureFullscreenButton());
+            mermaidRenderEl.appendChild(ensureConvertToCanvasButton());
             mermaidSource = source;
             setMermaidHint('');
             paintMermaid();

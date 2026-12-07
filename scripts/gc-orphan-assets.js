@@ -5,9 +5,10 @@
  *   1. Thought：attachments[].assetId，以及附件 URL 字段、正文、子任务里出现的
  *      /api/assets/<id>（用户可能把资产链接直接贴进正文，hydrate 也原样接受没有
  *      assetId 的 URL 型附件）；
- *   2. 垃圾桶里可恢复的 payload：Thought 附件/正文，文章正文在 `payload.content`；
+ *   2. 垃圾桶里可恢复的 payload：Thought 附件/正文，文章正文在 `payload.content`，画布场景在 `payload.scene`；
  *   3. 所有文章 Markdown 里的 /api/assets/<id>（/file 插入的图片、音视频、附件）；
- *   4. Instant Draft 的持久文本（可能粘着旧资产链接）。
+ *   4. 所有画布场景（`canvases/*.json`）里外置大图的 `files[*].assetId`、URL 及图元文本/链接；
+ *   5. Instant Draft 的持久文本（可能粘着旧资产链接）。
  * 离线 outbox 与"刚上传、引用还没写盘"的资产在服务端无法枚举，所以只回收宽限期
  * （默认 7 天）之前创建的资产。
  *
@@ -87,6 +88,32 @@ function collectThoughtReferences(thought, into) {
     return into;
 }
 
+// A Canvas scene references assets via externalized scene.files[*].assetId / url
+// as well as any /api/assets/<id> links or labels embedded in elements.
+function collectCanvasReferences(scene, into) {
+    if (!scene || typeof scene !== 'object') return into;
+    if (scene.files && typeof scene.files === 'object' && !Array.isArray(scene.files)) {
+        for (const entry of Object.values(scene.files)) {
+            if (!entry || typeof entry !== 'object') continue;
+            const assetId = String(entry.assetId || '').toLowerCase();
+            if (assetId) into.add(assetId);
+            collectAssetIds(entry.url, into);
+            collectAssetIds(entry.originalUrl, into);
+            collectAssetIds(entry.previewUrl, into);
+            collectAssetIds(entry.dataURL, into);
+        }
+    }
+    if (Array.isArray(scene.elements)) {
+        for (const el of scene.elements) {
+            if (!el || typeof el !== 'object') continue;
+            collectAssetIds(el.link, into);
+            collectAssetIds(el.text, into);
+            collectAssetIds(el.originalText, into);
+        }
+    }
+    return into;
+}
+
 // S3 reads fall back to a default on corrupt JSON (with a console warning) and
 // would silently drop roots. Watch for it and refuse to delete anything when it
 // happens.
@@ -106,7 +133,7 @@ async function watchCorruptReads(task) {
 
 async function collectReferences() {
     const referenced = new Set();
-    const stats = { thoughts: 0, trashItems: 0, notepads: 0, drafts: 0, archivedDrafts: 0, notepadBytes: 0 };
+    const stats = { thoughts: 0, trashItems: 0, notepads: 0, canvases: 0, drafts: 0, archivedDrafts: 0, notepadBytes: 0 };
 
     const thoughts = await storage.readThoughts();
     stats.thoughts = thoughts.length;
@@ -122,6 +149,7 @@ async function collectReferences() {
         collectThoughtReferences(payload.thought, referenced);
         collectAssetIds(payload.content || '', referenced);
         collectAssetIds(payload.notepad?.content || '', referenced);
+        collectCanvasReferences(payload.scene, referenced);
     }
 
     const meta = await storage.readNotepadsMeta();
@@ -132,6 +160,15 @@ async function collectReferences() {
         const content = await storage.readNoteContentStrict(notepad);
         stats.notepadBytes += String(content || '').length;
         collectAssetIds(content, referenced);
+    }
+
+    const canvasesMeta = await storage.readCanvasesMeta();
+    const canvases = Array.isArray(canvasesMeta.canvases) ? canvasesMeta.canvases : [];
+    stats.canvases = canvases.length;
+    for (const canvas of canvases) {
+        // Strict: a failed or corrupt canvas read must abort the scan (fail-closed).
+        const scene = await storage.readCanvasSceneStrict(canvas.id);
+        collectCanvasReferences(scene, referenced);
     }
 
     // Instant drafts are short-lived but persist up to three days and can carry
@@ -217,9 +254,9 @@ async function gcOrphanAssets(options = {}) {
         report.reason = 'corrupt storage read during the root scan';
         return report;
     }
-    if (stats.thoughts === 0 && stats.notepads === 0 && stats.drafts === 0) {
+    if (stats.thoughts === 0 && stats.notepads === 0 && stats.drafts === 0 && stats.canvases === 0) {
         report.refused = true;
-        report.reason = 'no Thought, no notepad and no draft: every asset looks orphaned (wrong DATA_DIR / S3_PREFIX?)';
+        report.reason = 'no Thought, no notepad, no canvas and no draft: every asset looks orphaned (wrong DATA_DIR / S3_PREFIX?)';
         return report;
     }
     if (!Number.isFinite(args.expectOrphans)) {
@@ -272,6 +309,7 @@ module.exports = {
     parseArgs,
     collectAssetIds,
     collectThoughtReferences,
+    collectCanvasReferences,
     collectReferences,
     DEFAULT_GRACE_DAYS
 };

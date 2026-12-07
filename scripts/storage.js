@@ -1671,6 +1671,26 @@ async function readCanvasScene(id) {
     return readJSON(canvasScenePath(filename), null);
 }
 
+// Fail-closed strict reader for orphan asset GC: never swallow corrupt JSON
+// or disk/S3 read failures as "empty canvas" (no references).
+async function readCanvasSceneStrict(id) {
+    await init();
+    const filename = safeId(id);
+    if (!filename) return null;
+    if (isS3Backend()) {
+        const raw = await s3.getObject(s3Key(`canvases/${filename}.json`));
+        if (raw === null || raw === undefined) return null;
+        return JSON.parse(raw);
+    }
+    try {
+        const raw = await fs.readFile(canvasScenePath(filename), 'utf8');
+        return JSON.parse(raw);
+    } catch (error) {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+    }
+}
+
 async function writeCanvasScene(id, scene) {
     await init();
     const filename = safeId(id);
@@ -2378,6 +2398,7 @@ module.exports = {
     readCanvasesMeta,
     saveCanvasesMeta,
     readCanvasScene,
+    readCanvasSceneStrict,
     writeCanvasScene,
     deleteCanvasScene,
     readCanvasPreview,

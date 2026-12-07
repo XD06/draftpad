@@ -30,6 +30,7 @@ function cleanGeneratedArtifacts(outDir) {
 function writeNoticesFile(outDir) {
   const pkgs = [
     ['@excalidraw/excalidraw', path.join(ROOT, 'node_modules', '@excalidraw', 'excalidraw', 'package.json')],
+    ['@excalidraw/mermaid-to-excalidraw', path.join(ROOT, 'node_modules', '@excalidraw', 'mermaid-to-excalidraw', 'package.json')],
     ['react', path.join(ROOT, 'node_modules', 'react', 'package.json')],
     ['react-dom', path.join(ROOT, 'node_modules', 'react-dom', 'package.json')],
   ];
@@ -346,7 +347,27 @@ async function build() {
     }
   }
 
-  const esmLeaks = result.outputFiles
+  const mermaidBridgeResult = await esbuild.build({
+    entryPoints: {
+      'mermaid-bridge': path.join(__dirname, 'excalidraw', 'mermaid-bridge.js'),
+    },
+    outdir: OUT_DIR,
+    bundle: true,
+    format: 'esm',
+    splitting: false,
+    target: ['es2022'],
+    conditions: ['production', 'browser'],
+    define: {
+      'process.env.NODE_ENV': '"production"',
+    },
+    minify: true,
+    write: false,
+    legalComments: 'linked',
+    logLevel: 'info',
+  });
+
+  const allOutputFiles = [...result.outputFiles, ...mermaidBridgeResult.outputFiles];
+  const esmLeaks = allOutputFiles
     .filter((file) => file.path.endsWith('.js') && file.text.includes('esm.sh'))
     .map((file) => path.basename(file.path));
   if (esmLeaks.length > 0) {
@@ -354,7 +375,7 @@ async function build() {
   }
 
   cleanGeneratedArtifacts(OUT_DIR);
-  for (const file of result.outputFiles) fs.writeFileSync(file.path, file.contents);
+  for (const file of allOutputFiles) fs.writeFileSync(file.path, file.contents);
 
   fs.cpSync(FONTS_SRC, FONTS_DEST, { recursive: true });
   writeNoticesFile(OUT_DIR);

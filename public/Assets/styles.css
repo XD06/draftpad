@@ -355,6 +355,59 @@ html:not([data-desktop-workbench])[data-initial-workspace="today"] #header-title
     }
 }
 
+.dumbpad-mermaid-to-canvas {
+    position: absolute;
+    top: 8px;
+    right: 40px;
+    z-index: 1;
+    display: inline-grid;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    place-items: center;
+    border: 1px solid color-mix(in srgb, var(--border-color) 90%, transparent);
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--textarea-bg) 82%, transparent);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    color: var(--muted-text);
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.16s ease, color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.dumbpad-mermaid-to-canvas svg {
+    width: 14px;
+    height: 14px;
+}
+
+.dumbpad-mermaid-render:hover .dumbpad-mermaid-to-canvas,
+.dumbpad-mermaid-render:focus-within .dumbpad-mermaid-to-canvas {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.dumbpad-mermaid-to-canvas:hover,
+.dumbpad-mermaid-to-canvas:focus-visible {
+    outline: none;
+    color: var(--primary-color);
+    border-color: color-mix(in srgb, var(--primary-color) 42%, transparent);
+    background: color-mix(in srgb, var(--primary-color) 10%, var(--textarea-bg));
+}
+
+.dumbpad-mermaid-to-canvas:disabled {
+    cursor: progress;
+    opacity: 0.55;
+}
+
+@media (hover: none) {
+    .dumbpad-mermaid-to-canvas {
+        opacity: 0.72;
+        pointer-events: auto;
+    }
+}
+
 .typora-editor-shell .vditor-reset .vditor-wysiwyg__block[data-type="code-block"] .dumbpad-code-copy {
     display: inline-grid;
     width: 18px;

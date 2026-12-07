@@ -23,6 +23,8 @@ const ASSET_TEXT_REF = '11111111-7777-4777-8777-777777777777';
 const ASSET_DRAFT_REF = '22222222-8888-4888-8888-888888888888';
 const ASSET_ARCHIVE_DRAFT_REF = '44444444-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const ASSET_UNKNOWN_AGE = '33333333-9999-4999-8999-999999999999';
+const ASSET_CANVAS_IMAGE = '55555555-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const ASSET_TRASHED_CANVAS_IMAGE = '66666666-cccc-4ccc-8ccc-cccccccccccc';
 
 function prepareDataDir({ withRoots = true } = {}) {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dumbpad-asset-gc-'));
@@ -99,6 +101,8 @@ async function run() {
     await writeAsset(assets, ASSET_TEXT_REF, { createdAt: old });
     await writeAsset(assets, ASSET_DRAFT_REF, { createdAt: old });
     await writeAsset(assets, ASSET_ARCHIVE_DRAFT_REF, { createdAt: old });
+    await writeAsset(assets, ASSET_CANVAS_IMAGE, { createdAt: old });
+    await writeAsset(assets, ASSET_TRASHED_CANVAS_IMAGE, { createdAt: old });
     await writeAsset(assets, ASSET_ORPHAN, { size: 128, createdAt: old });
     await writeAsset(assets, ASSET_YOUNG, { createdAt: Date.now() });
     await writeAsset(assets, ASSET_UNKNOWN_AGE, { createdAt: null });
@@ -137,6 +141,65 @@ async function run() {
         }
     });
 
+    // 活跃画布引用的外置大图与垃圾桶里可恢复画布引用的外置大图均受保护
+    await storage.saveCanvasesMeta({
+        version: 1,
+        canvases: [{
+            id: 'cv_gc_active',
+            name: '活跃画布',
+            type: 'freeform',
+            status: 'active',
+            projects: [],
+            tags: [],
+            pinned: false,
+            pinnedAt: 0,
+            elementCount: 1,
+            previewUpdatedAt: 0,
+            version: 1,
+            createdAt: old,
+            updatedAt: old
+        }]
+    });
+    await storage.writeCanvasScene('cv_gc_active', {
+        type: 'excalidraw',
+        version: 2,
+        source: 'dumbpad-canvas',
+        elements: [{ id: 'img1', type: 'image', fileId: 'file_active', isDeleted: false }],
+        appState: {},
+        files: {
+            file_active: {
+                id: 'file_active',
+                mimeType: 'image/png',
+                assetId: ASSET_CANVAS_IMAGE,
+                url: `/api/assets/${ASSET_CANVAS_IMAGE}/original`
+            }
+        }
+    });
+
+    await storage.addTrashItem({
+        type: 'canvas',
+        sourceId: 'cv_gc_trashed',
+        title: '回收站画布',
+        preview: 'freeform · 1 元素',
+        payload: {
+            canvas: { id: 'cv_gc_trashed', name: '回收站画布', type: 'freeform', version: 1, createdAt: old, updatedAt: old },
+            scene: {
+                type: 'excalidraw',
+                version: 2,
+                source: 'dumbpad-canvas',
+                elements: [{ id: 'img2', type: 'image', fileId: 'file_trash', isDeleted: false }],
+                appState: {},
+                files: {
+                    file_trash: {
+                        id: 'file_trash',
+                        mimeType: 'image/png',
+                        url: `/api/assets/${ASSET_TRASHED_CANVAS_IMAGE}/original`
+                    }
+                }
+            }
+        }
+    });
+
     const existsIn = (dir, id) => fs.existsSync(path.join(dir, 'assets', id, 'meta.json'));
     const exists = id => existsIn(dataDir, id);
 
@@ -144,8 +207,9 @@ async function run() {
     {
         const report = await gcOrphanAssets({ apply: false, graceDays: 1 });
         assert.strictEqual(report.apply, false);
-        assert.strictEqual(report.assets, 10, 'all assets are scanned');
-        assert.strictEqual(report.referenced, 7, 'every persistent root kind is counted (thought/attachment URL/trash/article/trashed article/draft/archived draft)');
+        assert.strictEqual(report.assets, 12, 'all assets are scanned');
+        assert.strictEqual(report.referenced, 9, 'every persistent root kind is counted (thought/attachment URL/trash/article/trashed article/canvas/trashed canvas/draft/archived draft)');
+        assert.strictEqual(report.references.canvases, 1, 'active canvases are counted in root stats');
         assert.strictEqual(report.orphans, 1, 'only the old unreferenced asset is an orphan');
         assert.strictEqual(report.skippedYoung, 1, 'the fresh asset is protected by the grace period');
         assert.strictEqual(report.skippedUnknownAge, 1, 'an asset without createdAt is never treated as ancient');
@@ -176,7 +240,7 @@ async function run() {
         assert.deepStrictEqual(report.deleted, [ASSET_ORPHAN], 'exactly the orphan is deleted');
         assert.strictEqual(report.failed.length, 0);
         assert.strictEqual(exists(ASSET_ORPHAN), false, 'the orphan is gone');
-        for (const id of [ASSET_THOUGHT, ASSET_TRASH, ASSET_ARTICLE, ASSET_TRASHED_ARTICLE, ASSET_TEXT_REF, ASSET_DRAFT_REF, ASSET_ARCHIVE_DRAFT_REF]) {
+        for (const id of [ASSET_THOUGHT, ASSET_TRASH, ASSET_ARTICLE, ASSET_TRASHED_ARTICLE, ASSET_TEXT_REF, ASSET_DRAFT_REF, ASSET_ARCHIVE_DRAFT_REF, ASSET_CANVAS_IMAGE, ASSET_TRASHED_CANVAS_IMAGE]) {
             assert(exists(id), `${id} is still referenced and must be kept`);
         }
         assert(exists(ASSET_YOUNG), 'the fresh asset is kept');
@@ -209,6 +273,32 @@ async function run() {
         assert(existsIn(brokenDir, ASSET_ARTICLE), 'the article asset is not deleted when its content cannot be read');
         assert(existsIn(brokenDir, ASSET_ORPHAN), 'nothing is deleted when the root scan fails');
         fs.rmSync(brokenDir, { recursive: true, force: true });
+    }
+
+    // 4b. 画布读失败/JSON 损坏也必须 fail-closed
+    {
+        const corruptCanvasDir = prepareDataDir();
+        process.env.DATA_DIR = corruptCanvasDir;
+        fs.mkdirSync(path.join(corruptCanvasDir, 'canvases'), { recursive: true });
+        fs.writeFileSync(path.join(corruptCanvasDir, 'canvases-meta.json'), JSON.stringify({
+            version: 1,
+            canvases: [{ id: 'cv_corrupt', name: '损坏画布', type: 'freeform', version: 1, createdAt: old, updatedAt: old }]
+        }));
+        fs.writeFileSync(path.join(corruptCanvasDir, 'canvases', 'cv_corrupt.json'), '{not-valid-json');
+        delete require.cache[require.resolve(path.join(ROOT, 'scripts', 'storage.js'))];
+        delete require.cache[require.resolve(path.join(ROOT, 'scripts', 'gc-orphan-assets.js'))];
+        const corruptStorage = require(path.join(ROOT, 'scripts', 'storage.js'));
+        const corruptAssets = createAssetStorage(corruptStorage);
+        const { gcOrphanAssets: gcCorruptCanvas } = require(path.join(ROOT, 'scripts', 'gc-orphan-assets.js'));
+        await writeAsset(corruptAssets, ASSET_CANVAS_IMAGE, { createdAt: old });
+
+        await assert.rejects(
+            () => gcCorruptCanvas({ apply: true, graceDays: 1, expectOrphans: 1 }),
+            SyntaxError,
+            'a corrupt canvas scene JSON must abort the scan instead of dropping its references'
+        );
+        assert(existsIn(corruptCanvasDir, ASSET_CANVAS_IMAGE), 'canvas asset is not deleted when canvas scene is corrupt');
+        fs.rmSync(corruptCanvasDir, { recursive: true, force: true });
     }
 
     // 5. 引用根为空时拒绝执行（错 prefix 不能把 asset store 清空）

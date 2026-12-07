@@ -2286,6 +2286,50 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     });
 
+    let mermaidConvertInFlight = false;
+    document.addEventListener('dumbpad-mermaid-to-canvas', async (event) => {
+        const detail = event?.detail || {};
+        const source = String(detail.source || '').trim();
+        if (!source || mermaidConvertInFlight) return;
+        const triggerBtn = detail.button || null;
+        mermaidConvertInFlight = true;
+        if (triggerBtn) triggerBtn.disabled = true;
+        toaster.show('正在将 Mermaid 转为可编辑画布…', 'info', false, 2000);
+        try {
+            const currentNote = currentNotepads.find(n => n.id === currentNotepadId) || null;
+            const [{ convertMermaidToCanvasPayload }, { createCanvas }] = await Promise.all([
+                import('./managers/mermaid-to-canvas.js'),
+                import('./managers/canvas-api-client.js')
+            ]);
+            const payload = await convertMermaidToCanvasPayload(source, {
+                articleName: currentNote?.name || ''
+            });
+            const projects = Array.isArray(currentNote?.projects) ? currentNote.projects : [];
+            const res = await createCanvas({
+                ...payload,
+                projects
+            });
+            const created = res?.canvas;
+            if (!created?.id) throw new Error('创建画布失败');
+            if (typeof detail.insertAfterBlock === 'function') {
+                detail.insertAfterBlock(created);
+                flushPendingNoteSave();
+            }
+            await loadCanvasesList({ force: true });
+            toaster.show(`已转为可编辑画布「${created.name}」`, 'success', false, 2200);
+            await openCanvasById(created.id, {
+                returnTo: currentNotepadId ? { type: 'article', notepadId: currentNotepadId } : null,
+                updateHash: true
+            });
+        } catch (err) {
+            console.error('[mermaid-to-canvas] conversion failed:', err);
+            toaster.show(err?.message || 'Mermaid 转换画布失败', 'error', false, 3200);
+        } finally {
+            mermaidConvertInFlight = false;
+            if (triggerBtn) triggerBtn.disabled = false;
+        }
+    });
+
     window.addEventListener('canvas_change', (event) => {
         const detail = event?.detail || {};
         if (detail.action === 'delete' && detail.canvasId && exitingCanvases.has(detail.canvasId)) {
@@ -6886,14 +6930,116 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         }, { capture: true });
 
-        // 反思（placeholder）：目前没有页面，点击只提示开发中。按钮默认被配置隐藏，
-        // 把 DUMBPAD_HIDDEN_FLOATING_ACTIONS 置空就会露出来，不需要改这里的代码。
+        let intelligencePanel = null;
+        let intelligencePanelPromise = null;
+        async function ensureIntelligencePanel() {
+            if (intelligencePanel) return intelligencePanel;
+            if (!intelligencePanelPromise) {
+                intelligencePanelPromise = import('./managers/intelligence-panel.js')
+                    .then(({ createIntelligencePanel }) => {
+                        intelligencePanel = createIntelligencePanel({
+                            onOpenNotepad: async (noteId, { sectionSlug = '', openTab = '' } = {}) => {
+                                if (window.location.hash && window.location.hash !== '#editor') {
+                                    window.location.hash = '';
+                                }
+                                await selectNotepad(noteId);
+                                if (sectionSlug) {
+                                    setTimeout(() => {
+                                        editorInstance?.scrollToHeadingId?.(sectionSlug, { flash: true });
+                                    }, 120);
+                                }
+                                if (openTab) {
+                                    setTimeout(() => {
+                                        const tabBtn = document.querySelector(`[data-right-tab="${openTab}"]`);
+                                        tabBtn?.click?.();
+                                    }, 160);
+                                }
+                            },
+                            onOpenCanvas: (canvasId) => {
+                                void openCanvasById(canvasId, { updateHash: true });
+                            },
+                            onOpenThoughts: async () => {
+                                try {
+                                    await ensureThoughtsManager();
+                                    window.location.hash = 'thoughts';
+                                } catch (_error) {
+                                    // ensureThoughtsManager already reports load errors.
+                                }
+                            },
+                            onOpenTodayDrafts: () => {
+                                window.location.hash = 'today';
+                            },
+                            onCreateMemoArticle: async ({ title, content, projects = [] }) => {
+                                try {
+                                    const created = await createNotepad({ content, throwOnError: true });
+                                    if (created?.id && projects.length > 0) {
+                                        await fetch(`/api/notepads/${encodeURIComponent(created.id)}/metadata`, {
+                                            method: 'PATCH',
+                                            headers: { 'Content-Type': 'application/json' },
+                                            credentials: 'same-origin',
+                                            body: JSON.stringify({ projects, status: 'active' })
+                                        }).catch(() => {});
+                                        await loadNotepads({ skipAutoSelect: true });
+                                    }
+                                    toaster.show(`已保存为文章「${title}」`, 'success');
+                                } catch (err) {
+                                    toaster.show(err?.message || '保存复盘文章失败', 'error');
+                                }
+                            },
+                            onDataMutated: () => {
+                                void loadNotepads({ skipAutoSelect: true });
+                                void loadCanvasesList({ force: true });
+                            },
+                            onToast: (message, type = 'info') => {
+                                toaster.show(message, type, false, 2400);
+                            }
+                        });
+                        return intelligencePanel;
+                    })
+                    .catch((err) => {
+                        intelligencePanelPromise = null;
+                        toaster.show(err?.message || '加载计划与反思面板失败', 'error');
+                        throw err;
+                    });
+            }
+            return intelligencePanelPromise;
+        }
+
+        // 通知与整理中心（独立全局铃铛入口，不占用未来独立工作区「计划 / 反思」）
+        document.getElementById('toggle-reminders')?.addEventListener('click', async () => {
+            try {
+                const panel = await ensureIntelligencePanel();
+                await panel.open('notifications');
+            } catch (_error) {}
+        });
+
+        // 轻量同步铃铛红点（存在待审 AI 提案时显示）
+        const syncRemindersBellDot = (pendingCount) => {
+            const dot = document.getElementById('reminders-badge-dot');
+            if (dot) dot.hidden = !(Number(pendingCount) > 0);
+        };
+        if (typeof window !== 'undefined') {
+            window.addEventListener('dumbpad:proposals-count', (e) => {
+                syncRemindersBellDot(e?.detail?.count || 0);
+            });
+            setTimeout(() => {
+                fetch('/api/proposals?status=pending&limit=1', { cache: 'no-store', credentials: 'same-origin' })
+                    .then(r => (r.ok ? r.json() : null))
+                    .then(d => {
+                        if (d && Array.isArray(d.proposals)) syncRemindersBellDot(d.proposals.length);
+                    })
+                    .catch(() => {});
+            }, 1800);
+        }
+
+        // 反思（placeholder）：未来独立工作区入口，目前暂保留占位提示；
+        // 可通过 DUMBPAD_HIDDEN_FLOATING_ACTIONS 配置显隐。
         document.getElementById('toggle-reflections')?.addEventListener('click', () => {
             toaster.show('反思功能开发中', 'info', false, 2200);
         });
 
-        // 计划（placeholder）：与「反思」同样先占位，点击只提示开发中；要隐藏它同样走
-        // DUMBPAD_HIDDEN_FLOATING_ACTIONS 黑名单，不需要改代码。
+        // 计划（placeholder）：未来独立工作区入口，目前暂保留占位提示；
+        // 可通过 DUMBPAD_HIDDEN_FLOATING_ACTIONS 配置显隐。
         document.getElementById('toggle-plan')?.addEventListener('click', () => {
             toaster.show('计划功能开发中', 'info', false, 2200);
         });

@@ -16,6 +16,7 @@ const {
     buildPlaceholderPreviewSvg
 } = require('../scripts/canvas-projection');
 const { resolveNewItemStatus } = require('../scripts/coauthor/metadata-org');
+const { externalizeCanvasSceneFiles } = require('../scripts/canvas-asset-externalizer');
 
 const MUTATION_CACHE_LIMIT = 256;
 
@@ -147,7 +148,8 @@ function registerCanvasRoutes(app, context) {
                 const rawScene = body.scene
                     ? body.scene
                     : buildStarterCanvasScene(template, name);
-                const { scene } = sanitizeCanvasScene(rawScene);
+                const { scene: externalizedScene } = await externalizeCanvasSceneFiles(rawScene, storage);
+                const { scene } = sanitizeCanvasScene(externalizedScene);
                 const activeCount = scene.elements.filter(el => el && !el.isDeleted).length;
 
                 const now = Date.now();
@@ -337,7 +339,8 @@ function registerCanvasRoutes(app, context) {
                         ? Object.keys(existingScene.files)
                         : []
                 );
-                const { scene } = sanitizeCanvasScene(body.scene, {
+                const { scene: externalizedScene } = await externalizeCanvasSceneFiles(body.scene, storage);
+                const { scene } = sanitizeCanvasScene(externalizedScene, {
                     allowOversizedExistingFileIds: existingFileIds
                 });
 
@@ -363,11 +366,21 @@ function registerCanvasRoutes(app, context) {
                 meta.canvases[index] = updated;
                 await storage.saveCanvasesMeta(meta);
 
+                const externalizedFiles = {};
+                if (scene.files && typeof scene.files === 'object') {
+                    for (const [fId, entry] of Object.entries(scene.files)) {
+                        if (entry && entry.assetId && entry.url) {
+                            externalizedFiles[fId] = { assetId: entry.assetId, url: entry.url };
+                        }
+                    }
+                }
+
                 const responsePayload = {
                     canvas: updated,
                     version: updated.version,
                     updatedAt: updated.updatedAt,
-                    previewUpdatedAt: updated.previewUpdatedAt
+                    previewUpdatedAt: updated.previewUpdatedAt,
+                    ...(Object.keys(externalizedFiles).length > 0 ? { externalizedFiles } : {})
                 };
                 if (cacheKey) rememberMutation(cacheKey, responsePayload);
                 return { responsePayload };

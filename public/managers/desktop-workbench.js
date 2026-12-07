@@ -323,6 +323,7 @@ export class DesktopWorkbenchCoordinator {
         this.moveElementToSlot('toggle-reflections', railTop);
 
         this.moveElementToSlot('clipboard-import-trigger', railBottom);
+        this.moveElementToSlot('toggle-reminders', railBottom);
         this.moveElementToSlot('global-search-toggle', railBottom);
         this.moveElementToSlot('settings-button', railBottom);
 

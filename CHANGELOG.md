@@ -8,6 +8,12 @@
 
 ### 新增 / 优化
 
+- **Stage 3 全栈交付（画布大图外置与 GC 保护、Mermaid 单向转可编辑画布、独立「提醒与整理中心」）**：
+  - **画布大图自动外置去重与孤儿 GC 根保护（Stage 3A）**：新增 [canvas-asset-externalizer.js](scripts/canvas-asset-externalizer.js)，在保存画布时自动将 `≥ 64KB` 内嵌图片按内容 SHA-256 去重外置到 `/api/assets/<id>/original`，并在 [canvas-manager.js](public/managers/canvas-manager.js) 透明水合渲染与压缩草稿存储；在 [storage.js](scripts/storage.js) 新增 `readCanvasSceneStrict` 并将活跃画布与垃圾桶画布纳入 [gc-orphan-assets.js](scripts/gc-orphan-assets.js) fail-closed 引用根保护。
+  - **Mermaid 单向转可编辑 Excalidraw 画布（Stage 3B）**：将 `@excalidraw/mermaid-to-excalidraw` 独立离线打包至 `public/vendor/excalidraw/mermaid-bridge.js`（零外网 CDN、零首屏增重），在 [tiptap-code-block-view.js](public/managers/tiptap-code-block-view.js) Mermaid 预览右上角新增「转为可编辑画布」按钮，通过 [mermaid-to-canvas.js](public/managers/mermaid-to-canvas.js) 一键生成矢量可编辑画布与初始 WebP 预览，保留原 Mermaid 源码并在下方插入画布预览卡片后直达 `#canvas/<id>`。
+  - **独立「提醒与整理中心」（Stage 3C）**：新增 [intelligence-service.js](scripts/coauthor/intelligence-service.js)、[intelligence-routes.js](routes/intelligence-routes.js)、懒加载前端面板 [intelligence-panel.js](public/managers/intelligence-panel.js) 与 [intelligence.css](public/Assets/intelligence.css)，挂载于独立全局入口 `#toggle-reminders`（桌面左轨底部工具区 / 移动端顶栏全局搜索旁，完整保留 `#toggle-plan` 与 `#toggle-reflections` 作为未来并列独立工作区占位）；提供「提醒与整理」（超期收件箱、待审提案提醒、离线规则聚类、一键 `#归入项目`/移入活跃/归档、近期决策与协作演进、可选 AI 周期复盘与存为文章）与「待办汇总」（跨文章待办 / 关键待办 / Thought / 即时草稿按 `#项目` 聚合直达）。
+  - **回归**：新增 [test_mermaid_to_canvas.js](test/test_mermaid_to_canvas.js) 与 [test_intelligence.js](test/test_intelligence.js)，扩展 [test_asset_gc.js](test/test_asset_gc.js)、[test_canvas_routes.js](test/test_canvas_routes.js) 与 [test_floating_actions_config.js](test/test_floating_actions_config.js)。
+
 - **Stage 1A / 1B / 2 全栈交付（原生 MCP、独立画布、人机共维、跨类型 `#项目` 聚合与 LobeHub AI 图标系统）**：
   - **Agent 定向读取、侧车关键点与原生 MCP（Stage 1A）**：新增 `GET /api/notes/:id/sections/:slug`、增强 `GET /api/notes/:id/outline`、侧车关键点 CRUD 与三步自愈定位（`scripts/keypoints.js`）、双模 Agent Token 策略守卫（`DUMBPAD_AGENT_TOKENS` / Auth V2 `role+writePolicy`，硬拦截 `overwrite`/硬删/`log` 改历史）、24h 幂等写缓存、原生 Streamable HTTP `POST /api/mcp`（8 工具）及零依赖 `scripts/mcp-stdio-bridge.js`；实测中文长文 L0+L1 定向读取可节省 `79%` 字符负载与 `91.7%` 实测 `prompt_tokens`。
   - **独立画布工作区与文章内嵌（Stage 1B）**：新增独立画布存储 `canvases/` + 派生预览 `canvases.previews/` + 语义拓扑投影（`scripts/canvas-projection.js`）、新建气泡与侧栏「画布」第 3 Tab、`#canvas/<id>` 懒加载全屏画布（文章首屏零 Excalidraw 负载）、`/canvas` 卡片内嵌与双向锚点跳转、公开分享隐私降级、全局搜索画布 provider 与离线同步对账。

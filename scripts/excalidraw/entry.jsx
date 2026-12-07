@@ -47,6 +47,7 @@ export {
   extractMindmapTree,
   getMindmapDirectionalHandles,
   computeSmartSelectionBarPosition,
+  convertToExcalidrawElements,
 };
 
 import React, { memo, useCallback, useEffect, useLayoutEffect, useImperativeHandle, useRef, useState, forwardRef } from 'react';
@@ -806,25 +807,31 @@ function blobToBase64(blob) {
   });
 }
 
-/**
- * 导出画布静态 WebP 预览图（纯 base64 字符串，供后端存盘 canvases.previews/<id>.webp）。
- */
-export async function exportSceneWebpBase64(api) {
-  if (!api) return '';
-  const liveElements = api.getSceneElements().filter((el) => el && !el.isDeleted);
+export async function exportSceneDataWebpBase64({ elements = [], appState = {}, files = {} } = {}) {
+  const liveElements = (Array.isArray(elements) ? elements : []).filter((el) => el && !el.isDeleted);
   if (liveElements.length === 0) return '';
-  const appState = api.getAppState();
-  const files = api.getFiles();
   const canvas = await exportScene({
     type: 'canvas',
     data: { elements: liveElements, appState, files },
-    config: { theme: 'light', canvasBackgroundColor: appState.viewBackgroundColor || '#ffffff' },
+    config: { theme: 'light', canvasBackgroundColor: appState?.viewBackgroundColor || '#ffffff' },
   });
   const blob = await new Promise((resolve, reject) => canvas.toBlob(
     (result) => result ? resolve(result) : reject(new Error('Failed to encode canvas preview')),
     'image/webp', 0.82,
   ));
   return blobToBase64(blob);
+}
+
+/**
+ * 导出画布静态 WebP 预览图（纯 base64 字符串，供后端存盘 canvases.previews/<id>.webp）。
+ */
+export async function exportSceneWebpBase64(api) {
+  if (!api) return '';
+  return exportSceneDataWebpBase64({
+    elements: api.getSceneElements(),
+    appState: api.getAppState(),
+    files: api.getFiles(),
+  });
 }
 
 /**

@@ -1921,7 +1921,7 @@ Relations 更新事件：
 - `GET /api/canvases/:id`：获取单张画布元数据、场景 JSON 与 `version`。
 - `GET /api/canvases/:id/projection`：获取服务端语义拓扑投影（`nodes/edges/notes/elementCount/freedrawCount/hasHandwriting/searchableText`）。
 - `GET /api/canvases/:id/preview`：返回 WebP 预览图（带 `ETag` / `304`）或离线占位 SVG；文章公开分享页会在 SSR 阶段将此地址降级为静态隐私占位卡。
-- `PUT /api/canvases/:id`：保存画布场景（必填 `baseVersion`，支持 `mutationId` 幂等与可选 `previewWebpBase64`；版本冲突返回 `409 VERSION_CONFLICT` 含远端最新 `canvas/scene`；场景超 4MB 返回 `413`；成功后广播轻量 `canvas_update`）。
+- `PUT /api/canvases/:id`：保存画布场景（必填 `baseVersion`，支持 `mutationId` 幂等与可选 `previewWebpBase64`；版本冲突返回 `409 VERSION_CONFLICT` 含远端最新 `canvas/scene`；大于 `64KB` 的内嵌图片自动外置去重至 `/api/assets/<id>/original` 并在响应返回 `externalizedFiles`；场景超 4MB 返回 `413`；成功后广播轻量 `canvas_update`）。
 - `PATCH /api/canvases/:id`：更新 `name/pinned/type/status/projects/tags`（可选 `baseVersion` 校验，广播 `canvas_change`）。
 - `DELETE /api/canvases/:id`：软删除移入垃圾桶（返回 `{ success: true, trashId }`，可通过 `POST /api/trash/:trashId/restore` 恢复）。
 
@@ -1974,3 +1974,14 @@ Relations 更新事件：
 ### 内置文章 AI 助手（真流式 SSE + 原生工具调用 + Exa 联网）
 - `GET /api/article-ai/config`：返回当前环境可用模型配置（`enabled`、`chat` / `insight` 模型列表）及 Exa 联网状态（`webSearch: { available, provider: "exa", hasApiKey }`，不泄露任何 API Key）。
 - `POST /api/article-ai/chat`：接受 `{ noteId, message, history?, modelTier?, activeSectionSlug?, selectedText?, allowCrossProject?, allowWebSearch? }`，上游启用 `stream: true` 并以 SSE 流式实时推送 `meta / delta / draft_reset / tool_start / tool_done / proposal / keypoint_suggestion / message / usage / done / error` 事件。系统提示采用渐进披露（L0 大纲 + 元数据 + 关键点 + 近期账本 + 当前焦点，不预塞全文），内置本地工具 + 可开关的 Exa MCP 联网工具（`web_search_exa`、`web_fetch_exa`，无 `EXA_API_KEY` 也可直接免费使用官方 `https://mcp.exa.ai/mcp`），任何正文修改均只生成待确认提案卡，绝不静默改写正文。
+
+---
+
+## 主动智能：提醒与整理中心（Stage 3C）
+
+> 入口独立挂载在全局工具区 `#toggle-reminders`（铃铛图标），与未来独立工作区「计划（`#toggle-plan`）」「反思（`#toggle-reflections`）」完全解耦。
+
+- `GET /api/intelligence/plan?project=`：跨文章、侧车 `todo` 关键点、未完成 Thought 与今日即时草稿聚合待办汇总（区分 `- [ ]` 待办与 `- [/]` 进行中，自动跳过围栏代码块与归档文档），按 `#项目` 分组并返回精确 `sectionSlug` / `lineNumber` 供一键直达（`Cache-Control: no-store, private`）。
+- `GET /api/intelligence/reflections?days=14&project=`：规则优先双轨复盘与收件箱整理快照（100% 离线可用）：列出 `inbox` 文章/画布与未归属 Thought、超 3 天未整理提醒、待审 AI 提案提醒、基于共享标签与关键词重叠的离线规则聚类、近期 `decision`/`keypoint` 关键点与人机变更账本统计。
+- `POST /api/intelligence/triage`：一键整理操作，支持单条 `{ domain: "notepad"|"canvas"|"thought", id, action: "activate"|"archive"|"assign_project", project? }` 或批量 `{ action, project?, items: [...] }`，走各域写锁持久化并广播 WebSocket 更新。
+- `POST /api/intelligence/reflections/summarize`：可选 AI 周期复盘接口，仅消费紧凑规则快照生成中文 Markdown 周期复盘与整理建议；未配置 AI 模型时返回 `503 AI_NOT_CONFIGURED`，不影响离线规则与整理功能。

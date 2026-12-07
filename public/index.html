@@ -268,6 +268,8 @@
     <!-- Stage 2 人机共维样式（方案 A + 可选细虚线/标题微胶囊），异步加载零阻塞首屏 -->
     <link rel="stylesheet" href="Assets/coauthor.css" media="print" onload="this.media='all'">
     <noscript><link rel="stylesheet" href="Assets/coauthor.css"></noscript>
+    <link rel="stylesheet" href="Assets/intelligence.css" media="print" onload="this.media='all'">
+    <noscript><link rel="stylesheet" href="Assets/intelligence.css"></noscript>
     <!-- 代码块浅色 token 配色（暗色覆盖在 styles.css [data-theme=dark] 规则内）。
          旧 vditor 自带该样式，切换 Tiptap 后异步加载避免阻塞首屏 FCP。 -->
     <link rel="stylesheet" href="/css/@highlightjs/github.min.css" media="print" onload="this.media='all'">
@@ -466,6 +468,13 @@
                                 <path stroke="currentColor" stroke-width="18" stroke-linejoin="round" style="paint-order: stroke fill;" d="M974.3 252.1l12.4-14.1c4.8-5.5 9.9-11.7 15.4-18.8 11.7-13.3 16.5-26.9 14.5-40.8-2-13.8-5.2-25.9-9.5-35.9-8.4-15.7-19.8-30.5-34.4-44.3-14.6-13.8-27.5-23.4-38.9-28.4-10.6-4.5-24.4-6.9-41.4-7.3-17-0.5-32.4 5.8-46.5 18.5-5.6 4.8-12.6 11.5-20.8 20.2-8.3 8.7-15.2 16.1-20.7 22.4L962.9 264c3.4-3.3 7.2-7.2 11.4-11.9zM429.8 549.8c-6.9 7.8-12.1 14.9-15.8 20.9-3.7 6.2-7.1 13.4-10.2 21.7-1.9 5.3-4 14.4-6.6 27.6-2.5 13.1-4.8 27.1-6.7 42-1.9 14.9-4 29.6-6 44.2-2 14.5-3.1 25.5-3.4 32.9-1.3 14.2-1.3 23.2 0.1 27.1 1.3 4 8.9 4.8 22.9 2.4 7.3-1.2 17.8-4.3 31.5-9.2 13.8-5 28.2-10.3 43.2-16.1 15.2-5.7 29.7-11.7 43.7-17.8 14-6 24.9-11.2 32.8-15.4 7.9-4.2 14.9-9.1 21.2-14.7 6.2-5.5 11.8-11 16.7-16.6l18.5-21.1c10.3-11.7 23.6-26.5 39.8-44.1 16.2-17.6 34.1-37.6 53.7-59.9 19.6-22.3 39.7-44.8 60.4-67.6 48.1-54.1 101.5-114.3 159.9-180.8L766.9 166.1 607.1 348 429.8 549.8zM238.9 265.9h185.8c19.7 0 35.8 16 35.8 35.8 0 19.7-16 35.8-35.8 35.8H238.9c-19.7 0-35.8-16-35.8-35.8 0-19.8 16-35.8 35.8-35.8z m5.1 153.3h75.6c19.7 0 35.8 16 35.8 35.8 0 19.7-16 35.8-35.8 35.8H244c-19.7 0-35.8-16-35.8-35.8 0-19.8 16-35.8 35.8-35.8z"></path>
                             </g>
                         </svg>
+                    </button>
+                    <button class="icon-button" id="toggle-reminders" aria-label="通知与整理中心" data-tooltip="通知与整理" title="通知与整理">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                            <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+                        </svg>
+                        <span class="reminders-badge-dot" id="reminders-badge-dot" hidden aria-hidden="true"></span>
                     </button>
                     <button class="icon-button" id="global-search-toggle" title="全局搜索 (Ctrl+F)">
                         <svg width="20" height="20" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true">
@@ -2339,7 +2348,7 @@
                 ['toggle-today-drafts', 'toggle-thoughts', 'toggle-plan', 'toggle-reflections'].forEach(function (id) {
                     moveSlot(id, railTop);
                 });
-                ['clipboard-import-trigger', 'global-search-toggle', 'settings-button'].forEach(function (id) {
+                ['clipboard-import-trigger', 'toggle-reminders', 'global-search-toggle', 'settings-button'].forEach(function (id) {
                     moveSlot(id, railBottom);
                 });
                 moveSlot('new-notepad-header', leftHeaderActions);

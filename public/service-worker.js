@@ -50,6 +50,7 @@ const CORE_ASSETS = [
   "/Assets/desktop-workbench.css",
   "/Assets/canvas.css",
   "/Assets/coauthor.css",
+  "/Assets/intelligence.css",
   "/Assets/manifest.json",
   // 唯一被 SW 控制页（index.html favicon/apple-touch）引用的图标；maskable
   // 与 512 只在安装期由系统拉取，login.html 不受 SW 控制都不进预缓存。
@@ -102,6 +103,7 @@ const CORE_ASSETS = [
   "/managers/ai-brand-icons.js",
   "/managers/article-ai-panel.js",
   "/managers/coauthor-manager.js",
+  "/managers/intelligence-panel.js",
   "/managers/tiptap-coauthor-decorations.js",
   "/managers/agent-api-client.js",
   "/managers/thought-agent-state.js",
@@ -150,6 +152,7 @@ const CORE_ASSETS = [
   "/managers/code-fence-command.js",
   "/managers/article-block-move.js",
   "/managers/mermaid-render.js",
+  "/managers/mermaid-to-canvas.js",
 ];
 
 // Fonts and the editor runtime are cached on demand via cacheFirst or WARM_RUNTIME_URLS.

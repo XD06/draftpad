@@ -14,6 +14,90 @@ import { mountCanvasEditor } from './excalidraw-host.js';
 const SAVE_DEBOUNCE_MS = 1200;
 const DRAFT_KEY_PREFIX = 'dumbpad_canvas_draft_v1_';
 
+const externalDataUrlCache = new Map();
+
+function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(reader.error || new Error('Failed to read image blob'));
+        reader.readAsDataURL(blob);
+    });
+}
+
+async function fetchExternalDataUrl(url) {
+    if (externalDataUrlCache.has(url)) return externalDataUrlCache.get(url);
+    const res = await fetch(url, { credentials: 'same-origin' });
+    if (!res.ok) throw new Error(`Failed to fetch canvas image (${res.status})`);
+    const blob = await res.blob();
+    const dataURL = await blobToDataUrl(blob);
+    if (externalDataUrlCache.size >= 64) {
+        const oldest = externalDataUrlCache.keys().next().value;
+        if (oldest !== undefined) externalDataUrlCache.delete(oldest);
+    }
+    externalDataUrlCache.set(url, dataURL);
+    return dataURL;
+}
+
+async function hydrateExternalSceneFiles(scene, knownExternalRefs) {
+    if (!scene || !scene.files || typeof scene.files !== 'object') return scene;
+    const entries = Object.entries(scene.files);
+    if (entries.length === 0) return scene;
+
+    let changed = false;
+    const nextFiles = { ...scene.files };
+    await Promise.all(entries.map(async ([fileId, entry]) => {
+        if (!entry || typeof entry !== 'object') return;
+        const url = typeof entry.url === 'string' ? entry.url.trim() : '';
+        if (entry.assetId && url.startsWith('/api/assets/')) {
+            knownExternalRefs.set(fileId, { assetId: entry.assetId, url });
+        }
+        if (entry.dataURL || !url.startsWith('/api/assets/')) return;
+        try {
+            const dataURL = await fetchExternalDataUrl(url);
+            if (dataURL) {
+                nextFiles[fileId] = { ...entry, dataURL };
+                changed = true;
+            }
+        } catch (err) {
+            console.warn('[canvas-manager] Failed to hydrate external image:', fileId, err);
+        }
+    }));
+
+    return changed ? { ...scene, files: nextFiles } : scene;
+}
+
+function compactSceneFilesForPersistence(scene, knownExternalRefs) {
+    if (!scene || !scene.files || typeof scene.files !== 'object') return scene;
+    const entries = Object.entries(scene.files);
+    if (entries.length === 0) return scene;
+
+    let changed = false;
+    const nextFiles = {};
+    for (const [fileId, entry] of entries) {
+        if (!entry || typeof entry !== 'object') {
+            nextFiles[fileId] = entry;
+            continue;
+        }
+        const known = knownExternalRefs.get(fileId);
+        const assetId = entry.assetId || known?.assetId || '';
+        const url = entry.url || known?.url || '';
+        if (assetId && url.startsWith('/api/assets/')) {
+            const { dataURL: _stripped, ...rest } = entry;
+            nextFiles[fileId] = {
+                ...rest,
+                id: rest.id || fileId,
+                assetId,
+                url
+            };
+            changed = true;
+        } else {
+            nextFiles[fileId] = entry;
+        }
+    }
+    return changed ? { ...scene, files: nextFiles } : scene;
+}
+
 function createMutationId() {
     return `cm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -75,6 +159,7 @@ export function createCanvasManager(options = {}) {
     let returnContext = null;
     let conflictServerData = null;
     const recentMutationIds = new Set();
+    const knownExternalRefs = new Map();
 
     let headerEl = null;
     let backBtnEl = null;
@@ -230,8 +315,9 @@ export function createCanvasManager(options = {}) {
                 baseVersion = conflictServerData.currentVersion;
                 activeMeta = conflictServerData.canvas || activeMeta;
                 if (titleInputEl && activeMeta?.name) titleInputEl.value = activeMeta.name;
-                host?.updateScene(conflictServerData.scene);
-                lastSavedFingerprint = sceneFingerprint(conflictServerData.scene);
+                const hydratedServerScene = await hydrateExternalSceneFiles(conflictServerData.scene, knownExternalRefs);
+                host?.updateScene(hydratedServerScene);
+                lastSavedFingerprint = sceneFingerprint(hydratedServerScene);
                 isDirty = false;
                 clearLocalDraft(activeCanvasId);
                 hideConflict();
@@ -289,7 +375,8 @@ export function createCanvasManager(options = {}) {
         }
 
         const targetId = activeCanvasId;
-        const scene = host.getSanitizedScene();
+        const rawScene = host.getSanitizedScene();
+        const scene = compactSceneFilesForPersistence(rawScene, knownExternalRefs);
         const fp = sceneFingerprint(scene);
         if (!force && fp === lastSavedFingerprint) {
             isDirty = false;
@@ -343,6 +430,11 @@ export function createCanvasManager(options = {}) {
 
             baseVersion = result.data.version;
             activeMeta = result.data.canvas || activeMeta;
+            if (result.data.externalizedFiles && typeof result.data.externalizedFiles === 'object') {
+                for (const [fId, ref] of Object.entries(result.data.externalizedFiles)) {
+                    if (ref?.assetId && ref?.url) knownExternalRefs.set(fId, ref);
+                }
+            }
             lastSavedFingerprint = fp;
             isDirty = false;
             clearLocalDraft(targetId);
@@ -393,6 +485,7 @@ export function createCanvasManager(options = {}) {
 
         const seq = ++activeLoadSeq;
         activeCanvasId = targetId;
+        knownExternalRefs.clear();
         returnContext = returnTo;
         isDirty = false;
         hideConflict();
@@ -415,6 +508,7 @@ export function createCanvasManager(options = {}) {
                 initialScene = draft.scene;
                 restoredFromDraft = true;
             }
+            initialScene = await hydrateExternalSceneFiles(initialScene, knownExternalRefs);
 
             if (stageEl) {
                 stageEl.innerHTML = '<div class="canvas-loading-overlay" id="canvas-loading-overlay">正在加载画布…</div>';
@@ -461,7 +555,7 @@ export function createCanvasManager(options = {}) {
                     writeLocalDraft(targetId, {
                         baseVersion,
                         updatedAt: Date.now(),
-                        scene: sanitized
+                        scene: compactSceneFilesForPersistence(sanitized, knownExternalRefs)
                     });
                     scheduleSave();
                 },
@@ -555,8 +649,9 @@ export function createCanvasManager(options = {}) {
                     baseVersion = latest.version;
                     activeMeta = latest.canvas;
                     if (titleInputEl && activeMeta?.name) titleInputEl.value = activeMeta.name;
-                    host?.updateScene(latest.scene);
-                    lastSavedFingerprint = sceneFingerprint(latest.scene);
+                    const hydratedRemoteScene = await hydrateExternalSceneFiles(latest.scene, knownExternalRefs);
+                    host?.updateScene(hydratedRemoteScene);
+                    lastSavedFingerprint = sceneFingerprint(hydratedRemoteScene);
                     setStatus('synced', '已同步');
                 }
             } catch (err) {
@@ -587,8 +682,9 @@ export function createCanvasManager(options = {}) {
                     if (titleInputEl && activeMeta?.name && document.activeElement !== titleInputEl) {
                         titleInputEl.value = activeMeta.name;
                     }
-                    host.updateScene(latest.scene);
-                    lastSavedFingerprint = sceneFingerprint(latest.scene);
+                    const hydratedLatestScene = await hydrateExternalSceneFiles(latest.scene, knownExternalRefs);
+                    host.updateScene(hydratedLatestScene);
+                    lastSavedFingerprint = sceneFingerprint(hydratedLatestScene);
                     setStatus('synced', '已同步');
                     onCanvasMetaUpdated(activeMeta);
                 }

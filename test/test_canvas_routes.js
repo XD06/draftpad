@@ -204,10 +204,82 @@ async function run() {
         }, cookie);
         assert.strictEqual(notMod.response.status, 304);
 
+        // 5b. Large inline image in scene.files (>= 64KB) is auto-externalized to /api/assets/<id>/original & deduplicated
+        const largePngBuffer = Buffer.alloc(72 * 1024, 0x42);
+        const largeDataUrl = `data:image/png;base64,${largePngBuffer.toString('base64')}`;
+        const sceneWithLargeImage = {
+            ...updatedScene,
+            elements: [
+                ...updatedScene.elements,
+                { id: 'img_elem_1', type: 'image', fileId: 'file_big_1', isDeleted: false }
+            ],
+            files: {
+                file_big_1: {
+                    id: 'file_big_1',
+                    mimeType: 'image/png',
+                    dataURL: largeDataUrl,
+                    created: Date.now()
+                }
+            }
+        };
+        const extPut = await request(`/api/canvases/${canvasId}`, {
+            method: 'PUT',
+            headers: { Origin: BASE_URL },
+            body: JSON.stringify({
+                baseVersion: 2,
+                mutationId: 'mut-ext-1',
+                scene: sceneWithLargeImage
+            })
+        }, cookie);
+        assert.strictEqual(extPut.response.status, 200);
+        assert.strictEqual(extPut.body.version, 3);
+        const extRef = extPut.body.externalizedFiles?.file_big_1;
+        assert.ok(extRef && extRef.assetId && extRef.url === `/api/assets/${extRef.assetId}/original`,
+            'large canvas image should return externalized asset reference');
+
+        const reloadedExt = await request(`/api/canvases/${canvasId}`, {}, cookie);
+        assert.strictEqual(reloadedExt.response.status, 200);
+        const persistedFile = reloadedExt.body.scene.files?.file_big_1;
+        assert.ok(persistedFile, 'persisted scene keeps file metadata entry');
+        assert.strictEqual(persistedFile.dataURL, undefined, 'heavy inline base64 must be stripped from persisted scene.json');
+        assert.strictEqual(persistedFile.assetId, extRef.assetId);
+        assert.strictEqual(persistedFile.url, extRef.url);
+
+        // Fetch externalized binary via asset route
+        const fetchedImg = await request(extRef.url, {}, cookie);
+        assert.strictEqual(fetchedImg.response.status, 200);
+        assert.strictEqual(fetchedImg.buffer.length, largePngBuffer.length);
+        assert.ok(fetchedImg.buffer.equals(largePngBuffer), 'externalized image bytes roundtrip intact');
+
+        // Re-uploading the same image under a second fileId deduplicates to the same assetId
+        const dedupePut = await request(`/api/canvases/${canvasId}`, {
+            method: 'PUT',
+            headers: { Origin: BASE_URL },
+            body: JSON.stringify({
+                baseVersion: 3,
+                mutationId: 'mut-ext-2',
+                scene: {
+                    ...reloadedExt.body.scene,
+                    files: {
+                        ...reloadedExt.body.scene.files,
+                        file_big_2: {
+                            id: 'file_big_2',
+                            mimeType: 'image/png',
+                            dataURL: largeDataUrl,
+                            created: Date.now()
+                        }
+                    }
+                }
+            })
+        }, cookie);
+        assert.strictEqual(dedupePut.response.status, 200);
+        assert.strictEqual(dedupePut.body.externalizedFiles?.file_big_2?.assetId, extRef.assetId,
+            'identical large image must deduplicate to existing assetId');
+
         // 6. Projection endpoint
         const proj = await request(`/api/canvases/${canvasId}/projection`, {}, cookie);
         assert.strictEqual(proj.response.status, 200);
-        assert.strictEqual(proj.body.nodes.length, 3);
+        assert.strictEqual(proj.body.nodes.length, 4);
         assert.ok(proj.body.searchableText.includes('Kafka'));
 
         // 7. Global search finds canvas by projected text
