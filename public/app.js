@@ -1454,6 +1454,14 @@ document.addEventListener('DOMContentLoaded', async () => {
             }).catch(() => {});
         }
     });
+    window.addEventListener('dumbpad:open-project-picker', (event) => {
+        if (!coauthorManager) {
+            const detail = event.detail || {};
+            void ensureCoauthorManager().then(m => {
+                if (detail.kind && detail.id) m.openProjectPicker(detail);
+            }).catch(() => {});
+        }
+    });
     document.getElementById('coauthor-doc-menu-btn')?.addEventListener('click', (event) => {
         if (!coauthorManager && currentNotepadId) {
             event.stopPropagation();
@@ -8093,6 +8101,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 mgr.renderOrgFilters(currentNotepads);
                 if (currentNotepadId) void mgr.onNoteOpened(currentNotepadId);
                 void mgr.refreshProposals();
+                void mgr.refreshOrgProjects();
             }).catch(() => {});
         });
     };

@@ -179,12 +179,30 @@ To discard an individual Instant Draft, first obtain explicit user confirmation,
 
 ### Search
 
-Use the combined search only when the target area is unknown. Matching is exact multi-keyword AND: whitespace-separated keywords must all appear (case-insensitive) across Articles, Thoughts and Instant Drafts. Results are typed (`type: notepad | thought | instant_draft`) and carry `matchCount` plus per-line `occurrences`:
+Use the combined search only when the target area is unknown. Matching is exact multi-keyword AND: whitespace-separated keywords must all appear (case-insensitive) across Articles, Canvases, Thoughts and Instant Drafts. Results are typed (`type: notepad | canvas | thought | instant_draft`) and carry `matchCount`, `section` / `sectionSlug` (for Articles, jump directly to `GET /api/notes/:id/sections/:slug`), plus per-line `occurrences`:
 
 ```bash
 curl -fsS "$DUMBPAD_BASE_URL/api/search?q=release&scope=all&page=1&pageSize=20" \
   -H "Authorization: Bearer $DUMBPAD_TOKEN"
 ```
+
+### Targeted Section Reads, Keypoints, Canvases, Co-Authoring & Native MCP
+
+Prefer **progressive disclosure** (`outline` → `sections/:slug` / `keypoints` → full body) to cut prompt token usage by 80–90% on long articles:
+
+| Goal | Endpoint |
+| --- | --- |
+| Read detailed outline (`chars`, todos, keypoint counts) | `GET /api/notes/:id/outline` |
+| Read a single Markdown section (`includeChildren=0\|1`) | `GET /api/notes/:id/sections/:slug` |
+| Query / create / delete sidecar Keypoints (zero Markdown mutation) | `GET /api/keypoints`, `GET/POST /api/notes/:id/keypoints` |
+| Update sidecar `type / projects / status / tags` without version bump | `PATCH /api/notepads/:id/meta`, `PATCH /api/thoughts/:id/meta`, `PATCH /api/canvases/:id` |
+| Cross-domain `#project` aggregation (Articles + Canvases + Thoughts) | `GET /api/organization/projects?project=<slug>` |
+| Read Excalidraw Canvas metadata, scene, or compact topology projection | `GET /api/canvases`, `GET /api/canvases/:id`, `GET /api/canvases/:id/projection` |
+| Inspect edit ledger or safely revert an AI/human edit | `GET /api/notes/:id/ledger`, `POST /api/notes/:id/ledger/:entryId/revert` |
+| List / submit / accept (with optional `editedText`) / reject AI proposals | `GET/POST /api/proposals`, `POST /api/proposals/:id/accept`, `POST /api/proposals/:id/reject` |
+| Native Streamable HTTP MCP (JSON-RPC 2.0, 8 tools) | `POST /api/mcp` (or local `node scripts/mcp-stdio-bridge.js`) |
+
+Agent tokens (`DUMBPAD_AGENT_TOKENS=name:proposal|direct:secret` or Auth V2 `role: "agent"`) are automatically blocked from full-note `overwrite`, historical edits on `type: "log"` notes, and destructive trash/auth/data-management routes. Under `writePolicy: "proposal"` (default), edits to `project`/`reference` notes automatically create pending Proposals (HTTP `202`) for human review.
 
 ## Errors And Conflicts
 

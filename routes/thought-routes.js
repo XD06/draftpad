@@ -1,5 +1,10 @@
 const { createAnalysisSourceSignature } = require('../scripts/thought-ai-source');
 const { createAssetStorage, safeAssetId } = require('../scripts/asset-storage');
+const {
+    normalizeSidecarList,
+    isValidStatus,
+    resolveEffectiveStatus
+} = require('../scripts/coauthor/metadata-org');
 
 // Timeline surfaces Thoughts being actively worked through (some subtasks
 // done, some pending) above idle ones. Cursor entries precompute the flag as
@@ -1014,6 +1019,44 @@ function registerThoughtRoutes(app, context) {
             res.json(result.body);
         } catch (err) {
             res.status(500).json({ error: 'Error updating thought' });
+        }
+    });
+
+    // Sidecar organization metadata update (projects / status) without bumping content version
+    app.patch('/api/thoughts/:id/meta', async (req, res) => {
+        try {
+            const { id } = req.params;
+            const body = req.body && typeof req.body === 'object' ? req.body : {};
+            if (body.status !== undefined && !isValidStatus(body.status)) {
+                return res.status(400).json({ error: 'Invalid status (allowed: inbox, active, archived)', code: 'INVALID_STATUS' });
+            }
+            if (body.projects !== undefined && !Array.isArray(body.projects)) {
+                return res.status(400).json({ error: 'projects must be an array of strings', code: 'INVALID_PROJECTS' });
+            }
+
+            const result = await withThoughtWriteLock(async () => {
+                const thought = await storage.readThought(id);
+                if (!thought) return { status: 404, body: { error: 'Thought not found' } };
+
+                if (body.projects !== undefined) {
+                    thought.projects = normalizeSidecarList(body.projects, { maxItems: 10, maxLength: 60 });
+                }
+                if (body.status !== undefined) {
+                    thought.status = String(body.status).trim().toLowerCase();
+                } else {
+                    thought.status = resolveEffectiveStatus(thought);
+                }
+                await storage.writeThought(thought);
+                return { status: 200, body: { success: true, id: thought.id, projects: thought.projects || [], status: thought.status, thought }, thought };
+            });
+
+            if (result.status !== 200) {
+                return res.status(result.status).json(result.body);
+            }
+            broadcastThoughtsUpdate('update', result.thought);
+            res.json(result.body);
+        } catch (err) {
+            res.status(500).json({ error: 'Error updating thought metadata' });
         }
     });
 

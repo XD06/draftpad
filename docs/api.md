@@ -1955,7 +1955,9 @@ Relations 更新事件：
 ### 统一侧车组织与筛选
 - `status` 取值：`inbox` / `active` / `archived`。存量缺少 `status` 的老数据读取归一化为 `active`（避免升级后涌入收件箱）；新建未指定 `projects` 且未指定非默认 `type` 的条目默认为 `inbox`；`archived` 默认从 `GET /api/notepads`、`GET /api/canvases` 与 `GET /api/search` 隐藏（显式传 `?includeArchived=1` 或 `?status=archived` 才返回）。
 - `GET /api/notepads` 新增筛选参数：`?project=&type=&status=&includeArchived=1`。
+- `PATCH /api/thoughts/:id/meta`：更新单条 Thought 的侧车 `{ projects, status }`（不递增正文 `version`，不触发 AI 过期重算）。
 - `GET /api/organization/projects?project=&includeArchived=1`：跨文章、Thought 与画布按项目集合聚合并返回 `statusCounts`。
+- `GET /api/search`（及 MCP `search_workspace`）：文章命中项与每条 `occurrences[]` 同步携带 `section` 与 `sectionSlug`（围栏感知），方便 Agent 与前端一步跳转对应小节；内置 `recall_context` Agent 的 `get_notepad_excerpt` 同步透出所在 `sectionSlug` 与用户显式标注的侧车关键点摘要。
 
 ### 旁路变更账本与安全撤回
 - `GET /api/notes/:id/ledger?limit=50`：读取单篇文章的旁路变更账本（环形保留最近 50 条，最新在前）。
@@ -1965,6 +1967,6 @@ Relations 更新事件：
 - 当 `req.actor.kind === 'agent'` 且 `writePolicy === 'proposal'`（默认）时：
   - 修改 `type: "project" | "reference"` 文章，或对 `type: "scratch"` 文章执行非追加类改写时，`PATCH /api/notes/:id`、`POST /api/notes/:id/edits`（返回 HTTP `202`，`mode: "proposal"`）及 MCP `edit_article_content` 自动转为创建 `pending` 提案，不改动正文与 `version`，并广播 WebSocket `proposals_update`。
 - `GET /api/proposals?status=pending&targetType=notepad&targetId=&limit=50`、`GET /api/proposals/:id`：查询提案列表与详情。
-- `POST /api/proposals`：显式提交待确认提案（校验 `baseVersion` 并预演 `applyNoteEdits` 生成 `previewDiff`，返回 `201`）。
-- `POST /api/proposals/:id/accept`：原子接受提案（禁止 `proposal` 策略 Agent 自批，返回 `403 PROPOSAL_APPROVAL_FORBIDDEN`）；当正文版本未变或虽升版但提案涉及的小节原文未变时原子落盘、写入变更账本并广播 `notes_update` + `proposals_update`；否则标记为 `stale` 并返回 `409 PROPOSAL_STALE`。
+- `POST /api/proposals`：显式提交待确认提案（支持 `citations` / `sourceRefs` 来源引用数组，校验 `baseVersion` 并预演 `applyNoteEdits` 生成 `previewDiff`，返回 `201`）。
+- `POST /api/proposals/:id/accept`：原子接受提案（禁止 `proposal` 策略 Agent 自批，返回 `403 PROPOSAL_APPROVAL_FORBIDDEN`）；支持可选 `{ editedText }` 或 `{ edits }` 在接受前由主人微调文案（记为 `editedByOwner: true`）；当正文版本未变或虽升版但提案涉及的小节原文未变时原子落盘、写入变更账本并广播 `notes_update` + `proposals_update`；否则标记为 `stale` 并返回 `409 PROPOSAL_STALE`。
 - `POST /api/proposals/:id/reject`：拒绝提案（可选 `reason`），不改动正文并广播 `proposals_update`。

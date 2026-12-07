@@ -152,7 +152,7 @@ function registerProposalRoutes(app, context) {
             const targetId = String(body.targetId || body.noteId || '').trim();
             const edits = body.edits;
             const summary = body.summary;
-            const citations = body.citations;
+            const citations = Array.isArray(body.citations) ? body.citations : body.sourceRefs;
             const baseVersion = body.baseVersion;
 
             if (targetType !== 'notepad') {
@@ -246,12 +246,18 @@ function registerProposalRoutes(app, context) {
                 });
             }
 
+            const body = req.body && typeof req.body === 'object' ? req.body : {};
+            const editedEdits = Array.isArray(body.edits) && body.edits.length > 0 ? body.edits : null;
+            const editedText = typeof body.editedText === 'string' ? body.editedText : undefined;
+
             const result = await acceptProposal({
                 storage,
                 findNotepadById,
                 proposalId: req.params.id,
                 actor: req.actor,
-                recordNoteEdit
+                recordNoteEdit,
+                editedEdits,
+                editedText
             });
 
             if (result.errorStatus) {

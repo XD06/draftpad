@@ -307,6 +307,37 @@ async function run() {
             'canonical backup must include proposal files'
         );
 
+        // 10. Proposal sourceRefs citations + edit-before-accept (editedText)
+        const citePropRes = await request('/api/proposals', {
+            method: 'POST',
+            headers: proposalAgentHeaders,
+            body: JSON.stringify({
+                targetType: 'notepad',
+                targetId: projId,
+                baseVersion: 5,
+                summary: '依据 Thought 补充里程碑',
+                sourceRefs: [
+                    { kind: 'thought', id: 'th-demo-1', label: '触控笔实测反馈', excerpt: '需要在平板复测离线恢复' }
+                ],
+                edits: [{ action: 'append_to_section', section: '里程碑', text: 'AI 原始建议文案。' }]
+            })
+        });
+        assert.strictEqual(citePropRes.response.status, 201);
+        assert.strictEqual(citePropRes.body.proposal.citations.length, 1);
+        assert.strictEqual(citePropRes.body.proposal.citations[0].type, 'thought');
+        assert.strictEqual(citePropRes.body.proposal.citations[0].excerpt, '需要在平板复测离线恢复');
+
+        const editedAccept = await request(`/api/proposals/${citePropRes.body.proposal.id}/accept`, {
+            method: 'POST',
+            headers: ownerHeaders,
+            body: JSON.stringify({ editedText: '主人微调后的里程碑文案。' })
+        });
+        assert.strictEqual(editedAccept.response.status, 200);
+        assert.strictEqual(editedAccept.body.proposal.editedByOwner, true);
+        const projV6 = await request(`/api/notes/${projId}`, { headers: ownerHeaders });
+        assert.ok(projV6.body.content.includes('主人微调后的里程碑文案。'), 'editedText must be written on edit-before-accept');
+        assert.ok(!projV6.body.content.includes('AI 原始建议文案。'), 'original raw text must be replaced by editedText');
+
         console.log('test_proposals_workflow: PASS');
     } finally {
         if (ws) ws.close();

@@ -27,6 +27,12 @@ export function renderThoughtCard({
     }
 
     const tags = thought.tags || [];
+    const projects = Array.isArray(thought.projects) ? thought.projects : [];
+    const projectsHtml = projects.length ? `
+                <div class="thought-projects-row">
+                    ${projects.map(p => `<span class="thought-project-pill">📁 #${escapeHtml(p)}</span>`).join('')}
+                </div>
+            ` : '';
     const tagsHtml = tags.length ? `
                 <div class="thought-tags">
                     ${tags.map(tag => `
@@ -64,6 +70,9 @@ export function renderThoughtCard({
                             <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
                         </svg>
                         <span class="relations-count ${relationCount > 0 ? 'has-count' : 'is-zero'}">${relationCount}</span>
+                    </button>
+                    <button class="thought-tool-btn thought-project-btn" type="button" data-thought-project-btn="${escapeHtml(thought.id)}" data-thought-projects="${escapeHtml(JSON.stringify(projects))}" title="关联到项目集合" aria-label="关联到项目集合">
+                        <span style="font-size:12px;font-weight:700;line-height:1;" aria-hidden="true">#</span>
                     </button>
                     <button class="thought-tool-btn thought-edit-btn" data-edit="${escapeHtml(thought.id)}" title="编辑" aria-label="编辑">
                         <svg class="thought-tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -118,6 +127,7 @@ export function renderThoughtCard({
                     </button>
                 </div>
                 ${attachments.length ? renderAttachments(attachments) : ''}
+                ${projectsHtml}
                 ${tagsHtml}
                 ${aiTagsHtml}
                 ${subtasksHtml}

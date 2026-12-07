@@ -61,7 +61,7 @@ function detectBlockType(lineText, inFence = false) {
 // structure (e.g. the nearest ATX heading). Fenced code blocks are tracked
 // with the same CommonMark rules as buildOutline: same fence character,
 // at least as long as the opener, closing line carries no fence characters.
-function findLineOccurrences(lines, keywords, { limit = Infinity, sectionFor = null } = {}) {
+function findLineOccurrences(lines, keywords, { limit = Infinity, sectionFor = null, sectionSlugFor = null } = {}) {
     const occurrences = [];
     let totalMatches = 0;
     let coLineCount = 0;
@@ -108,7 +108,7 @@ function findLineOccurrences(lines, keywords, { limit = Infinity, sectionFor = n
             truncated = true;
             continue;
         }
-        occurrences.push({
+        const occ = {
             line: index,
             lineText,
             context: lines[index]?.context || null,
@@ -117,7 +117,11 @@ function findLineOccurrences(lines, keywords, { limit = Infinity, sectionFor = n
             hitIndex: globalHitCount,
             section: typeof sectionFor === 'function' ? sectionFor(index) : null,
             block: detectBlockType(lineText, inFence)
-        });
+        };
+        if (typeof sectionSlugFor === 'function') {
+            occ.sectionSlug = sectionSlugFor(index);
+        }
+        occurrences.push(occ);
         globalHitCount += matchCount;
     }
     return { occurrences, totalMatches, coLineCount, truncated };
@@ -174,22 +178,30 @@ function buildSnippet(content, keywords, { window = 48, prefix = 12 } = {}) {
 // fence-aware outline as section editing and the frontend table of contents,
 // so a `# comment` inside a code block is never reported as a section.
 // Returns null before the first (real) heading.
-function createSectionMapper(content) {
+function createSectionDetailMapper(content) {
     const outline = buildOutline(content);
-    return function sectionFor(line) {
+    return function sectionDetailFor(line) {
         let low = 0;
         let high = outline.length - 1;
         let found = null;
         while (low <= high) {
             const mid = (low + high) >> 1;
             if (outline[mid].line <= line) {
-                found = outline[mid].text;
+                found = outline[mid];
                 low = mid + 1;
             } else {
                 high = mid - 1;
             }
         }
-        return found;
+        return found ? { id: found.id, text: found.text } : null;
+    };
+}
+
+function createSectionMapper(content) {
+    const detailFor = createSectionDetailMapper(content);
+    return function sectionFor(line) {
+        const hit = detailFor(line);
+        return hit ? hit.text : null;
     };
 }
 
@@ -217,5 +229,6 @@ module.exports = {
     detectBlockType,
     buildSnippet,
     createSectionMapper,
+    createSectionDetailMapper,
     rankSearchResults
 };

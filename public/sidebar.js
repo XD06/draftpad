@@ -534,6 +534,20 @@ export function renderCanvasSidebarList(canvases = [], activeCanvasId = null, ca
                     state.callbacks.onPin?.(id, actionBtn.dataset.pinned !== 'true');
                 } else if (action === 'rename') {
                     state.callbacks.onRename?.(id);
+                } else if (action === 'projects') {
+                    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+                        let projects = [];
+                        try { projects = JSON.parse(actionBtn.dataset.canvasProjects || '[]'); } catch {}
+                        window.dispatchEvent(new CustomEvent('dumbpad:open-project-picker', {
+                            detail: {
+                                kind: 'canvas',
+                                id,
+                                title: actionBtn.dataset.canvasTitle || '画布',
+                                projects,
+                                rect: actionBtn.getBoundingClientRect()
+                            }
+                        }));
+                    }
                 } else if (action === 'delete') {
                     state.callbacks.onDelete?.(id, actionBtn.closest('.canvas-sidebar-card'));
                 }
@@ -574,6 +588,11 @@ export function renderCanvasSidebarList(canvases = [], activeCanvasId = null, ca
         const countText = `${Number(canvas.elementCount) || 0} 元素`;
         const subText = [countText, timeText].filter(Boolean).join(' · ');
 
+        const projects = Array.isArray(canvas.projects) ? canvas.projects : [];
+        const projChipsHtml = projects.length
+            ? `<div class="canvas-sidebar-projects">${projects.map(p => `<span class="canvas-sidebar-proj-chip">#${escapeHtml(p)}</span>`).join('')}</div>`
+            : '';
+
         return `
             <div class="canvas-sidebar-card${isActive ? ' is-active' : ''}" data-canvas-id="${id}" role="button" tabindex="0">
                 <div class="canvas-sidebar-thumb-wrap">
@@ -584,8 +603,12 @@ export function renderCanvasSidebarList(canvases = [], activeCanvasId = null, ca
                     <div class="canvas-sidebar-meta">
                         <div class="canvas-sidebar-title" title="${name}">${name}</div>
                         <div class="canvas-sidebar-sub">${escapeHtml(subText)}</div>
+                        ${projChipsHtml}
                     </div>
                     <div class="canvas-sidebar-actions">
+                        <button type="button" class="canvas-card-action-btn" data-canvas-action="projects" data-canvas-id="${id}" data-canvas-title="${name}" data-canvas-projects="${escapeHtml(JSON.stringify(projects))}" title="设置归属项目" aria-label="设置归属项目">
+                            <span style="font-size:12px;font-weight:700;line-height:1;" aria-hidden="true">#</span>
+                        </button>
                         <button type="button" class="canvas-card-action-btn" data-canvas-action="pin" data-canvas-id="${id}" data-pinned="${isPinned ? 'true' : 'false'}" title="${isPinned ? '取消置顶' : '置顶'}" aria-label="${isPinned ? '取消置顶' : '置顶'}">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="${isPinned ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                 <path d="M12 17v5"></path>

@@ -98,6 +98,27 @@ async function run() {
         });
         assert.strictEqual(archNote.status, 200);
 
+        // Seed a Canvas and Thought under the same #apollo project to verify cross-domain aggregation
+        const apolloCanvas = await api('/api/canvases', {
+            method: 'POST',
+            headers: ownerHeaders,
+            body: JSON.stringify({ name: 'Apollo 架构图', template: 'flowchart', projects: ['apollo'] })
+        });
+        assert.strictEqual(apolloCanvas.status, 201);
+        const apolloThought = await api('/api/thoughts', {
+            method: 'POST',
+            headers: ownerHeaders,
+            body: JSON.stringify({ text: 'Apollo 触控笔验收记录' })
+        });
+        assert.strictEqual(apolloThought.status, 200);
+        const apolloThoughtId = apolloThought.body.thought?.id || apolloThought.body.id;
+        const thoughtMetaRes = await api(`/api/thoughts/${apolloThoughtId}/meta`, {
+            method: 'PATCH',
+            headers: ownerHeaders,
+            body: JSON.stringify({ projects: ['apollo'] })
+        });
+        assert.strictEqual(thoughtMetaRes.status, 200);
+
         // 2. Direct agent edits `## 存储定论` (creates active AI ledger entry for visual decoration!)
         const directEdit = await api(`/api/notes/${noteId}`, {
             method: 'PATCH',
@@ -134,6 +155,9 @@ async function run() {
                         noteId,
                         baseVersion: 2,
                         summary: '补充变更账本安全撤回说明',
+                        citations: [
+                            { type: 'thought', id: apolloThoughtId, label: 'Apollo 触控笔验收记录' }
+                        ],
                         edits: [{
                             action: 'replace_section',
                             section: '共维策略',
@@ -248,10 +272,12 @@ async function run() {
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => document.getElementById('coauthor-doc-menu')?.hidden === true, { timeout: 3000 });
 
-        // Open Proposal Drawer via topbar pill & accept the pending proposal (section-scoped -> gets heading chip!)
+        // Open Proposal Drawer via topbar pill & verify citation chip + edit-before-accept button
         await page.click('#coauthor-proposals-btn');
         await page.waitForSelector('#coauthor-proposal-drawer:not([hidden])', { timeout: 5000 });
         await page.waitForSelector('#coauthor-drawer-body [data-accept-proposal]', { timeout: 5000 });
+        await page.waitForSelector('#coauthor-drawer-body .coauthor-citation-chip', { timeout: 5000 });
+        await page.waitForSelector('#coauthor-drawer-body [data-edit-proposal]', { timeout: 5000 });
 
         if (SCREENSHOT_DIR) {
             await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'stage2_proposal_drawer.png') });
@@ -295,6 +321,16 @@ async function run() {
             const text = document.querySelector('.tiptap')?.textContent || '';
             return !text.includes('所有落盘改动均记入旁路变更账本');
         }, { timeout: 8000 });
+
+        // Test cross-domain #apollo project filter shows Canvas & Thought right under #directory-tree
+        await page.click('#directory-org-filters [data-org-project="apollo"]');
+        await page.waitForSelector('#coauthor-project-cross-items:not([hidden])', { timeout: 5000 });
+        const crossText = await page.$eval('#coauthor-project-cross-items', el => el.textContent || '');
+        assert.ok(crossText.includes('Apollo 架构图') && crossText.includes('Apollo 触控笔验收记录'),
+            `Cross-domain #project panel must list Canvas & Thought (got: ${crossText})`);
+        if (SCREENSHOT_DIR) {
+            await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'stage2_cross_project.png') });
+        }
 
         // Test left-sidebar organization filters: 收件箱 & 归档
         await page.click('#directory-org-filters [data-org-filter="inbox"]');

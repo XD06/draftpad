@@ -52,11 +52,17 @@ function normalizeCitations(citations) {
     const out = [];
     for (const item of citations.slice(0, 20)) {
         if (!item || typeof item !== 'object') continue;
-        const type = String(item.type || '').trim().slice(0, 32);
+        const type = String(item.type || item.kind || '').trim().toLowerCase().slice(0, 32);
         const id = String(item.id || '').trim().slice(0, 120);
         if (!type || !id) continue;
-        const label = typeof item.label === 'string' ? item.label.trim().slice(0, 120) : undefined;
-        out.push(label ? { type, id, label } : { type, id });
+        const entry = { type, id };
+        if (typeof item.label === 'string' && item.label.trim()) {
+            entry.label = item.label.trim().slice(0, 120);
+        }
+        if (typeof item.excerpt === 'string' && item.excerpt.trim()) {
+            entry.excerpt = item.excerpt.trim().slice(0, 140);
+        }
+        out.push(entry);
     }
     return out;
 }
@@ -203,6 +209,22 @@ async function saveNewProposal(storage, proposal) {
     });
 }
 
+function resolveEffectiveProposalEdits(proposalEdits, { editedEdits = null, editedText = undefined } = {}) {
+    if (Array.isArray(editedEdits) && editedEdits.length > 0) {
+        return { edits: editedEdits, editedByOwner: true };
+    }
+    if (typeof editedText === 'string' && Array.isArray(proposalEdits) && proposalEdits.length === 1) {
+        const op = { ...proposalEdits[0] };
+        if (op.action === 'replace' || op.action === 'replace_first') {
+            op.replacement = editedText;
+        } else {
+            op.text = editedText;
+        }
+        return { edits: [op], editedByOwner: true };
+    }
+    return { edits: proposalEdits, editedByOwner: false };
+}
+
 // Atomically accept a pending proposal:
 // Acquires withNotepadWriteLock -> withProposalWriteLock (strictly acyclic).
 async function acceptProposal({
@@ -210,7 +232,9 @@ async function acceptProposal({
     findNotepadById,
     proposalId,
     actor,
-    recordNoteEdit
+    recordNoteEdit,
+    editedEdits = null,
+    editedText = undefined
 }) {
     const existing = await storage.readProposal(proposalId);
     if (!existing) {
@@ -279,7 +303,9 @@ async function acceptProposal({
                 }
             }
 
-            const batch = applyNoteEdits(currentContent, proposal.edits);
+            const resolved = resolveEffectiveProposalEdits(proposal.edits, { editedEdits, editedText });
+            const effectiveEdits = resolved.edits;
+            const batch = applyNoteEdits(currentContent, effectiveEdits);
             if (!batch.ok) {
                 proposal.status = 'stale';
                 proposal.resolvedAt = Date.now();
@@ -303,14 +329,17 @@ async function acceptProposal({
             const editStats = typeof recordNoteEdit === 'function' ? recordNoteEdit(notepad) : {};
             await storage.saveNotepadsMeta(data);
 
+            const ledgerSummary = resolved.editedByOwner
+                ? `${proposal.summary}（主人微调后接受）`
+                : proposal.summary;
             const ledgerEntry = createLedgerEntry({
                 beforeContent: currentContent,
                 afterContent: batch.content,
-                edits: proposal.edits,
+                edits: effectiveEdits,
                 baseVersion: currentVersion,
                 version: notepad.version,
                 actor: { id: proposal.actor, label: proposal.actorLabel },
-                summary: proposal.summary,
+                summary: ledgerSummary,
                 proposalId: proposal.id
             });
             await appendNotepadLedgerEntry(storage, notepad.id, ledgerEntry);
@@ -319,6 +348,10 @@ async function acceptProposal({
             proposal.resolvedAt = Date.now();
             proposal.resolvedBy = String(actor?.id || 'human');
             proposal.appliedVersion = notepad.version;
+            if (resolved.editedByOwner) {
+                proposal.editedByOwner = true;
+                proposal.appliedEdits = effectiveEdits;
+            }
             await storage.writeProposal(proposal);
 
             return {

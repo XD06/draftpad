@@ -349,6 +349,52 @@
     border-radius: 4px;
 }
 
+.coauthor-citations-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+.coauthor-citation-chip {
+    border: 1px solid color-mix(in srgb, var(--border-color) 85%, transparent);
+    background: var(--surface-subtle);
+    color: var(--text-color);
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-size: 11px;
+    line-height: 1.45;
+    cursor: pointer;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: background 120ms ease, border-color 120ms ease;
+}
+.coauthor-citation-chip:hover {
+    background: var(--accent-wash);
+    border-color: color-mix(in srgb, var(--primary-color) 35%, transparent);
+    color: var(--primary-color);
+}
+.coauthor-prop-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.coauthor-prop-textarea {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+    min-height: 76px;
+    border: 1px solid color-mix(in srgb, var(--primary-color) 42%, var(--border-color));
+    background: var(--surface-subtle);
+    color: var(--text-color);
+    border-radius: 7px;
+    padding: 7px 9px;
+    font-family: var(--font-code, monospace);
+    font-size: 12px;
+    line-height: 1.5;
+    outline: none;
+}
+
 .coauthor-toggle-row {
     display: flex;
     align-items: center;
@@ -905,6 +951,87 @@ html[data-ai-mark-style="heading-chip"] .dumbpad-prov-span.is-human.is-xray {
     font-size: 11px;
     line-height: 1.65;
     color: var(--muted-text);
+}
+
+/* --- Cross-Domain #Project Aggregation Section inside Sidebar --- */
+#directory-tree:has(+ #coauthor-project-cross-items:not([hidden])) {
+    flex: 0 1 auto;
+}
+.coauthor-project-cross {
+    padding: 4px 8px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1 1 auto;
+    overflow-y: auto;
+}
+.coauthor-project-cross[hidden],
+#directory-tree:not(.active) + #coauthor-project-cross-items {
+    display: none !important;
+}
+.coauthor-cross-group {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+.coauthor-cross-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 6px 2px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted-text);
+}
+.coauthor-cross-item {
+    border: none;
+    background: color-mix(in srgb, var(--header-bg) 72%, transparent);
+    color: var(--text-color);
+    border-radius: 8px;
+    padding: 7px 9px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+    width: 100%;
+    transition: background 120ms ease;
+}
+.coauthor-cross-item:hover {
+    background: var(--button-hover);
+}
+.coauthor-cross-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.canvas-sidebar-projects {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+    margin-top: 3px;
+}
+.canvas-sidebar-proj-chip,
+.thought-project-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    line-height: 17px;
+    background: var(--accent-wash);
+    color: var(--primary-color);
+    font-weight: 500;
+}
+.thought-projects-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 4px 0 2px;
 }
 @media (max-width: 767px) {
     .coauthor-mobile-pill:not([hidden]) {

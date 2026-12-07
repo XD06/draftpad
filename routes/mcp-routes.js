@@ -369,6 +369,7 @@ function registerMcpRoutes(app, context) {
                             id: r.id,
                             title: r.title || r.name || '',
                             snippet: r.snippet || '',
+                            ...(r.sectionSlug ? { sectionSlug: r.sectionSlug, section: r.section || null } : {}),
                             docType: meta?.type || null,
                             projects: Array.isArray(meta?.projects) ? meta.projects : [],
                             status: meta?.status || 'active',

@@ -1,5 +1,7 @@
 const { createAnalysisSourceSignature } = require('../thought-ai-source');
 const { createSourceRef, assertValidSourceRef } = require('./agent-contracts');
+const { buildOutline } = require('../note-edits');
+const { locateKeypoint } = require('../keypoints');
 
 const MAX_RECALL_CANDIDATES = 8;
 const MAX_RELATION_ROWS_TO_INSPECT = 24;
@@ -388,7 +390,7 @@ function createAgentContextService(options = {}) {
         const rawStart = Math.max(0, Math.floor(finiteNumber(result?.snippetStart, 0)));
         const excerpt = clipText(result?.snippet || result?.name || notepad?.name || '', Math.min(maxExcerptChars, MAX_CANDIDATE_SNIPPET_CHARS));
         const sourceRef = makeNotepadSourceRef(notepad, excerpt, rawStart);
-        return {
+        const overview = {
             kind: 'notepad',
             id: sourceRef.id,
             title: sourceRef.label,
@@ -399,6 +401,8 @@ function createAgentContextService(options = {}) {
             matchType: clipText(normalizeWhitespace(result?.matchType), 32),
             sourceRef
         };
+        if (result?.sectionSlug) overview.sectionSlug = clipText(normalizeWhitespace(result.sectionSlug), 80);
+        return overview;
     }
 
     async function snapshotThought({ actor, thoughtId } = {}) {
@@ -564,15 +568,52 @@ function createAgentContextService(options = {}) {
         const { start, excerpt } = excerptAt(content, allowedRef.location?.start, length);
         const sourceRef = makeNotepadSourceRef(notepad, excerpt, start);
         appendAllowedSourceRefs(run, [sourceRef]);
-        return {
+
+        // Resolve enclosing section slug for the excerpt start offset (fence-aware)
+        let sectionSlug = null;
+        if (content) {
+            const lineIdx = content.slice(0, start).split('\n').length - 1;
+            const outline = buildOutline(content);
+            for (let i = outline.length - 1; i >= 0; i -= 1) {
+                if (outline[i].line <= lineIdx) {
+                    sectionSlug = outline[i].id;
+                    break;
+                }
+            }
+        }
+
+        // Surface up to 3 compact user-marked sidecar keypoints (zero budget bloat)
+        let keypoints = [];
+        if (typeof storage.readKeypoints === 'function') {
+            try {
+                const kpData = await storage.readKeypoints(notepad.id);
+                const list = asArray(kpData?.keypoints).slice(0, 3);
+                keypoints = list.map(kp => {
+                    const located = locateKeypoint(content, kp);
+                    return {
+                        label: clipText(normalizeWhitespace(kp.label), 40),
+                        role: clipText(normalizeWhitespace(kp.role || 'keypoint'), 20),
+                        quote: clipText(normalizeWhitespace(located?.currentText || kp.quote || ''), 72),
+                        ...(located?.sectionSlug ? { sectionSlug: clipText(located.sectionSlug, 60) } : {})
+                    };
+                }).filter(item => item.label || item.quote);
+            } catch {
+                keypoints = [];
+            }
+        }
+
+        const payload = {
             kind: 'notepad',
             id: sourceRef.id,
             title: sourceRef.label,
             version: sourceRef.version,
             excerpt,
+            ...(sectionSlug ? { sectionSlug } : {}),
+            ...(keypoints.length ? { keypoints } : {}),
             sourceRef,
             sourceRefs: [sourceRef]
         };
+        return payload;
     }
 
     async function getThoughtRelations({ run, id } = {}) {

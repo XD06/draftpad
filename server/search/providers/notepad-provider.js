@@ -13,7 +13,7 @@ const {
     findLineOccurrences,
     sortOccurrences,
     buildSnippet,
-    createSectionMapper,
+    createSectionDetailMapper,
     rankSearchResults
 } = require('../matcher.js');
 
@@ -49,12 +49,16 @@ function createNotepadSearchProvider({ getCorpus, storage = null }) {
                 const title = String(doc.title || '');
                 const content = String(doc.content || '');
                 const titleMatch = keywords.some(keyword => title.toLowerCase().includes(keyword));
-                const sectionFor = createSectionMapper(content);
+                const sectionDetailFor = createSectionDetailMapper(content);
+                const sectionFor = (line) => sectionDetailFor(line)?.text || null;
+                const sectionSlugFor = (line) => sectionDetailFor(line)?.id || null;
                 const found = findLineOccurrences(
                     content.split('\n').map(text => ({ text })),
                     keywords,
-                    { limit: MAX_OCCURRENCES, sectionFor }
+                    { limit: MAX_OCCURRENCES, sectionFor, sectionSlugFor }
                 );
+                const sortedOccurrences = sortOccurrences(found.occurrences);
+                const topOccurrence = sortedOccurrences[0] || null;
                 const { snippet, snippetStart, snippetPrefixLength } = buildSnippet(content, keywords);
 
                 results.push({
@@ -65,12 +69,14 @@ function createNotepadSearchProvider({ getCorpus, storage = null }) {
                     snippet,
                     snippetStart,
                     snippetPrefixLength,
+                    section: topOccurrence?.section || null,
+                    sectionSlug: topOccurrence?.sectionSlug || null,
                     matchType: titleMatch ? 'title' : 'content',
                     matches: [],
                     matchCount: (titleMatch ? 1 : 0) + found.totalMatches,
                     coLineCount: found.coLineCount,
                     occurrencesTruncated: found.truncated,
-                    occurrences: sortOccurrences(found.occurrences),
+                    occurrences: sortedOccurrences,
                     updatedAt: Number(doc.updatedAt || 0)
                 });
             }
