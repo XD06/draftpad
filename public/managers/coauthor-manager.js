@@ -10,6 +10,8 @@ const DISMISSED_MARKS_STORAGE_KEY = 'dumbpad_dismissed_ai_marks_v1';
 const SHOW_HUMAN_MARKS_KEY = 'dumbpad_show_human_marks_v1';
 const MAX_DISMISSED_IDS = 200;
 
+const TAG_ICON_SVG = '<svg width="14" height="14" viewBox="29.51 4.01 990.48 990.48" fill="currentColor" aria-hidden="true"><path d="M842.666667 85.333333A96 96 0 0 1 938.666667 181.333333v233.045334a138.666667 138.666667 0 0 1-40.618667 98.048l-362.666667 362.794666a138.88 138.88 0 0 1-196.138666 0.042667L148.864 685.226667a138.666667 138.666667 0 0 1-0.170667-196.096l362.666667-363.093334a138.666667 138.666667 0 0 1 98.133333-40.661333h233.173334z m0 64h-233.216c-19.797333 0-38.826667 7.893333-52.821334 21.888l-363.178666 363.648a74.666667 74.666667 0 0 0 0.64 105.045334l190.336 190.037333a74.88 74.88 0 0 0 105.685333 0l362.666667-362.794667a74.666667 74.666667 0 0 0 21.888-52.778666V181.333333a32 32 0 0 0-32-32zM725.333333 234.752a64 64 0 1 1 0 128 64 64 0 0 1 0-128z"/></svg>';
+
 const DOC_TYPE_OPTIONS = [
     { value: 'scratch', label: '草稿', hint: '随手草稿：AI 默认仅提交提案，不直接改写正文' },
     { value: 'project', label: '项目', hint: '项目文档：适合持续演进的方案与架构，支持按项目归类' },
@@ -128,6 +130,8 @@ export class CoauthorManager {
         onRenameNotepad = async () => {},
         onDeleteNotepad = async () => {},
         onCopyLink = () => {},
+        getActiveSectionSlug = () => '',
+        onEnsureRightPanelOpen = () => {},
         toaster = window.toaster
     } = {}) {
         this.getCurrentNotepad = getCurrentNotepad;
@@ -145,7 +149,12 @@ export class CoauthorManager {
         this.onRenameNotepad = onRenameNotepad;
         this.onDeleteNotepad = onDeleteNotepad;
         this.onCopyLink = onCopyLink;
+        this.getActiveSectionSlug = getActiveSectionSlug;
+        this.onEnsureRightPanelOpen = onEnsureRightPanelOpen;
         this.toaster = toaster;
+
+        this.articleAiPanel = null;
+        this.articleAiPanelPromise = null;
 
         this.markStyle = readInitialAiMarkStyle();
         document.documentElement.dataset.aiMarkStyle = this.markStyle;
@@ -190,9 +199,11 @@ export class CoauthorManager {
         this.bound = true;
 
         this.rightTabsEl = document.getElementById('coauthor-right-tabs');
+        this.tocStatusBarEl = document.getElementById('article-toc-status-bar');
         this.tocListEl = document.getElementById('article-toc-list');
         this.ledgerPaneEl = document.getElementById('coauthor-ledger-pane');
         this.proposalsPaneEl = document.getElementById('coauthor-proposals-pane');
+        this.aiPaneEl = document.getElementById('coauthor-ai-pane');
         this.proposalTabBadgeEl = document.getElementById('coauthor-tab-proposals-badge');
         this.topbarProposalBtn = document.getElementById('coauthor-proposals-btn');
         this.topbarProposalCountEl = document.getElementById('coauthor-proposals-count');
@@ -226,19 +237,30 @@ export class CoauthorManager {
             this.openDocMenu(activeId, this.topbarDocMenuBtn.getBoundingClientRect(), 'topbar');
         });
 
-        // Left-sidebar org filters (全部 | 收件箱 | 归档 + 可选 #项目 标签)
+        // Left-sidebar org filters (单行清爽：全部 | 收件箱 | 归档 + 右侧紧凑 # 项目 浮层触发)
         this.orgFiltersEl?.addEventListener('click', async (event) => {
-            const projChip = event.target?.closest?.('[data-org-project]');
-            if (projChip) {
-                const project = projChip.dataset.orgProject || '';
-                const isSame = this.orgFilter === 'project' && this.selectedProject === project;
-                await this.setOrgFilter(isSame ? 'all' : 'project', isSame ? '' : project);
+            const clearProjBtn = event.target?.closest?.('[data-org-project-clear]');
+            if (clearProjBtn) {
+                event.stopPropagation();
+                this.closeOrgProjectMenu();
+                await this.setOrgFilter('all', '');
+                return;
+            }
+            const triggerBtn = event.target?.closest?.('[data-org-project-trigger]');
+            if (triggerBtn) {
+                event.stopPropagation();
+                if (this.orgProjectMenuEl && !this.orgProjectMenuEl.hidden) {
+                    this.closeOrgProjectMenu();
+                    return;
+                }
+                this.openOrgProjectMenu(triggerBtn.getBoundingClientRect());
                 return;
             }
             const pill = event.target?.closest?.('[data-org-filter]');
             if (!pill) return;
             const next = pill.dataset.orgFilter;
             if (!next) return;
+            this.closeOrgProjectMenu();
             await this.setOrgFilter(next, '');
         });
 
@@ -364,6 +386,10 @@ export class CoauthorManager {
             if (!quote) return;
             this.openKeypointDialog(quote);
         });
+        window.addEventListener('dumbpad:ask-article-ai', (event) => {
+            const quote = String(event.detail?.quote || '').trim();
+            void this.openArticleAiWithQuote(quote);
+        });
         window.addEventListener('dumbpad:open-doc-menu', (event) => {
             const noteId = event.detail?.noteId;
             if (!noteId) return;
@@ -413,12 +439,18 @@ export class CoauthorManager {
                 && !event.target?.closest?.('[data-thought-project-btn]')) {
                 this.closeProjectPicker();
             }
+            if (this.orgProjectMenuEl && !this.orgProjectMenuEl.hidden
+                && !this.orgProjectMenuEl.contains(event.target)
+                && !event.target?.closest?.('[data-org-project-trigger]')) {
+                this.closeOrgProjectMenu();
+            }
         });
         document.addEventListener('keydown', (event) => {
             if (event.key === 'Escape') {
                 this.closeProvenancePopover();
                 this.closeDocMenu();
                 this.closeProjectPicker();
+                this.closeOrgProjectMenu();
                 this.closeKeypointDialog();
                 this.closeProposalDrawer();
             }
@@ -581,6 +613,28 @@ export class CoauthorManager {
         }
         this.projectPickerEl = projectPicker;
 
+        // Custom Apple-style #Project filter popover anchored to left-sidebar single-row bar
+        let orgProjectMenu = document.getElementById('coauthor-org-project-menu');
+        if (!orgProjectMenu) {
+            orgProjectMenu = document.createElement('div');
+            orgProjectMenu.id = 'coauthor-org-project-menu';
+            orgProjectMenu.className = 'coauthor-org-project-menu';
+            orgProjectMenu.setAttribute('role', 'menu');
+            orgProjectMenu.setAttribute('aria-label', '按项目筛选');
+            orgProjectMenu.hidden = true;
+            orgProjectMenu.addEventListener('click', async (event) => {
+                event.stopPropagation();
+                const item = event.target?.closest?.('[data-org-project]');
+                if (!item) return;
+                const project = item.dataset.orgProject || '';
+                const isSame = this.orgFilter === 'project' && this.selectedProject === project;
+                this.closeOrgProjectMenu();
+                await this.setOrgFilter(isSame ? 'all' : 'project', isSame ? '' : project);
+            });
+            document.body.appendChild(orgProjectMenu);
+        }
+        this.orgProjectMenuEl = orgProjectMenu;
+
         // Cross-domain project items container right under #directory-tree
         const treeEl = document.getElementById('directory-tree');
         let crossEl = document.getElementById('coauthor-project-cross-items');
@@ -610,26 +664,74 @@ export class CoauthorManager {
         this.renderLedgerPane();
     }
 
+    async ensureArticleAiPanel() {
+        if (this.articleAiPanel) return this.articleAiPanel;
+        if (!this.articleAiPanelPromise) {
+            this.articleAiPanelPromise = import('./article-ai-panel.js').then(({ ArticleAiPanel }) => {
+                this.articleAiPanel = new ArticleAiPanel({
+                    paneEl: this.aiPaneEl,
+                    coauthorManager: this,
+                    getCurrentNotepad: () => this.getCurrentNotepad(),
+                    getActiveSectionSlug: () => this.getActiveSectionSlug(),
+                    notify: (msg, type, timeout) => this.notify(msg, type, timeout)
+                });
+                return this.articleAiPanel;
+            }).catch((err) => {
+                this.articleAiPanelPromise = null;
+                throw err;
+            });
+        }
+        return this.articleAiPanelPromise;
+    }
+
+    async openArticleAiWithQuote(quote = '') {
+        this.onEnsureRightPanelOpen();
+        this.setRightTab('ai');
+        try {
+            const panel = await this.ensureArticleAiPanel();
+            await panel.mount();
+            if (quote) {
+                panel.attachSelection(quote);
+            } else {
+                this.aiPaneEl?.querySelector('#coauthor-ai-input')?.focus?.();
+            }
+        } catch (_err) {
+            this.notify('内置 AI 面板加载失败', 'error');
+        }
+    }
+
     setRightTab(tab) {
-        if (!['outline', 'ledger', 'proposals'].includes(tab)) return;
+        if (!['outline', 'ledger', 'proposals', 'ai'].includes(tab)) return;
         this.activeRightTab = tab;
         this.rightTabsEl?.querySelectorAll('[data-coauthor-tab]').forEach(btn => {
             const active = btn.dataset.coauthorTab === tab;
             btn.classList.toggle('is-active', active);
             btn.setAttribute('aria-selected', String(active));
         });
+        if (this.tocStatusBarEl) this.tocStatusBarEl.hidden = tab !== 'outline';
         if (this.tocListEl) this.tocListEl.hidden = tab !== 'outline';
         if (this.ledgerPaneEl) this.ledgerPaneEl.hidden = tab !== 'ledger';
         if (this.proposalsPaneEl) this.proposalsPaneEl.hidden = tab !== 'proposals';
+        if (this.aiPaneEl) this.aiPaneEl.hidden = tab !== 'ai';
+        const sidebarRight = document.getElementById('sidebar-right');
+        if (sidebarRight) sidebarRight.dataset.coauthorTab = tab;
 
         if (tab === 'ledger') this.renderLedgerPane();
         if (tab === 'proposals') this.renderProposalsPane();
+        if (tab === 'ai') {
+            void this.ensureArticleAiPanel().then(panel => panel.mount()).catch(() => {});
+        }
+    }
+
+    onActiveSectionChanged(slug) {
+        this.articleAiPanel?.updateActiveSectionBadge?.(String(slug || ''));
     }
 
     async onNoteOpened(noteId) {
         this.currentNoteId = noteId || null;
         this.closeProvenancePopover();
         this.closeDocMenu();
+        this.articleAiPanel?.onNoteChanged();
         if (!noteId) {
             this.keypoints = [];
             this.ledgerEntries = [];
@@ -674,6 +776,7 @@ export class CoauthorManager {
             this.proposals = Array.isArray(data.proposals) ? data.proposals : [];
             this.updateProposalBadges();
             this.renderProposalsPane();
+            if (this.activeRightTab === 'ai') this.articleAiPanel?.render();
             if (this.drawerOpen) this.renderProposalDrawer();
         } catch (_err) {
             // Non-blocking
@@ -764,10 +867,8 @@ export class CoauthorManager {
         }
     }
 
-    renderOrgFilters(notepads = this.getAllNotepads()) {
-        if (!this.orgFiltersEl) return;
+    collectOrgProjectCounts(notepads = this.getAllNotepads()) {
         const list = Array.isArray(notepads) ? notepads : [];
-        const inboxCount = list.filter(n => (n?.status || 'active') === 'inbox').length;
         const projectCounts = new Map();
         for (const np of list) {
             for (const p of Array.isArray(np?.projects) ? np.projects : []) {
@@ -779,24 +880,69 @@ export class CoauthorManager {
             const existing = projectCounts.get(bucket.name) || 0;
             projectCounts.set(bucket.name, Math.max(existing, Number(bucket.total) || existing));
         }
+        return projectCounts;
+    }
+
+    openOrgProjectMenu(rect) {
+        if (!this.orgProjectMenuEl) return;
+        this.closeDocMenu();
+        this.closeProjectPicker();
+        const projectCounts = this.collectOrgProjectCounts();
         const projects = Array.from(projectCounts.keys()).sort((a, b) => a.localeCompare(b));
-        const projectRowHtml = projects.length
-            ? `<div class="org-project-chips-row" role="group" aria-label="按项目筛选">
-                ${projects.map(p => {
-                    const active = this.orgFilter === 'project' && this.selectedProject === p;
-                    const cnt = projectCounts.get(p) || 0;
-                    return `<button type="button" class="org-project-chip ${active ? 'is-active' : ''}" data-org-project="${escapeHtml(p)}" title="查看 #${escapeHtml(p)} 下的文章、画布与碎碎念">#${escapeHtml(p)}${cnt > 1 ? ` ${cnt}` : ''}</button>`;
-                }).join('')}
-               </div>`
-            : '';
+        if (!projects.length) return;
+        this.orgProjectMenuEl.innerHTML = `
+            <div class="org-proj-menu-head">按项目筛选（含文章 · 画布 · 碎碎念）</div>
+            ${projects.map(p => {
+                const active = this.orgFilter === 'project' && this.selectedProject === p;
+                const cnt = projectCounts.get(p) || 0;
+                return `<button type="button" class="org-proj-menu-item ${active ? 'is-active' : ''}" role="menuitemradio" aria-checked="${active}" data-org-project="${escapeHtml(p)}">
+                    <span class="org-proj-menu-name">${TAG_ICON_SVG}<span>${escapeHtml(p)}</span></span>
+                    <span class="org-proj-menu-count">${cnt}</span>
+                </button>`;
+            }).join('')}
+        `;
+        this.orgProjectMenuEl.hidden = false;
+        const menuW = this.orgProjectMenuEl.offsetWidth || 210;
+        const left = Math.max(10, Math.min((window.innerWidth || 1280) - menuW - 10, (rect?.right || 220) - menuW));
+        const top = (rect?.bottom || 84) + 6;
+        this.orgProjectMenuEl.style.left = `${Math.round(left)}px`;
+        this.orgProjectMenuEl.style.top = `${Math.round(top)}px`;
+    }
+
+    closeOrgProjectMenu() {
+        if (this.orgProjectMenuEl) this.orgProjectMenuEl.hidden = true;
+    }
+
+    renderOrgFilters(notepads = this.getAllNotepads()) {
+        if (!this.orgFiltersEl) return;
+        const list = Array.isArray(notepads) ? notepads : [];
+        const inboxCount = list.filter(n => (n?.status || 'active') === 'inbox').length;
+        const projectCounts = this.collectOrgProjectCounts(list);
+        const projects = Array.from(projectCounts.keys()).sort((a, b) => a.localeCompare(b));
+        const hasActiveProj = this.orgFilter === 'project' && Boolean(this.selectedProject);
+
+        let projectBtnHtml = '';
+        if (projects.length) {
+            if (hasActiveProj) {
+                projectBtnHtml = `
+                    <span class="org-proj-active-group">
+                        <button type="button" class="org-project-trigger is-active" data-org-project-trigger title="切换筛选项目">${TAG_ICON_SVG}<span>${escapeHtml(this.selectedProject)}</span></button>
+                        <button type="button" class="org-project-clear" data-org-project-clear aria-label="清除项目筛选" title="清除项目筛选">×</button>
+                    </span>`;
+            } else {
+                projectBtnHtml = `<button type="button" class="org-project-trigger is-icon-only" data-org-project-trigger aria-haspopup="menu" aria-label="按项目筛选（${projects.length} 个项目）" title="按项目筛选（${projects.length} 个项目）">${TAG_ICON_SVG}</button>`;
+            }
+        }
 
         this.orgFiltersEl.innerHTML = `
             <div class="org-filter-tabs-row">
-                <button type="button" class="org-filter-pill ${this.orgFilter === 'all' ? 'is-active' : ''}" data-org-filter="all" title="查看所有活跃文章">全部</button>
-                <button type="button" class="org-filter-pill ${this.orgFilter === 'inbox' ? 'is-active' : ''}" data-org-filter="inbox" title="刚记录、尚未整理归类的收件箱文章">收件箱${inboxCount ? ` ${inboxCount}` : ''}</button>
-                <button type="button" class="org-filter-pill ${this.orgFilter === 'archived' ? 'is-active' : ''}" data-org-filter="archived" title="已完结收起的归档文章（默认不在全部列表中显示）">归档</button>
+                <div class="org-filter-primary-group">
+                    <button type="button" class="org-filter-pill ${this.orgFilter === 'all' ? 'is-active' : ''}" data-org-filter="all" title="查看所有活跃文章">全部</button>
+                    <button type="button" class="org-filter-pill ${this.orgFilter === 'inbox' ? 'is-active' : ''}" data-org-filter="inbox" title="刚记录、尚未整理归类的收件箱文章">收件箱${inboxCount ? ` ${inboxCount}` : ''}</button>
+                    <button type="button" class="org-filter-pill ${this.orgFilter === 'archived' ? 'is-active' : ''}" data-org-filter="archived" title="已完结收起的归档文章">归档</button>
+                </div>
+                ${projectBtnHtml}
             </div>
-            ${projectRowHtml}
         `;
     }
 
@@ -1337,7 +1483,7 @@ export class CoauthorManager {
         }
     }
 
-    renderProposalCardHtml(prop, { showNoteJump = false } = {}) {
+    renderProposalCardHtml(prop, { showNoteJump = false, compact = false } = {}) {
         const hunk = prop?.previewDiff?.hunks?.[0] || null;
         const removedText = hunk?.removed?.length ? hunk.removed.join('\n') : '';
         const addedText = hunk?.added?.length ? hunk.added.join('\n') : '';
@@ -1373,19 +1519,26 @@ export class CoauthorManager {
                </div>`
             : '';
 
-        return `
-            <div class="coauthor-card">
-                <div class="coauthor-card-head">
+        const headHtml = compact
+            ? `<div class="coauthor-card-head is-compact">
+                    <span class="coauthor-tag is-accent">待确认 · v${prop.baseVersion || 1}</span>
+                    <button type="button" class="coauthor-link-btn" data-open-proposal-drawer title="在宽屏抽屉中完整对比">宽屏对比 ↗</button>
+               </div>`
+            : `<div class="coauthor-card-head">
                     <span class="coauthor-tag is-accent">${propIconHtml}<span>${escapeHtml(prop.actorLabel || prop.actor || 'Agent')}</span></span>
-                    <span style="color:var(--muted-text);">基于 v${prop.baseVersion || 1} · ${formatRelativeTime(prop.createdAt)}</span>
-                </div>
+                    <span style="color:var(--muted-text);white-space:nowrap;">v${prop.baseVersion || 1} · ${formatRelativeTime(prop.createdAt)}</span>
+               </div>`;
+
+        return `
+            <div class="coauthor-card ${compact ? 'is-compact-card' : ''}">
+                ${headHtml}
                 <div class="coauthor-card-title">${escapeHtml(prop.summary || '修改提案')}</div>
                 ${showNoteJump ? `<div class="coauthor-card-sub">文档：<strong>${escapeHtml(prop.targetTitle || prop.targetId)}</strong></div>` : ''}
                 ${citationsHtml}
                 ${isEditing ? editorHtml : diffHtml}
-                ${isEditing ? '' : `<div class="coauthor-card-actions">
-                    <button type="button" class="coauthor-btn is-primary" data-accept-proposal="${escapeHtml(prop.id)}">✓ 接受并写入</button>
-                    ${editableText !== null ? `<button type="button" class="coauthor-btn" data-edit-proposal="${escapeHtml(prop.id)}">✎ 修改后接受</button>` : ''}
+                ${isEditing ? '' : `<div class="coauthor-card-actions ${compact ? 'is-compact-actions' : ''}">
+                    <button type="button" class="coauthor-btn is-primary" data-accept-proposal="${escapeHtml(prop.id)}">${compact ? '✓ 接受' : '✓ 接受并写入'}</button>
+                    ${editableText !== null ? `<button type="button" class="coauthor-btn" data-edit-proposal="${escapeHtml(prop.id)}">${compact ? '✎ 微调' : '✎ 修改后接受'}</button>` : ''}
                     <button type="button" class="coauthor-btn is-danger" data-reject-proposal="${escapeHtml(prop.id)}">✕ 拒绝</button>
                     ${showNoteJump ? `<button type="button" class="coauthor-btn" data-jump-proposal-note="${escapeHtml(prop.targetId)}">打开原文</button>` : ''}
                 </div>`}
@@ -1470,8 +1623,8 @@ export class CoauthorManager {
         this.focusedLedgerId = entryId;
         this.syncEditorDecorations();
         const editor = this.getEditor();
-        const target = entry.reverseEdit?.target || '';
-        const jumped = target && editor?.jumpToCoauthorRange?.(target);
+        const firstTarget = (Array.isArray(entry.reverseEdits) && entry.reverseEdits[0]?.target) || entry.reverseEdit?.target || '';
+        const jumped = firstTarget && editor?.jumpToCoauthorRange?.(firstTarget);
         if (!jumped && entry.sectionSlug) {
             this.onJumpToHeading(entry.sectionSlug);
         }

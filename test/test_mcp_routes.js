@@ -89,7 +89,8 @@ async function run() {
             'read_full_content',
             'capture_content',
             'update_metadata_and_keypoints',
-            'edit_article_content'
+            'edit_article_content',
+            'get_edit_history'
         ]);
 
         // Seed a flowchart canvas via REST so MCP can inspect canvas topology
@@ -308,6 +309,15 @@ async function run() {
         const bridgeFrame = JSON.parse(bridgeOutput);
         assert.strictEqual(bridgeFrame.id, 99);
         assert.strictEqual(bridgeFrame.result.serverInfo.name, 'dumbpad-mcp');
+
+        const editHistory = parseToolPayload(await rpc('tools/call', {
+            name: 'get_edit_history',
+            arguments: { noteId, limit: 10 }
+        }, 16));
+        assert.strictEqual(editHistory.isError, false);
+        assert.strictEqual(editHistory.data.noteId, noteId);
+        assert.ok(Array.isArray(editHistory.data.entries), 'get_edit_history must return entries array');
+        assert.ok(Array.isArray(editHistory.data.rejectedProposals), 'get_edit_history must return rejectedProposals array');
 
         console.log('test_mcp_routes: PASS');
     } finally {

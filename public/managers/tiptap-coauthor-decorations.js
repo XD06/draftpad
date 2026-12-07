@@ -1,7 +1,7 @@
 /**
  * Tiptap 旁路共维视觉装饰扩展（纯 ProseMirror Decoration，绝不修改 Markdown 文档、不进撤销栈、不触发保存）。
- * 支持两种用户可选的 AI/用户修改标记样式（underline 细虚线+✦ / heading-chip 标题微胶囊）与侧车关键点定位底纹，
- * 并通过轻量自定义事件将点击与悬停透视回传给 coauthor-manager.js。
+ * 支持批量（batch）与多段/富文本 Markdown 修改的精准全文定位（剥离 Markdown 标记对齐 ProseMirror 纯文本），
+ * 覆盖所有改动小节的标题微胶囊、悬停透视高亮、细虚线+✦标记与侧车关键点底纹。
  */
 import { Extension, PM } from './tiptap-runtime.js';
 import { createAiBrandIconElement } from './ai-brand-icons.js';
@@ -11,7 +11,8 @@ const { Decoration, DecorationSet } = PM.view;
 
 export const coauthorDecoPluginKey = new PluginKey('dumbpadCoauthorDecorations');
 
-const MAX_MATCHES_PER_DOC = 60;
+const MAX_MATCHES_PER_DOC = 200;
+const MAX_RANGES_PER_OP = 28;
 
 function formatRelativeChinese(ts) {
     const ms = Number(ts) || 0;
@@ -23,14 +24,57 @@ function formatRelativeChinese(ts) {
     return `${Math.floor(diffSec / 86400)} 天前`;
 }
 
-// Build a flat text projection of non-code textblocks with exact PM positions so
-// multi-mark paragraphs match target snippets accurately without touching code blocks.
-function collectTextSegments(doc) {
+// Strip Markdown syntax from a single source line so it aligns 1-to-1 with ProseMirror rendered plain text.
+export function markdownLineToPlainText(rawLine = '') {
+    let text = String(rawLine || '').trim();
+    if (!text) return '';
+    // Skip fenced code delimiters and horizontal rules / table dividers
+    if (/^```/.test(text) || /^[-*_]{3,}$/.test(text) || /^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(text)) {
+        return '';
+    }
+    // Strip leading blockquote / heading / list / task markers (possibly nested)
+    let prev;
+    do {
+        prev = text;
+        text = text
+            .replace(/^>\s*/, '')
+            .replace(/^#{1,6}\s+/, '')
+            .replace(/^[-*+]\s+/, '')
+            .replace(/^\d+[.)]\s+/, '')
+            .replace(/^\[[ xX/\-]\]\s+/, '');
+    } while (text !== prev);
+
+    // Strip inline Markdown formatting while preserving visible text
+    text = text
+        .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/`([^`]+)`/g, '$1')
+        .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+        .replace(/__([^_\n]+)__/g, '$1')
+        .replace(/~~([^~\n]+)~~/g, '$1')
+        .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1$2')
+        .replace(/<\/?(?:mark|u|span|strong|em|b|i|s|del|sup|sub|code)(?:\s[^>]*)?>/gi, '')
+        .replace(/\\([\\`*_{}[\]()#+\-.!>~|])/g, '$1')
+        .trim();
+
+    return text;
+}
+
+// Build a flat text projection of non-code textblocks with exact PM positions AND heading anchors.
+function collectTextSegments(doc, headingIds = []) {
     const segments = [];
+    const headings = [];
     let fullText = '';
+    let headingIdx = 0;
+
     doc.descendants((node, pos) => {
         if (node.type.spec.code || node.type.name === 'codeBlock') {
             return false;
+        }
+        if (node.type.name === 'heading') {
+            const slug = headingIds[headingIdx] || '';
+            headingIdx += 1;
+            headings.push({ pos, endPos: pos + node.nodeSize - 1, slug, text: node.textContent || '' });
         }
         if (node.isText && node.text) {
             const start = fullText.length;
@@ -43,7 +87,21 @@ function collectTextSegments(doc) {
         }
         return true;
     });
-    return { fullText, segments };
+
+    return { fullText, segments, headings };
+}
+
+function findEnclosingHeadingSlug(headings, pmPos) {
+    if (!Array.isArray(headings) || headings.length === 0) return '';
+    let activeSlug = '';
+    for (const h of headings) {
+        if (h.pos <= pmPos) {
+            if (h.slug) activeSlug = h.slug;
+        } else {
+            break;
+        }
+    }
+    return activeSlug;
 }
 
 function mapTextOffsetToPmPos(segments, offset, isEnd = false) {
@@ -59,27 +117,82 @@ function mapTextOffsetToPmPos(segments, offset, isEnd = false) {
     return null;
 }
 
-function findSnippetPmRange(index, rawSnippet) {
-    const snippet = String(rawSnippet || '').trim();
-    if (!snippet || snippet.length < 2) return null;
-
-    // Try exact match first, then first non-empty line if snippet spans markdown headings/newlines
-    const candidates = [snippet];
-    if (snippet.includes('\n')) {
-        const lines = snippet.split('\n').map(l => l.trim()).filter(l => l.length >= 4 && !l.startsWith('#'));
-        if (lines.length > 0) candidates.push(lines[0]);
+function matchSingleNeedle(index, needle, minOffset = 0) {
+    if (!needle || needle.length < 2) return null;
+    let idx = index.fullText.indexOf(needle, minOffset);
+    if (idx === -1 && minOffset > 0) {
+        idx = index.fullText.indexOf(needle);
     }
-
-    for (const needle of candidates) {
-        const idx = index.fullText.indexOf(needle);
-        if (idx === -1) continue;
-        const from = mapTextOffsetToPmPos(index.segments, idx, false);
-        const to = mapTextOffsetToPmPos(index.segments, idx + needle.length, true);
-        if (from !== null && to !== null && to > from) {
-            return { from, to };
-        }
+    if (idx === -1) return null;
+    const from = mapTextOffsetToPmPos(index.segments, idx, false);
+    const to = mapTextOffsetToPmPos(index.segments, idx + needle.length, true);
+    if (from !== null && to !== null && to > from) {
+        return { from, to, nextOffset: idx + needle.length };
     }
     return null;
+}
+
+// Match EVERY changed line/paragraph in a (possibly multi-paragraph Markdown) snippet!
+function findAllSnippetPmRanges(index, rawSnippet, { maxRanges = MAX_RANGES_PER_OP } = {}) {
+    const snippet = String(rawSnippet || '').trim();
+    if (!snippet || snippet.length < 2) return [];
+
+    // Fast path: single-line exact match
+    if (!snippet.includes('\n')) {
+        const direct = matchSingleNeedle(index, snippet) || matchSingleNeedle(index, markdownLineToPlainText(snippet));
+        return direct ? [{ from: direct.from, to: direct.to }] : [];
+    }
+
+    // Multi-line / rich-Markdown path: match every meaningful content line sequentially
+    const lines = snippet.split('\n');
+    const ranges = [];
+    let searchCursor = 0;
+    let inFence = false;
+
+    for (const rawLine of lines) {
+        if (ranges.length >= maxRanges) break;
+        const trimmed = rawLine.trim();
+        if (/^```/.test(trimmed)) {
+            inFence = !inFence;
+            continue;
+        }
+        if (inFence || !trimmed || /^#{1,6}\s+/.test(trimmed)) continue;
+
+        const plain = markdownLineToPlainText(trimmed);
+        if (!plain || plain.length < 3) continue;
+
+        let hit = matchSingleNeedle(index, plain, searchCursor);
+        // Fallback for table rows or partially altered lines: try longest clean phrase
+        if (!hit && plain.includes('|')) {
+            const cells = plain.split('|').map(c => c.trim()).filter(c => c.length >= 4);
+            if (cells.length) {
+                hit = matchSingleNeedle(index, cells[0], searchCursor);
+            }
+        }
+        if (!hit && plain.length > 24) {
+            // Try a clean inner slice (e.g. if leading/trailing punctuation differed after roundtrip)
+            const headSlice = plain.slice(0, Math.min(36, plain.length)).trim();
+            const tailSlice = plain.slice(Math.max(0, plain.length - 36)).trim();
+            const headHit = matchSingleNeedle(index, headSlice, searchCursor);
+            const tailHit = headHit ? matchSingleNeedle(index, tailSlice, headHit.nextOffset - headSlice.length) : null;
+            if (headHit && tailHit && tailHit.to >= headHit.from && (tailHit.to - headHit.from) <= plain.length + 32) {
+                hit = { from: headHit.from, to: tailHit.to, nextOffset: tailHit.nextOffset };
+            } else if (headHit) {
+                hit = headHit;
+            }
+        }
+        if (hit) {
+            ranges.push({ from: hit.from, to: hit.to });
+            searchCursor = hit.nextOffset;
+        }
+    }
+
+    return ranges;
+}
+
+function findSnippetPmRange(index, rawSnippet) {
+    const list = findAllSnippetPmRanges(index, rawSnippet, { maxRanges: 1 });
+    return list[0] || null;
 }
 
 function buildCoauthorDecorationSet(doc, cfg) {
@@ -91,12 +204,13 @@ function buildCoauthorDecorationSet(doc, cfg) {
     const xraySectionSlug = cfg.xraySectionSlug || '';
     const ledgerEntries = Array.isArray(cfg.ledgerEntries) ? cfg.ledgerEntries : [];
     const keypoints = Array.isArray(cfg.keypoints) ? cfg.keypoints : [];
+    const headingSlugs = Array.isArray(cfg.headingIds) ? cfg.headingIds : [];
 
     if (style === 'off' && !focusedLedgerId && keypoints.length === 0) {
         return DecorationSet.empty;
     }
 
-    const index = collectTextSegments(doc);
+    const index = collectTextSegments(doc, headingSlugs);
     const decorations = [];
     let count = 0;
 
@@ -115,6 +229,7 @@ function buildCoauthorDecorationSet(doc, cfg) {
     }
 
     // 2. Provenance spans from active (un-reverted, un-dismissed) ledger entries
+    //    Supports BOTH single edits and multi-section `batch` edits (`entry.reverseEdits[]`)!
     const headingChipBySlug = new Map();
     for (const entry of ledgerEntries) {
         if (count >= MAX_MATCHES_PER_DOC) break;
@@ -128,47 +243,69 @@ function buildCoauthorDecorationSet(doc, cfg) {
             if (!isAi && !showHuman) continue;
         }
 
-        const slug = String(entry.sectionSlug || '').trim();
-        if (style === 'heading-chip' && slug && !headingChipBySlug.has(slug)) {
-            headingChipBySlug.set(slug, { entry, isAi });
+        const registerChipSlug = (slug) => {
+            const clean = String(slug || '').trim();
+            if (style === 'heading-chip' && clean && !headingChipBySlug.has(clean)) {
+                headingChipBySlug.set(clean, { entry, isAi });
+            }
+        };
+
+        if (Array.isArray(entry.sectionSlugs)) {
+            entry.sectionSlugs.forEach(registerChipSlug);
         }
+        registerChipSlug(entry.sectionSlug);
 
-        const targetSnippet = entry.reverseEdit?.target || '';
-        const range = findSnippetPmRange(index, targetSnippet);
-        if (!range) continue;
+        const ops = Array.isArray(entry.reverseEdits) && entry.reverseEdits.length > 0
+            ? entry.reverseEdits
+            : (entry.reverseEdit ? [entry.reverseEdit] : []);
 
-        const classes = ['dumbpad-prov-span', isAi ? 'is-ai' : 'is-human'];
-        if (isFocused) classes.push('is-ledger-focus');
-        if (style === 'heading-chip' && xraySectionSlug && slug === xraySectionSlug) {
-            classes.push('is-xray');
+        for (const op of ops) {
+            if (count >= MAX_MATCHES_PER_DOC) break;
+            const targetSnippet = op?.target || '';
+            const ranges = findAllSnippetPmRanges(index, targetSnippet);
+            for (const range of ranges) {
+                if (count >= MAX_MATCHES_PER_DOC) break;
+                const inferredSlug = findEnclosingHeadingSlug(index.headings, range.from);
+                const spanSlug = String(op?.sectionSlug || inferredSlug || entry.sectionSlug || '').trim();
+                registerChipSlug(spanSlug);
+
+                const classes = ['dumbpad-prov-span', isAi ? 'is-ai' : 'is-human'];
+                if (isFocused) classes.push('is-ledger-focus');
+                if (style === 'heading-chip' && xraySectionSlug && spanSlug === xraySectionSlug) {
+                    classes.push('is-xray');
+                }
+
+                decorations.push(Decoration.inline(range.from, range.to, {
+                    class: classes.join(' '),
+                    'data-ledger-id': String(entry.entryId),
+                    'data-prov-actor': isAi ? 'ai' : 'human',
+                    ...(spanSlug ? { 'data-prov-section': spanSlug } : {}),
+                    title: `${isAi ? '✦ AI' : '✎ 用户'} · ${entry.actorLabel || ''} · 点击查看或安全撤回`
+                }));
+                if (style === 'underline' && isAi) {
+                    decorations.push(Decoration.widget(range.to, () => {
+                        const star = document.createElement('span');
+                        star.className = 'dumbpad-prov-end-star';
+                        star.setAttribute('aria-hidden', 'true');
+                        star.setAttribute('contenteditable', 'false');
+                        star.textContent = '✦';
+                        return star;
+                    }, { side: 1, key: `star-${entry.entryId}-${range.to}` }));
+                }
+                count += 1;
+            }
         }
-
-        decorations.push(Decoration.inline(range.from, range.to, {
-            class: classes.join(' '),
-            'data-ledger-id': String(entry.entryId),
-            'data-prov-actor': isAi ? 'ai' : 'human',
-            ...(slug ? { 'data-prov-section': slug } : {}),
-            title: `${isAi ? '✦ AI' : '✎ 用户'} · ${entry.actorLabel || ''} · 点击查看或安全撤回`
-        }));
-        count += 1;
     }
 
-    // 3. Heading micro-capsule widgets (only in heading-chip mode)
+    // 3. Heading micro-capsule widgets (only in heading-chip mode; covers EVERY modified section!)
     if (style === 'heading-chip' && headingChipBySlug.size > 0) {
-        const headingSlugs = Array.isArray(cfg.headingIds) ? cfg.headingIds : [];
-        let headingIdx = 0;
-        doc.descendants((node, pos) => {
-            if (node.type.name !== 'heading') {
-                return !node.isTextblock && !node.isAtom && !node.type.spec.code;
-            }
-            const slug = headingSlugs[headingIdx] || '';
-            headingIdx += 1;
+        for (const h of index.headings) {
+            const slug = h.slug || '';
             const chipInfo = slug ? headingChipBySlug.get(slug) : null;
-            if (!chipInfo) return false;
+            if (!chipInfo) continue;
 
             const { entry, isAi } = chipInfo;
-            const endPos = pos + node.nodeSize - 1;
-            decorations.push(Decoration.widget(endPos, () => {
+            decorations.push(Decoration.widget(h.endPos, () => {
                 const chip = document.createElement('span');
                 chip.className = `dumbpad-heading-prov-chip ${isAi ? 'is-ai' : 'is-human'}`;
                 chip.setAttribute('contenteditable', 'false');
@@ -187,7 +324,7 @@ function buildCoauthorDecorationSet(doc, cfg) {
                 const textNode = document.createElement('span');
                 textNode.textContent = `${labelText}${timeStr ? ` · ${timeStr}` : ''}`;
                 chip.appendChild(textNode);
-                chip.title = '悬停透视改动 · 点击查看详情或安全撤回';
+                chip.title = '悬停透视本节所有 AI 改动 · 点击查看详情或安全撤回';
                 chip.addEventListener('mouseenter', () => {
                     window.dispatchEvent(new CustomEvent('dumbpad:coauthor-xray', { detail: { sectionSlug: slug } }));
                 });
@@ -203,8 +340,7 @@ function buildCoauthorDecorationSet(doc, cfg) {
                 });
                 return chip;
             }, { side: 1, key: `chip-${slug}-${entry.entryId}` }));
-            return false;
-        });
+        }
     }
 
     return decorations.length ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
@@ -250,4 +386,4 @@ export const CoauthorDecorations = Extension.create({
     }
 });
 
-export { findSnippetPmRange, collectTextSegments };
+export { findSnippetPmRange, findAllSnippetPmRanges, collectTextSegments };

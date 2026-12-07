@@ -90,6 +90,8 @@
     html[data-desktop-workbench][data-initial-workspace="today"] #sidebar-right .article-toc-heading,
     html[data-desktop-workbench][data-initial-workspace="thoughts"] #sidebar-right #article-toc-progress,
     html[data-desktop-workbench][data-initial-workspace="today"] #sidebar-right #article-toc-progress,
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #sidebar-right #article-toc-status-bar,
+    html[data-desktop-workbench][data-initial-workspace="today"] #sidebar-right #article-toc-status-bar,
     html[data-desktop-workbench][data-initial-workspace="thoughts"] #sidebar-right #article-toc-list,
     html[data-desktop-workbench][data-initial-workspace="today"] #sidebar-right #article-toc-list,
     html[data-desktop-workbench][data-initial-workspace="thoughts"] #sidebar-right #coauthor-right-tabs,
@@ -98,12 +100,16 @@
     html[data-desktop-workbench][data-initial-workspace="today"] #sidebar-right #coauthor-ledger-pane,
     html[data-desktop-workbench][data-initial-workspace="thoughts"] #sidebar-right #coauthor-proposals-pane,
     html[data-desktop-workbench][data-initial-workspace="today"] #sidebar-right #coauthor-proposals-pane,
+    html[data-desktop-workbench][data-initial-workspace="thoughts"] #sidebar-right #coauthor-ai-pane,
+    html[data-desktop-workbench][data-initial-workspace="today"] #sidebar-right #coauthor-ai-pane,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right .article-toc-heading,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right #article-toc-progress,
+    body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right #article-toc-status-bar,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right #article-toc-list,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right #coauthor-right-tabs,
     body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right #coauthor-ledger-pane,
-    body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right #coauthor-proposals-pane {
+    body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right #coauthor-proposals-pane,
+    body.desktop-workbench-active:not([data-desktop-workspace="editor"]) #sidebar-right #coauthor-ai-pane {
         display: none !important;
     }
 
@@ -327,19 +333,11 @@
     }
 
     body.desktop-workbench-active .sidebar-right .article-toc-heading {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        margin: 0 !important;
-        padding: 0 !important;
-        font-size: 12.5px !important;
-        font-weight: 650 !important;
-        line-height: 1.2 !important;
-        white-space: nowrap !important;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        min-width: 0;
-        flex: 1 1 auto;
+        display: none !important;
+    }
+
+    body.desktop-workbench-active #sidebar-right[data-coauthor-tab]:not([data-coauthor-tab="outline"]) #article-toc-status-bar {
+        display: none !important;
     }
 
     body.desktop-workbench-active #article-toc-progress {

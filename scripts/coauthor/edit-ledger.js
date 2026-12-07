@@ -127,7 +127,9 @@ function buildReverseEditsForBatch(beforeContent, edits) {
         if (!res.ok) break;
         if (res.modified) {
             const rev = buildReverseEdit(current, res.content);
-            if (rev) stepReverses.push(rev);
+            if (rev) {
+                stepReverses.push(res.section ? { ...rev, sectionSlug: res.section } : rev);
+            }
             if (res.section && !sections.includes(res.section)) {
                 sections.push(res.section);
             }
@@ -170,14 +172,15 @@ function createLedgerEntry({
     revertedEntryId = null
 }) {
     const editList = Array.isArray(edits) ? edits : (edits ? [edits] : []);
-    const { reverseEdits, reverseEdit, sectionSlug } = editList.length > 0
+    const { reverseEdits, reverseEdit, sectionSlug, sections } = editList.length > 0
         ? buildReverseEditsForBatch(beforeContent, editList)
         : (() => {
             const single = buildReverseEdit(beforeContent, afterContent);
             return {
                 reverseEdits: single ? [single] : [],
                 reverseEdit: single,
-                sectionSlug: null
+                sectionSlug: null,
+                sections: []
             };
         })();
 
@@ -193,6 +196,7 @@ function createLedgerEntry({
         actorLabel: String(actor?.label || 'Owner'),
         op,
         sectionSlug: sectionSlug || null,
+        ...(Array.isArray(sections) && sections.length > 0 ? { sectionSlugs: sections } : {}),
         summary: summarizeEdits(editList, summary),
         reverseEdit,
         reverseEdits,
@@ -263,6 +267,72 @@ async function appendNotepadLedgerEntry(storage, noteId, entry) {
     return entry;
 }
 
+// Build an AI- and human-friendly provenance view combining recent edit ledger
+// entries (newest first) with linked proposal citations and rejected proposals.
+async function buildEditHistoryView(storage, noteId, { limit = 12 } = {}) {
+    const safeLimit = Math.max(1, Math.min(MAX_LEDGER_ENTRIES, Number(limit) || 12));
+    const [ledger, allProposals] = await Promise.all([
+        typeof storage.readEditLedger === 'function' ? storage.readEditLedger('notepad', noteId) : Promise.resolve({ entries: [] }),
+        typeof storage.listProposals === 'function'
+            ? storage.listProposals({ targetType: 'notepad', targetId: noteId, limit: 30 })
+            : Promise.resolve([])
+    ]);
+
+    const proposalById = new Map((Array.isArray(allProposals) ? allProposals : []).map(p => [p.id, p]));
+    const rawEntries = Array.isArray(ledger?.entries) ? [...ledger.entries].reverse().slice(0, safeLimit) : [];
+    const entries = rawEntries.map(entry => {
+        const linked = entry.proposalId ? proposalById.get(entry.proposalId) : null;
+        const snippet = String(entry.reverseEdit?.target || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+        return {
+            entryId: entry.entryId,
+            version: entry.version,
+            baseVersion: entry.baseVersion,
+            actor: entry.actor,
+            actorLabel: entry.actorLabel || entry.actor,
+            op: entry.op,
+            sectionSlug: entry.sectionSlug || null,
+            ...(Array.isArray(entry.sectionSlugs) && entry.sectionSlugs.length ? { sectionSlugs: entry.sectionSlugs } : {}),
+            summary: entry.summary || '',
+            createdAt: entry.createdAt,
+            revertedAt: entry.revertedAt || null,
+            ...(entry.proposalId ? { proposalId: entry.proposalId } : {}),
+            ...(linked?.editedByOwner ? { editedByOwner: true } : {}),
+            ...(Array.isArray(linked?.citations) && linked.citations.length ? { citations: linked.citations } : {}),
+            ...(snippet ? { excerpt: snippet } : {})
+        };
+    });
+
+    const rejectedProposals = (Array.isArray(allProposals) ? allProposals : [])
+        .filter(p => p.status === 'rejected')
+        .slice(0, 5)
+        .map(p => ({
+            id: p.id,
+            actorLabel: p.actorLabel || p.actor,
+            summary: p.summary,
+            rejectReason: p.rejectReason || null,
+            resolvedAt: p.resolvedAt || p.createdAt
+        }));
+
+    const pendingProposals = (Array.isArray(allProposals) ? allProposals : [])
+        .filter(p => p.status === 'pending')
+        .slice(0, 10)
+        .map(p => ({
+            id: p.id,
+            actorLabel: p.actorLabel || p.actor,
+            summary: p.summary,
+            baseVersion: p.baseVersion,
+            createdAt: p.createdAt
+        }));
+
+    return {
+        noteId,
+        totalEntries: Array.isArray(ledger?.entries) ? ledger.entries.length : 0,
+        entries,
+        rejectedProposals,
+        pendingProposals
+    };
+}
+
 module.exports = {
     MAX_LEDGER_ENTRIES,
     buildReverseEdit,
@@ -270,5 +340,6 @@ module.exports = {
     createLedgerEntry,
     applyLedgerRevert,
     appendNotepadLedgerEntry,
-    applyNoteEdits
+    applyNoteEdits,
+    buildEditHistoryView
 };

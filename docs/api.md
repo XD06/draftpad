@@ -1945,7 +1945,7 @@ Relations 更新事件：
 
 ### 原生 Streamable HTTP MCP（`POST /api/mcp`）
 - JSON-RPC 2.0 协议，支持 `initialize`（`protocolVersion: "2025-03-26"`）、`notifications/initialized`（HTTP `202`）、`ping`、`tools/list` 与 `tools/call`。
-- 内置 8 个标准工具：`get_workspace_overview`、`search_workspace`、`get_document_outline`（支持 `notepad` 与 `canvas` 拓扑投影）、`read_targeted_content`、`read_full_content`、`capture_content`、`update_metadata_and_keypoints`、`edit_article_content`。
+- 内置 9 个标准工具：`get_workspace_overview`、`search_workspace`、`get_document_outline`（支持 `notepad` 与 `canvas` 拓扑投影）、`read_targeted_content`、`read_full_content`、`get_edit_history`（查询文章变更账本、来源引用与已拒提案理由）、`capture_content`、`update_metadata_and_keypoints`、`edit_article_content`。
 - 附零依赖本地转发脚本 `scripts/mcp-stdio-bridge.js`（环境变量 `DUMBPAD_URL`、`DUMBPAD_AGENT_TOKEN`），供仅支持本地 `stdio` 的 MCP 客户端直接接入。
 
 ---
@@ -1970,3 +1970,7 @@ Relations 更新事件：
 - `POST /api/proposals`：显式提交待确认提案（支持 `citations` / `sourceRefs` 来源引用数组，校验 `baseVersion` 并预演 `applyNoteEdits` 生成 `previewDiff`，返回 `201`）。
 - `POST /api/proposals/:id/accept`：原子接受提案（禁止 `proposal` 策略 Agent 自批，返回 `403 PROPOSAL_APPROVAL_FORBIDDEN`）；支持可选 `{ editedText }` 或 `{ edits }` 在接受前由主人微调文案（记为 `editedByOwner: true`）；当正文版本未变或虽升版但提案涉及的小节原文未变时原子落盘、写入变更账本并广播 `notes_update` + `proposals_update`；否则标记为 `stale` 并返回 `409 PROPOSAL_STALE`。
 - `POST /api/proposals/:id/reject`：拒绝提案（可选 `reason`），不改动正文并广播 `proposals_update`。
+
+### 内置文章 AI 助手（真流式 SSE + 原生工具调用 + Exa 联网）
+- `GET /api/article-ai/config`：返回当前环境可用模型配置（`enabled`、`chat` / `insight` 模型列表）及 Exa 联网状态（`webSearch: { available, provider: "exa", hasApiKey }`，不泄露任何 API Key）。
+- `POST /api/article-ai/chat`：接受 `{ noteId, message, history?, modelTier?, activeSectionSlug?, selectedText?, allowCrossProject?, allowWebSearch? }`，上游启用 `stream: true` 并以 SSE 流式实时推送 `meta / delta / draft_reset / tool_start / tool_done / proposal / keypoint_suggestion / message / usage / done / error` 事件。系统提示采用渐进披露（L0 大纲 + 元数据 + 关键点 + 近期账本 + 当前焦点，不预塞全文），内置本地工具 + 可开关的 Exa MCP 联网工具（`web_search_exa`、`web_fetch_exa`，无 `EXA_API_KEY` 也可直接免费使用官方 `https://mcp.exa.ai/mcp`），任何正文修改均只生成待确认提案卡，绝不静默改写正文。

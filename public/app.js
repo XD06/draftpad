@@ -1445,6 +1445,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             }).catch(() => {});
         }
     });
+    window.addEventListener('dumbpad:ask-article-ai', (event) => {
+        if (!coauthorManager) {
+            const quote = event.detail?.quote || '';
+            void ensureCoauthorManager().then(m => {
+                if (currentNotepadId) void m.onNoteOpened(currentNotepadId);
+                void m.openArticleAiWithQuote(quote);
+            }).catch(() => {});
+        }
+    });
     window.addEventListener('dumbpad:open-doc-menu', (event) => {
         if (!coauthorManager) {
             const detail = event.detail || {};
@@ -1699,6 +1708,17 @@ document.addEventListener('DOMContentLoaded', async () => {
                     onRenameNotepad: renameNotepadById,
                     onDeleteNotepad: deleteNotepadById,
                     onCopyLink: () => copyLinkBtn?.click(),
+                    getActiveSectionSlug: () => {
+                        const activeToc = document.querySelector('#article-toc-list .toc-item.active[data-heading-id]');
+                        return activeToc?.dataset?.headingId || '';
+                    },
+                    onEnsureRightPanelOpen: () => {
+                        if (desktopWorkbench?.isActive?.()) {
+                            desktopWorkbench.toggleRightSidebar(true);
+                        } else {
+                            setArticleTocDrawerVisible(true);
+                        }
+                    },
                     toaster
                 });
                 setSidebarFilterProvider((list) => (coauthorManager ? coauthorManager.getSidebarFilterResult(list) : null));
@@ -4315,6 +4335,23 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         items.forEach(item => item.classList.toggle('active', item === activeItem));
 
+        // Resolve the active heading slug (even when activeItem is a mark/list sub-entry) and push live to Coauthor/Chat
+        let activeHeadingSlug = activeItem?.dataset?.headingId || '';
+        if (!activeHeadingSlug && activeItem) {
+            let cursor = activeItem.previousElementSibling;
+            while (cursor) {
+                if (cursor.dataset?.headingId) {
+                    activeHeadingSlug = cursor.dataset.headingId;
+                    break;
+                }
+                cursor = cursor.previousElementSibling;
+            }
+        }
+        if (!activeHeadingSlug && headingItems[0]?.dataset?.headingId) {
+            activeHeadingSlug = headingItems[0].dataset.headingId;
+        }
+        coauthorManager?.onActiveSectionChanged?.(activeHeadingSlug);
+
         const activeKey = getTocItemKey(activeItem);
         const tocVisible = isArticleTocVisible() && tocList.clientHeight > 0;
         const shouldReveal = Boolean(
@@ -6678,8 +6715,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const schedulePostLoadWork = () => {
             if (token !== selectionToken || currentNotepadId !== selectedNotepad.id) return;
-            coauthorManager?.onNoteOpened(selectedNotepad.id);
-            if (isArticleTocVisible()) {
+            // Rebuild TOC immediately when right sidebar is open (even on Chat/Ledger tabs!)
+            // so headingIds for AI provenance chips and Chat activeSectionSlug never stay stale from previous note.
+            const rightPanelActive = isArticleTocVisible() || Boolean(desktopWorkbench?.isActive?.() && !document.getElementById('sidebar-right')?.classList.contains('is-desktop-collapsed'));
+            if (rightPanelActive) {
                 updateToC();
             } else {
                 tocDirtyWhileHidden = true;
@@ -6689,6 +6728,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     }
                 });
             }
+            coauthorManager?.onNoteOpened(selectedNotepad.id);
             scheduleIdleTask(() => {
                 if (token === selectionToken && currentNotepadId === selectedNotepad.id) {
                     persistCurrentRenderedSnapshot();

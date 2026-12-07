@@ -100,6 +100,7 @@ const CORE_ASSETS = [
   "/managers/excalidraw-host.js",
   "/managers/canvas-manager.js",
   "/managers/ai-brand-icons.js",
+  "/managers/article-ai-panel.js",
   "/managers/coauthor-manager.js",
   "/managers/tiptap-coauthor-decorations.js",
   "/managers/agent-api-client.js",

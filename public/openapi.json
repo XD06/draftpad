@@ -354,7 +354,13 @@
       "post": { "summary": "Reject a pending proposal without modifying the note", "responses": { "200": { "description": "Rejected proposal" }, "409": { "$ref": "#/components/responses/Error" } } }
     },
     "/api/mcp": {
-      "post": { "summary": "Native Streamable HTTP Model Context Protocol (JSON-RPC 2.0) endpoint exposing 8 workspace tools", "responses": { "200": { "description": "JSON-RPC 2.0 tool response" }, "202": { "description": "Notification acknowledged" } } }
+      "post": { "summary": "Native Streamable HTTP Model Context Protocol (JSON-RPC 2.0) endpoint exposing 9 workspace tools (including get_edit_history)", "responses": { "200": { "description": "JSON-RPC 2.0 tool response" }, "202": { "description": "Notification acknowledged" } } }
+    },
+    "/api/article-ai/config": {
+      "get": { "summary": "Read public built-in Article AI Assistant availability and model tiers (never exposes API keys)", "responses": { "200": { "description": "Article AI public configuration" } } }
+    },
+    "/api/article-ai/chat": {
+      "post": { "summary": "Stream built-in Article AI Assistant tool-calling session (SSE) with progressive disclosure and proposal-only edits", "responses": { "200": { "description": "text/event-stream SSE progress, tool calls, embedded proposals, keypoint suggestions, and reply" }, "400": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" } } }
     },
     "/health": { "get": { "security": [], "summary": "Service health", "responses": { "200": { "description": "Healthy" } } } }
   },

@@ -20,7 +20,8 @@ const { projectCanvasToTopology } = require('../scripts/canvas-projection');
 const { createIdempotencyStore } = require('../scripts/coauthor/idempotency-store');
 const {
     createLedgerEntry,
-    appendNotepadLedgerEntry
+    appendNotepadLedgerEntry,
+    buildEditHistoryView
 } = require('../scripts/coauthor/edit-ledger');
 const {
     shouldRouteToProposal,
@@ -225,6 +226,19 @@ const TOOL_DEFINITIONS = [
                 idempotencyKey: { type: 'string' }
             },
             required: ['noteId', 'baseVersion', 'edits'],
+            additionalProperties: false
+        }
+    },
+    {
+        name: 'get_edit_history',
+        description: 'Inspect recent edit ledger history (who changed what section, when, summary, citations) plus recently rejected proposals (with rejection reasons) and pending proposals for an article.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                noteId: { type: 'string' },
+                limit: { type: 'integer', minimum: 1, maximum: 50 }
+            },
+            required: ['noteId'],
             additionalProperties: false
         }
     }
@@ -1038,6 +1052,20 @@ function registerMcpRoutes(app, context) {
                 }
                 if (idemKey) idempotencyStore.set(idemKey, outcome.payload);
                 return toolSuccess(outcome.payload);
+            }
+
+            case 'get_edit_history': {
+                const noteId = String(args.noteId || '').trim();
+                if (!noteId) return toolError({ code: 'INVALID_PARAMS', error: 'noteId is required' });
+                const { notepad } = await findNotepadById(noteId);
+                if (!notepad) return toolError({ code: 'NOTEPAD_NOT_FOUND', error: 'Notepad not found' });
+                const history = await buildEditHistoryView(storage, notepad.id, { limit: args.limit || 12 });
+                return toolSuccess({
+                    noteId: notepad.id,
+                    title: notepad.name || notepad.id,
+                    version: notepad.version || 1,
+                    ...history
+                });
             }
 
             default:

@@ -200,7 +200,8 @@ Prefer **progressive disclosure** (`outline` → `sections/:slug` / `keypoints` 
 | Read Excalidraw Canvas metadata, scene, or compact topology projection | `GET /api/canvases`, `GET /api/canvases/:id`, `GET /api/canvases/:id/projection` |
 | Inspect edit ledger or safely revert an AI/human edit | `GET /api/notes/:id/ledger`, `POST /api/notes/:id/ledger/:entryId/revert` |
 | List / submit / accept (with optional `editedText`) / reject AI proposals | `GET/POST /api/proposals`, `POST /api/proposals/:id/accept`, `POST /api/proposals/:id/reject` |
-| Native Streamable HTTP MCP (JSON-RPC 2.0, 8 tools) | `POST /api/mcp` (or local `node scripts/mcp-stdio-bridge.js`) |
+| Native Streamable HTTP MCP (JSON-RPC 2.0, 9 tools incl. `get_edit_history`) | `POST /api/mcp` (or local `node scripts/mcp-stdio-bridge.js`) |
+| Built-in Article AI Assistant config & SSE tool-calling chat | `GET /api/article-ai/config`, `POST /api/article-ai/chat` |
 
 Agent tokens (`DUMBPAD_AGENT_TOKENS=name:proposal|direct:secret` or Auth V2 `role: "agent"`) are automatically blocked from full-note `overwrite`, historical edits on `type: "log"` notes, and destructive trash/auth/data-management routes. Under `writePolicy: "proposal"` (default), edits to `project`/`reference` notes automatically create pending Proposals (HTTP `202`) for human review.
 

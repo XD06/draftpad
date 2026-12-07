@@ -40,6 +40,7 @@ const { registerAgentRoutes } = require('./routes/agent-routes');
 const { registerCanvasRoutes } = require('./routes/canvas-routes');
 const { registerMcpRoutes } = require('./routes/mcp-routes');
 const { registerProposalRoutes } = require('./routes/proposal-routes');
+const { registerArticleAiRoutes } = require('./routes/article-ai-routes');
 const { createIdempotencyStore } = require('./scripts/coauthor/idempotency-store');
 const { registerDataManagementRoutes } = require('./routes/data-management-routes');
 const { registerNoteRoutes } = require('./routes/note-routes');
@@ -710,6 +711,13 @@ registerMcpRoutes(app, {
     broadcastWebSocketMessage,
     scheduleIndexNotepads,
     idempotencyStore
+});
+
+registerArticleAiRoutes(app, {
+    storage,
+    findNotepadById,
+    searchRegistry,
+    broadcastWebSocketMessage
 });
 
 registerNotepadRoutes(app, {

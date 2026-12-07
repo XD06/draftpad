@@ -254,12 +254,12 @@ async function run() {
             legacyInlineActions: document.querySelectorAll('#directory-tree .item-pin-btn, #directory-tree .item-rename-btn, #directory-tree .item-delete-btn').length,
             moreButtons: document.querySelectorAll('#directory-tree .item-more-btn').length,
             nativeOrgSelects: document.querySelectorAll('#directory-org-filters select').length,
-            projectChips: document.querySelectorAll('#directory-org-filters .org-project-chip').length
+            projectTrigger: document.querySelectorAll('#directory-org-filters [data-org-project-trigger]').length
         }));
         assert.strictEqual(sidebarActionAudit.legacyInlineActions, 0, 'Pin/rename/delete must be collapsed into ⋯ menu');
         assert.ok(sidebarActionAudit.moreButtons >= 1, 'Sidebar rows must expose ⋯ button');
         assert.strictEqual(sidebarActionAudit.nativeOrgSelects, 0, 'Sidebar org filters must not render native <select>');
-        assert.ok(sidebarActionAudit.projectChips >= 1, 'Project filter chips must render cleanly');
+        assert.strictEqual(sidebarActionAudit.projectTrigger, 1, 'Single-row org filter bar must render # 项目 popover trigger');
 
         // Also verify hovering a sidebar row reveals `.item-more-btn` and opens the `⋯` popover cleanly
         const sidebarItemRow = page.locator(`#directory-tree .sidebar-item-wrapper:has(.dir-item[data-id="${noteId}"])`).first();
@@ -291,13 +291,15 @@ async function run() {
             return text.includes('所有落盘改动均记入旁路变更账本');
         }, { timeout: 8000 });
 
-        await page.waitForSelector('.tiptap .dumbpad-heading-prov-chip', { timeout: 8000 });
-        const chipAudit = await page.$eval('.tiptap .dumbpad-heading-prov-chip', (el) => ({
+        await page.waitForSelector('.tiptap .dumbpad-heading-prov-chip[data-prov-section="共维策略"]', { timeout: 8000 });
+        const chipAudit = await page.$eval('.tiptap .dumbpad-heading-prov-chip[data-prov-section="共维策略"]', (el) => ({
             text: el.textContent || '',
             iconSrc: el.querySelector('img.ai-brand-icon')?.getAttribute('src') || ''
         }));
         assert.strictEqual(chipAudit.iconSrc, '/Assets/ai-icons/claude-color.svg', 'Claude heading chip must render official LobeHub Claude SVG icon');
         assert.ok(!/\d+[mhd]前/.test(chipAudit.text), `Heading chip time must not mix English unit with Chinese 前 (got: ${chipAudit.text})`);
+        const codexChipSrc = await page.$eval('.tiptap .dumbpad-heading-prov-chip[data-prov-section="存储定论"] img.ai-brand-icon', el => el.getAttribute('src') || '');
+        assert.strictEqual(codexChipSrc, '/Assets/ai-icons/openai.svg', 'Codex replace edit must also infer enclosing heading chip');
 
         // Close drawer and verify topbar proposal button auto-hides (0 pending)
         await page.click('#coauthor-proposal-drawer [data-close-drawer]');
@@ -322,8 +324,24 @@ async function run() {
             return !text.includes('所有落盘改动均记入旁路变更账本');
         }, { timeout: 8000 });
 
-        // Test cross-domain #apollo project filter shows Canvas & Thought right under #directory-tree
-        await page.click('#directory-org-filters [data-org-project="apollo"]');
+        // Test 4th right-panel tab: Built-in Article AI Assistant (`✦ AI`) + selection quote handoff
+        await page.click('#coauthor-right-tabs [data-coauthor-tab="ai"]');
+        await page.waitForSelector('#coauthor-ai-pane:not([hidden])', { timeout: 5000 });
+        await page.waitForSelector('#coauthor-ai-input', { timeout: 5000 });
+        await page.evaluate(() => {
+            window.dispatchEvent(new CustomEvent('dumbpad:ask-article-ai', {
+                detail: { quote: '外部 AI 默认走提案队列。' }
+            }));
+        });
+        await page.waitForSelector('#coauthor-ai-pane .ai-attached-quote', { timeout: 5000 });
+        if (SCREENSHOT_DIR) {
+            await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'stage2_ai_panel.png') });
+        }
+
+        // Test cross-domain #apollo project filter via custom # 项目 popover menu
+        await page.click('#directory-org-filters [data-org-project-trigger]');
+        await page.waitForSelector('#coauthor-org-project-menu:not([hidden]) [data-org-project="apollo"]', { timeout: 5000 });
+        await page.click('#coauthor-org-project-menu [data-org-project="apollo"]');
         await page.waitForSelector('#coauthor-project-cross-items:not([hidden])', { timeout: 5000 });
         const crossText = await page.$eval('#coauthor-project-cross-items', el => el.textContent || '');
         assert.ok(crossText.includes('Apollo 架构图') && crossText.includes('Apollo 触控笔验收记录'),

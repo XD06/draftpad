@@ -176,6 +176,7 @@ class SelectionMenuView {
             this.makeButton('高亮', () => this.applyMark('mdHighlight'), 'sm-highlight'),
             this.makeButton('批注', () => this.openAnnotationInput(), 'sm-annotate'),
             this.makeButton('标为关键点', () => this.openKeypointDialog(), 'sm-keypoint'),
+            this.makeButton('问 AI', () => this.askArticleAi(), 'sm-ask-ai'),
             this.makeDivider(),
             this.makeButton('加粗', () => this.toggleBold(), 'sm-bold'),
             this.makeDivider(),
@@ -1165,6 +1166,17 @@ class SelectionMenuView {
         if (!quote) return;
         this.hide();
         window.dispatchEvent(new CustomEvent('dumbpad:open-keypoint-dialog', {
+            detail: { quote }
+        }));
+    }
+
+    askArticleAi() {
+        const { from, to, empty } = this.view.state.selection;
+        if (empty) return;
+        const quote = this.view.state.doc.textBetween(from, to, '\n').trim();
+        if (!quote) return;
+        this.hide();
+        window.dispatchEvent(new CustomEvent('dumbpad:ask-article-ai', {
             detail: { quote }
         }));
     }

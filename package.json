@@ -209,6 +209,7 @@
     "test:metadata-org": "node test/test_metadata_organization.js",
     "test:edit-ledger": "node test/test_edit_ledger_revert.js",
     "test:proposals": "node test/test_proposals_workflow.js",
+    "test:article-ai": "node test/test_article_ai.js",
     "test:canvas-workbench-browser": "node test/browser/canvas-workbench.js",
     "test:stage2-coauthor-browser": "node test/browser/stage2-coauthor.js",
     "test:excalidraw-spike-tools-browser": "node test/browser/excalidraw-spike-tools.js",

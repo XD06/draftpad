@@ -112,6 +112,13 @@ export const SELECTION_MENU_ICONS = [
         transform: 'translate(-28.00 -28.00) scale(45.000000)',
         path: 'M17 3H7a2 2 0 0 0-2 2v16l7-4.5L19 21V5a2 2 0 0 0-2-2zm0 14.3-5-3.2-5 3.2V5h10v12.3z',
     },
+    // AI 问询星芒：划词快捷呼出内置文章 AI 助手（24x24 网格居中归一化）。
+    {
+        id: 'sm-ask-ai',
+        viewBox: '0 0 1024 1024',
+        transform: 'translate(-28.00 -28.00) scale(45.000000)',
+        path: 'M12 2l2.1 6.4L20.5 10.5l-6.4 2.1L12 19l-2.1-6.4L3.5 10.5l6.4-2.1L12 2zm7 13l1.1 3.2L23.3 19.3l-3.2 1.1L19 23.6l-1.1-3.2-3.2-1.1 3.2-1.1L19 15z',
+    },
     // 日历时钟：计划视图图标，与 floating-actions 的 #toggle-plan 同源（原 tdam-plan）。
     {
         id: 'sm-plan',
