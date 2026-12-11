@@ -6920,7 +6920,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function hasBlockingOverlayOpen() {
         return Boolean(
-            document.querySelector('.modal.visible, #modal-overlay.open, .intelligence-modal-overlay.is-open, .command-palette-overlay.active, #universal-confirmation-modal.visible, #clipboard-import-dialog:not([hidden]), .coauthor-drawer.is-open')
+            document.querySelector('.modal.visible, #modal-overlay.open, .intelligence-modal-overlay.is-open, .dp-intel-backdrop.is-open, .command-palette-overlay.active, #universal-confirmation-modal.visible, #clipboard-import-dialog:not([hidden]), .coauthor-drawer.is-open')
             || (document.getElementById('attachment-rename-popover')?.hidden === false)
         );
     }
@@ -7088,9 +7088,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             return intelligencePanelPromise;
         }
 
-        // 通知与整理中心（支持再次点击收回）
+        // 通知与整理中心（支持再次点击收回；移动端先收起左抽屉再全宽弹起）
         document.getElementById('toggle-reminders')?.addEventListener('click', async () => {
             try {
+                closeMobileSidebar();
                 if (intelligencePanel?.isOpen?.()) {
                     intelligencePanel.close();
                     return;
@@ -7100,10 +7101,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             } catch (_error) {}
         });
 
-        // 轻量同步铃铛红点（存在待审 AI 提案时显示）
+        // 轻量同步铃铛红点（同时透传到移动端左上角菜单按钮，不占顶栏位置）
         const syncRemindersBellDot = (pendingCount) => {
+            const hideDot = !(Number(pendingCount) > 0);
             const dot = document.getElementById('reminders-badge-dot');
-            if (dot) dot.hidden = !(Number(pendingCount) > 0);
+            if (dot) dot.hidden = hideDot;
+            const mobileDot = document.getElementById('mobile-menu-reminders-dot');
+            if (mobileDot) mobileDot.hidden = hideDot;
         };
         if (typeof window !== 'undefined') {
             window.addEventListener('dumbpad:proposals-count', (e) => {

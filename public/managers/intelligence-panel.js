@@ -144,23 +144,26 @@ export function createIntelligencePanel(options = {}) {
         backdropEl.innerHTML = `
             <div class="dp-intel-modal">
                 <div class="dp-intel-header">
+                    <div class="dp-intel-header-bar">
+                        <span class="dp-intel-mobile-title">通知与整理</span>
+                        <div class="dp-intel-header-actions">
+                            <button type="button" class="dp-intel-icon-btn" data-intel-action="refresh" title="刷新" aria-label="刷新">
+                                ${ICON_REFRESH}
+                            </button>
+                            <button type="button" class="dp-intel-icon-btn" data-intel-action="close" title="关闭 (Esc)" aria-label="关闭">
+                                ${ICON_CLOSE}
+                            </button>
+                        </div>
+                    </div>
                     <div class="dp-intel-tabs" role="tablist">
                         <button type="button" class="dp-intel-tab" data-intel-tab="notifications" role="tab">
-                            ${ICON_BELL}<span>通知与 AI 动态</span>
+                            ${ICON_BELL}<span class="dp-intel-tab-label-full">通知与 AI 动态</span><span class="dp-intel-tab-label-short">动态</span>
                         </button>
                         <button type="button" class="dp-intel-tab" data-intel-tab="triage" role="tab">
-                            ${ICON_INBOX}<span>收件箱与整理</span>
+                            ${ICON_INBOX}<span class="dp-intel-tab-label-full">收件箱与整理</span><span class="dp-intel-tab-label-short">收件箱</span>
                         </button>
                         <button type="button" class="dp-intel-tab" data-intel-tab="todos" role="tab">
-                            ${ICON_PLAN}<span>待办汇总</span>
-                        </button>
-                    </div>
-                    <div class="dp-intel-header-actions">
-                        <button type="button" class="dp-intel-icon-btn" data-intel-action="refresh" title="刷新" aria-label="刷新">
-                            ${ICON_REFRESH}
-                        </button>
-                        <button type="button" class="dp-intel-icon-btn" data-intel-action="close" title="关闭 (Esc)" aria-label="关闭">
-                            ${ICON_CLOSE}
+                            ${ICON_PLAN}<span class="dp-intel-tab-label-full">待办汇总</span><span class="dp-intel-tab-label-short">待办</span>
                         </button>
                     </div>
                 </div>
@@ -260,10 +263,11 @@ export function createIntelligencePanel(options = {}) {
                 planData = await fetchPlan();
             } else {
                 reflectionsData = await fetchReflections();
+                const hideDot = !(Number(reflectionsData?.stats?.pendingProposalsCount) > 0);
                 const dot = document.getElementById('reminders-badge-dot');
-                if (dot) {
-                    dot.hidden = !(Number(reflectionsData?.stats?.pendingProposalsCount) > 0);
-                }
+                if (dot) dot.hidden = hideDot;
+                const mobileDot = document.getElementById('mobile-menu-reminders-dot');
+                if (mobileDot) mobileDot.hidden = hideDot;
             }
         } catch (err) {
             console.error('[intelligence-panel] refresh error:', err);
@@ -310,6 +314,7 @@ export function createIntelligencePanel(options = {}) {
                 ${actorModes.map(([key, label]) => `
                     <button type="button" class="dp-intel-chip ${activityActorFilter === key ? 'is-active' : ''}" data-intel-action="filter-actor" data-actor="${key}">${label}</button>
                 `).join('')}
+                <span class="dp-intel-chip-sep" aria-hidden="true"></span>
                 ${windows.map(d => `
                     <button type="button" class="dp-intel-chip ${reflectionDays === d ? 'is-active' : ''}" data-intel-action="filter-days" data-days="${d}">近 ${d} 天</button>
                 `).join('')}

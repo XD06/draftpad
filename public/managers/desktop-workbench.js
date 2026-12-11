@@ -271,7 +271,7 @@ export class DesktopWorkbenchCoordinator {
 
         addListener(this.doc, 'keydown', (e) => {
             if (!this.isActive() || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-            if (this.doc.querySelector('.modal.visible, .command-palette-overlay.active, .intelligence-modal-overlay.is-open, #modal-overlay.open, #universal-confirmation-modal.visible')) {
+            if (this.doc.querySelector('.modal.visible, .command-palette-overlay.active, .intelligence-modal-overlay.is-open, .dp-intel-backdrop.is-open, #modal-overlay.open, #universal-confirmation-modal.visible')) {
                 return;
             }
             if (e.code === 'BracketLeft' || e.key === '[') {

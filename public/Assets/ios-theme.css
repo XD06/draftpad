@@ -1042,6 +1042,71 @@ main {
         cursor: default;
     }
 
+    .sidebar.sidebar-left .sidebar-content-section {
+        flex: 1 1 auto;
+        min-height: 0;
+        height: auto !important;
+    }
+
+    .mobile-sidebar-footer {
+        flex-shrink: 0;
+        padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+        border-top: 0.5px solid var(--separator-color);
+        background: color-mix(in srgb, var(--header-bg) 92%, transparent);
+    }
+
+    .mobile-sidebar-reminders-btn {
+        width: 100% !important;
+        min-height: 44px;
+        padding: 0 12px !important;
+        border-radius: 12px !important;
+        display: flex !important;
+        align-items: center;
+        gap: 10px;
+        color: var(--text-color) !important;
+        background: rgba(118, 118, 128, 0.08) !important;
+        position: relative;
+        transition:
+            background-color var(--motion-dur-micro, 140ms) ease,
+            transform var(--motion-dur-micro, 140ms) var(--motion-ease-press, cubic-bezier(0.2, 0, 0, 1));
+    }
+
+    .mobile-sidebar-reminders-btn:hover,
+    .mobile-sidebar-reminders-btn:focus-visible {
+        background: rgba(118, 118, 128, 0.14) !important;
+    }
+
+    .mobile-sidebar-reminders-btn:active {
+        transform: scale(0.985);
+    }
+
+    .mobile-sidebar-reminders-btn svg:first-child {
+        color: var(--primary-color);
+        flex-shrink: 0;
+    }
+
+    .reminders-mobile-label {
+        font-size: 14px;
+        font-weight: 500;
+        color: var(--text-color);
+    }
+
+    .reminders-mobile-chevron {
+        margin-left: auto;
+        color: var(--muted-text);
+        opacity: 0.72;
+        flex-shrink: 0;
+    }
+
+    .mobile-sidebar-reminders-btn .reminders-badge-dot {
+        position: static !important;
+        box-shadow: none !important;
+        width: 8px !important;
+        height: 8px !important;
+        margin-left: 2px;
+        flex-shrink: 0;
+    }
+
     body.mobile-sidebar-open {
         overflow: hidden !important;
         touch-action: none;
@@ -1051,7 +1116,7 @@ main {
 @media (max-width: 640px) {
     .header-left,
     .header-right {
-        gap: 2px;
+        gap: 4px;
         flex: 0 1 auto;
     }
 
@@ -1230,7 +1295,9 @@ main {
     }
 
     body:has(.modal.visible) .floating-actions,
-    body:has(.modal.visible) .typora-source-toggle {
+    body:has(.modal.visible) .typora-source-toggle,
+    body:has(.dp-intel-backdrop.is-open) .floating-actions,
+    body:has(.dp-intel-backdrop.is-open) .typora-source-toggle {
         opacity: 0 !important;
         pointer-events: none !important;
         transform: translate3d(0, 12px, 0) scale(0.94) !important;
@@ -2783,7 +2850,10 @@ body:not(.thoughts-mode) .typora-editor-shell .vditor-reset :not(pre) > code:not
 }
 
 @media (min-width: 768px) {
-    .reading-progress-bar {
+    .reading-progress-bar,
+    #mobile-sidebar-footer,
+    #desktop-rail .reminders-mobile-label,
+    #desktop-rail .reminders-mobile-chevron {
         display: none !important;
     }
 }
@@ -2794,6 +2864,7 @@ body:not(.thoughts-mode) .typora-editor-shell .vditor-reset :not(pre) > code:not
     .sidebar.sidebar-left.visible,
     .sidebar.sidebar-right.visible,
     .sidebar-overlay,
+    .mobile-sidebar-reminders-btn,
     header .icon-button,
     .thought-dot {
         transition-duration: 0.01ms !important;
