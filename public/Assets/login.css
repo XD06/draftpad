@@ -498,7 +498,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .dumbpad-login-stage, .dumbpad-login-swap-run { animation: none; }
+    .dumbpad-login-stage, .dumbpad-login-swap-run { animation: none !important; }
+    .dumbpad-login-form > button[type="submit"],
+    .dumbpad-login-content #finish-setup,
+    .dumbpad-login-btn-arrow,
+    .dumbpad-login-form input,
+    .dumbpad-login-eye { transition-duration: 0.01ms !important; }
 }
 
 .dumbpad-login-form > button[type="submit"],
@@ -523,36 +528,24 @@
     transition: transform 150ms ease, filter 150ms ease, box-shadow 150ms ease;
 }
 
-.dumbpad-login-form > button[type="submit"]:hover,
-.dumbpad-login-content #finish-setup:hover {
-    filter: brightness(1.04);
-    box-shadow: 0 6px 20px rgba(229, 161, 0, 0.42);
-    transform: translateY(-1px);
-}
+@media (hover: hover) and (pointer: fine) {
+    .dumbpad-login-form > button[type="submit"]:hover,
+    .dumbpad-login-content #finish-setup:hover {
+        filter: brightness(1.04);
+        box-shadow: 0 6px 20px rgba(229, 161, 0, 0.42);
+        transform: translateY(-1px);
+    }
 
-.dumbpad-login-btn-arrow {
-    display: inline-block;
-    font-size: 15px;
-    transition: transform 150ms ease;
-}
+    [data-theme="dark"] .dumbpad-login-form > button[type="submit"]:hover,
+    [data-theme="dark"] .dumbpad-login-content #finish-setup:hover {
+        filter: brightness(0.96);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 10px 24px color-mix(in srgb, var(--login-brand) 34%, transparent);
+        transform: translateY(-1px);
+    }
 
-[data-theme="dark"] .dumbpad-login-form > button[type="submit"],
-[data-theme="dark"] .dumbpad-login-content #finish-setup {
-    color: #16181d;
-    background: linear-gradient(180deg, #ffe033 0%, var(--login-brand) 100%);
-    border-color: #ffd60a;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 8px 24px rgba(255, 214, 10, 0.32);
-}
-
-.dumbpad-login-form > button[type="submit"]:hover,
-.dumbpad-login-content #finish-setup:hover {
-    filter: brightness(0.96);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 10px 24px color-mix(in srgb, var(--login-brand) 34%, transparent);
-    transform: translateY(-1px);
-}
-
-.dumbpad-login-form > button[type="submit"]:hover .dumbpad-login-btn-arrow {
-    transform: translateX(3px);
+    .dumbpad-login-form > button[type="submit"]:hover .dumbpad-login-btn-arrow {
+        transform: translateX(3px);
+    }
 }
 
 .dumbpad-login-form > button[type="submit"]:active,
@@ -573,6 +566,8 @@
 .dumbpad-login-trust { display: flex; gap: 9px; align-items: flex-start; margin: 18px 0 0; color: var(--login-soft); font: 12px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
 .dumbpad-login-trust span { flex: 0 0 15px; height: 15px; display: grid; place-items: center; border-radius: 50%; background: var(--login-brand-soft); color: var(--login-brand); font-size: 9px; font-weight: 800; }
 .dumbpad-login-error { min-height: 20px; margin: 15px 0 0; color: #ff3b30; font: 12px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+.dumbpad-login-error.is-success { color: #16a34a; }
+[data-theme="dark"] .dumbpad-login-error.is-success { color: #34d399; }
 .dumbpad-login-secret { display: flex; gap: 8px; align-items: stretch; margin: 0 0 20px; padding: 8px; border: 1px solid var(--login-line); border-radius: 9px; background: color-mix(in srgb, var(--login-paper) 90%, var(--login-canvas)); }
 .dumbpad-login-secret code { flex: 1; align-self: center; overflow-wrap: anywhere; color: var(--login-ink); font: 12px/1.5 "DumbPad Code", "Fira Code", ui-monospace, monospace; }
 .dumbpad-login-content .dumbpad-login-secondary { width: auto; min-height: 34px; margin: 0; padding: 0 12px; background: transparent; border: 1px solid var(--login-line); color: var(--login-copy); box-shadow: none; font-size: 12px; }

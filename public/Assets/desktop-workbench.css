@@ -1510,16 +1510,19 @@
         position: absolute;
         top: 0;
         bottom: 0;
-        left: 2px;
-        width: 1px;
+        left: 1.5px;
+        width: 2px;
         background: transparent;
-        transition: background-color 140ms ease, width 140ms ease, left 140ms ease;
+        transform-origin: center;
+        transform: scaleX(0.5);
+        opacity: 0;
+        transition: background-color 140ms ease, transform 140ms var(--motion-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity 140ms ease;
     }
 
     body.desktop-workbench-active .desktop-resizer:hover::after,
     body.desktop-workbench-active .desktop-resizer.is-dragging::after {
-        width: 2px;
-        left: 1.5px;
+        transform: scaleX(1);
+        opacity: 1;
         background: rgba(var(--primary-rgb), 0.6);
     }
 
@@ -1657,5 +1660,15 @@
 
     body.desktop-workbench-drawer #thoughts-view .thoughts-scroll-area {
         padding: 22px 16px 84px !important;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    body.desktop-workbench-active .desktop-resizer::after,
+    body.desktop-workbench-drawer .sidebar-left,
+    body.desktop-workbench-drawer .sidebar-right,
+    body.desktop-workbench-drawer .sidebar-left.visible,
+    body.desktop-workbench-drawer .sidebar-right.visible {
+        transition-duration: 0.01ms !important;
     }
 }

@@ -2576,20 +2576,39 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = 
             position: fixed;
             inset: 0;
             z-index: 200;
-            background: rgba(0, 0, 0, 0.84);
-            backdrop-filter: blur(10px);
-            -webkit-backdrop-filter: blur(10px);
+            background: rgba(12, 12, 14, 0.88);
             display: none;
             align-items: center;
             justify-content: center;
             padding: 16px;
-            cursor: zoom-out;
+            cursor: pointer;
         }
         .lightbox.open { display: flex; }
+        .lightbox-close {
+            position: fixed;
+            top: max(14px, env(safe-area-inset-top));
+            right: max(14px, env(safe-area-inset-right));
+            width: 36px;
+            height: 36px;
+            border-radius: 999px;
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            background: rgba(28, 28, 30, 0.78);
+            color: #ffffff;
+            font-size: 20px;
+            line-height: 1;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            z-index: 2;
+        }
+        .lightbox-close:hover { background: rgba(56, 56, 60, 0.92); }
+        .lightbox-close:active { transform: scale(0.95); }
         .lightbox img {
             max-width: 96vw;
             max-height: 92vh;
             border-radius: 12px;
+            cursor: default;
         }
         .lightbox img[hidden],
         .lightbox-svg-paper[hidden] { display: none; }
@@ -2697,7 +2716,7 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = 
             <span class="nav-doc-name">${safeTitle}</span>
         </div>
         <div class="nav-actions">
-            <button class="nav-pill-btn toc-popover-btn" id="toc-btn" type="button" aria-label="文章目录">
+            <button class="nav-pill-btn toc-popover-btn" id="toc-btn" type="button" aria-label="文章目录" aria-expanded="false">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="15" y2="12"/><line x1="4" y1="18" x2="11" y2="18"/></svg>
                 <span>目录</span>
             </button>
@@ -2777,7 +2796,7 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = 
         </main>
     </div>
 
-    <div class="lightbox" id="lightbox"><img id="lightbox-img" alt=""><div class="lightbox-svg-paper" id="lightbox-svg-paper" hidden></div></div>
+    <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="媒体大图预览"><button type="button" class="lightbox-close" id="lightbox-close" aria-label="关闭大图预览" title="关闭 (Esc)">×</button><img id="lightbox-img" alt=""><div class="lightbox-svg-paper" id="lightbox-svg-paper" hidden></div></div>
 
     <script>
         (function () {
@@ -3047,8 +3066,13 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = 
 
             var copyTextToClipboard = function (txt) {
                 if (navigator.clipboard && navigator.clipboard.writeText) {
-                    return navigator.clipboard.writeText(txt).catch(function () {});
+                    return navigator.clipboard.writeText(txt).then(function () { return true; }).catch(function () {
+                        return copyViaTextarea(txt);
+                    });
                 }
+                return Promise.resolve(copyViaTextarea(txt));
+            };
+            var copyViaTextarea = function (txt) {
                 var ta = document.createElement('textarea');
                 ta.value = txt;
                 ta.setAttribute('readonly', '');
@@ -3056,25 +3080,41 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = 
                 ta.style.opacity = '0';
                 document.body.appendChild(ta);
                 ta.select();
-                try { document.execCommand('copy'); } catch (_e) {}
+                var ok = false;
+                try { ok = Boolean(document.execCommand('copy')); } catch (_e) { ok = false; }
                 ta.remove();
+                return ok;
             };
 
             var lb = document.getElementById('lightbox');
+            var lbCloseBtn = document.getElementById('lightbox-close');
             var lbImg = document.getElementById('lightbox-img');
             var lbSvgPaper = document.getElementById('lightbox-svg-paper');
+            var lbReturnFocus = null;
+
+            var closeLightbox = function () {
+                if (!lb.classList.contains('open')) return;
+                lb.classList.remove('open');
+                if (lbReturnFocus && lbReturnFocus.isConnected && typeof lbReturnFocus.focus === 'function') {
+                    lbReturnFocus.focus({ preventScroll: true });
+                }
+                lbReturnFocus = null;
+            };
 
             var openImageLightbox = function (src, alt) {
+                lbReturnFocus = document.activeElement;
                 lbSvgPaper.hidden = true;
                 lbSvgPaper.replaceChildren();
                 lbImg.hidden = false;
                 lbImg.src = src;
                 lbImg.alt = alt || '';
                 lb.classList.add('open');
+                if (lbCloseBtn) lbCloseBtn.focus({ preventScroll: true });
             };
 
             var openSvgLightbox = function (svgEl) {
                 if (!svgEl) return;
+                lbReturnFocus = document.activeElement;
                 lbImg.hidden = true;
                 lbImg.removeAttribute('src');
                 var clone = svgEl.cloneNode(true);
@@ -3092,9 +3132,14 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = 
                 lbSvgPaper.replaceChildren(clone);
                 lbSvgPaper.hidden = false;
                 lb.classList.add('open');
+                if (lbCloseBtn) lbCloseBtn.focus({ preventScroll: true });
             };
 
-            lb.addEventListener('click', function () { lb.classList.remove('open'); });
+            lb.addEventListener('click', function (event) {
+                if (event.target === lb || (event.target && event.target.closest && event.target.closest('#lightbox-close'))) {
+                    closeLightbox();
+                }
+            });
 
             // Enhance <pre> blocks: upgrade Mermaid blocks into diagram cards, wrap code blocks cleanly
             body.querySelectorAll('pre').forEach(function (pre) {
@@ -3182,13 +3227,14 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = 
                     });
 
                     mCopyBtn.addEventListener('click', function () {
-                        copyTextToClipboard(source);
-                        mCopyBtn.textContent = '已复制';
-                        mCopyBtn.classList.add('copied');
-                        setTimeout(function () {
-                            mCopyBtn.textContent = '复制';
-                            mCopyBtn.classList.remove('copied');
-                        }, 1400);
+                        Promise.resolve(copyTextToClipboard(source)).then(function (ok) {
+                            mCopyBtn.textContent = ok === false ? '复制失败' : '已复制';
+                            mCopyBtn.classList.toggle('copied', ok !== false);
+                            setTimeout(function () {
+                                mCopyBtn.textContent = '复制';
+                                mCopyBtn.classList.remove('copied');
+                            }, 1400);
+                        });
                     });
                     return;
                 }
@@ -3263,13 +3309,14 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = 
                 btn.className = 'copy-code-btn';
                 btn.textContent = '复制';
                 btn.addEventListener('click', function () {
-                    copyTextToClipboard(codeEl ? codeEl.textContent : pre.textContent);
-                    btn.textContent = '已复制';
-                    btn.classList.add('copied');
-                    setTimeout(function () {
-                        btn.textContent = '复制';
-                        btn.classList.remove('copied');
-                    }, 1400);
+                    Promise.resolve(copyTextToClipboard(codeEl ? codeEl.textContent : pre.textContent)).then(function (ok) {
+                        btn.textContent = ok === false ? '复制失败' : '已复制';
+                        btn.classList.toggle('copied', ok !== false);
+                        setTimeout(function () {
+                            btn.textContent = '复制';
+                            btn.classList.remove('copied');
+                        }, 1400);
+                    });
                 });
                 actions.appendChild(btn);
                 bar.append(label, actions);
@@ -3380,12 +3427,14 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = 
             var copyLabelTimer = null;
             document.querySelectorAll('[data-share-copy]').forEach(function (btn) {
                 btn.addEventListener('click', function () {
-                    copyTextToClipboard(body.innerText || body.textContent || '');
-                    document.querySelectorAll('.js-copy-label').forEach(function (el) { el.textContent = '已复制'; });
-                    clearTimeout(copyLabelTimer);
-                    copyLabelTimer = setTimeout(function () {
-                        document.querySelectorAll('.js-copy-label').forEach(function (el) { el.textContent = '复制'; });
-                    }, 1400);
+                    Promise.resolve(copyTextToClipboard(body.innerText || body.textContent || '')).then(function (ok) {
+                        var label = ok === false ? '复制失败' : '已复制';
+                        document.querySelectorAll('.js-copy-label').forEach(function (el) { el.textContent = label; });
+                        clearTimeout(copyLabelTimer);
+                        copyLabelTimer = setTimeout(function () {
+                            document.querySelectorAll('.js-copy-label').forEach(function (el) { el.textContent = '复制'; });
+                        }, 1400);
+                    });
                 });
             });
 
@@ -3515,6 +3564,7 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = 
                 e.stopPropagation();
                 var willOpen = !tocPop.classList.contains('open');
                 tocPop.classList.toggle('open', willOpen);
+                tocBtn.setAttribute('aria-expanded', String(willOpen));
                 if (willOpen) resetShareHeadroom(0);
                 if (willOpen && lastActivePair) {
                     keepLinkVisibleInContainer(tocPopList, lastActivePair.pop, true);
@@ -3523,22 +3573,18 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = 
 
             // Clamped Annotation Popover
             var activePopover = null;
+            var activeAnnotationEl = null;
             var closePopover = function () {
                 if (activePopover) {
                     activePopover.remove();
                     activePopover = null;
                 }
+                activeAnnotationEl = null;
             };
-
-            document.addEventListener('click', function (e) {
-                if (!e.target.closest('#toc-popover') && !e.target.closest('#toc-btn')) {
-                    tocPop.classList.remove('open');
-                }
-                if (activePopover && e.target.closest('.ios-popover')) return;
-                var ann = e.target.closest('.has-annotation');
+            var openPopoverForAnnotation = function (ann) {
+                var wasSame = activePopover && activeAnnotationEl === ann;
                 closePopover();
-                if (!ann) return;
-                e.stopPropagation();
+                if (!ann || wasSame) return;
 
                 var commentText = '';
                 try { commentText = decodeURIComponent(ann.getAttribute('data-comment') || ''); } catch (_e) { commentText = ann.getAttribute('data-comment') || ''; }
@@ -3563,13 +3609,56 @@ function renderSharePage({ notepad, content, marked, sanitizeHtml, shareTheme = 
                 pop.style.left = left + 'px';
                 pop.style.top = top + 'px';
                 activePopover = pop;
+                activeAnnotationEl = ann;
+            };
+
+            body.querySelectorAll('.has-annotation').forEach(function (ann) {
+                if (!ann.hasAttribute('tabindex')) ann.setAttribute('tabindex', '0');
+                if (!ann.hasAttribute('role')) ann.setAttribute('role', 'button');
+                ann.addEventListener('keydown', function (e) {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        openPopoverForAnnotation(ann);
+                    }
+                });
+            });
+
+            document.addEventListener('click', function (e) {
+                if (!e.target.closest('#toc-popover') && !e.target.closest('#toc-btn')) {
+                    tocPop.classList.remove('open');
+                    tocBtn.setAttribute('aria-expanded', 'false');
+                }
+                if (activePopover && e.target.closest('.ios-popover')) return;
+                var ann = e.target.closest('.has-annotation');
+                if (!ann) {
+                    closePopover();
+                    return;
+                }
+                e.stopPropagation();
+                openPopoverForAnnotation(ann);
             });
 
             document.addEventListener('keydown', function (e) {
-                if (e.key === 'Escape') {
-                    closePopover();
+                if (e.key !== 'Escape') return;
+                if (lb.classList.contains('open')) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    closeLightbox();
+                    return;
+                }
+                if (tocPop.classList.contains('open')) {
+                    e.preventDefault();
+                    e.stopPropagation();
                     tocPop.classList.remove('open');
-                    lb.classList.remove('open');
+                    tocBtn.setAttribute('aria-expanded', 'false');
+                    tocBtn.focus({ preventScroll: true });
+                    return;
+                }
+                if (activePopover) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    closePopover();
                 }
             });
         })();

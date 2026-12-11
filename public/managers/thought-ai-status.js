@@ -95,14 +95,25 @@ export function renderAIStatusButton({ thoughtId, status, relationCount = 0, err
         `;
 }
 
+const RERANK_JUDGE_LABELS = {
+    disabled: '重排未启用',
+    skipped: '已跳过重排',
+    fallback: '已降级重排',
+    error: '重排失败',
+    timeout: '重排超时'
+};
+
 export function renderAIStageRow({ label, stage = {}, escapeHtml }) {
     const status = normalizeAIStageStatus(stage.status);
+    const judgeNote = stage.rerankJudge && stage.rerankJudge !== 'ready'
+        ? (RERANK_JUDGE_LABELS[stage.rerankJudge] || stage.rerankJudge)
+        : '';
     const extra = [
         stage.model,
         Number.isFinite(Number(stage.dims)) ? `${Number(stage.dims)}维` : '',
         Number.isFinite(Number(stage.confirmedCount)) ? `确认${Number(stage.confirmedCount)}` : '',
         Number.isFinite(Number(stage.suggestionCount)) ? `建议${Number(stage.suggestionCount)}` : '',
-        stage.rerankJudge && stage.rerankJudge !== 'ready' ? stage.rerankJudge : ''
+        judgeNote
     ].filter(Boolean).join(' · ');
     return `
             <div class="thought-ai-stage-row ${escapeHtml(status)}">

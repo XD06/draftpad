@@ -120,6 +120,16 @@ export function createIntelligencePanel(options = {}) {
     let aiSummaryState = { loading: false, content: '', model: '', error: '' };
     let loading = false;
     let assigningKey = '';
+    const expandedLists = new Set();
+    let returnFocusEl = null;
+
+    function localDateKey(ts = Date.now()) {
+        const d = new Date(ts);
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+    }
 
     function ensureDom() {
         if (backdropEl) return;
@@ -199,9 +209,15 @@ export function createIntelligencePanel(options = {}) {
         });
 
         document.addEventListener('keydown', (event) => {
-            if (event.key === 'Escape' && backdropEl && !backdropEl.hidden) {
-                close();
+            if (event.key !== 'Escape' || !backdropEl || backdropEl.hidden) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (assigningKey) {
+                assigningKey = '';
+                renderCurrentView();
+                return;
             }
+            close();
         });
     }
 
@@ -237,6 +253,7 @@ export function createIntelligencePanel(options = {}) {
 
     async function refreshActiveTab() {
         loading = true;
+        backdropEl?.querySelector('[data-intel-action="refresh"]')?.classList.add('is-spinning');
         renderCurrentView();
         try {
             if (activeTab === 'todos') {
@@ -253,6 +270,7 @@ export function createIntelligencePanel(options = {}) {
             onToast(err.message || '加载失败', 'error');
         } finally {
             loading = false;
+            backdropEl?.querySelector('[data-intel-action="refresh"]')?.classList.remove('is-spinning');
             renderCurrentView();
         }
     }
@@ -366,7 +384,7 @@ export function createIntelligencePanel(options = {}) {
                     <div class="dp-intel-list">
                         ${items.map(item => {
                             const jumpAttr = item.source === 'thought'
-                                ? 'data-intel-action="jump-thoughts"'
+                                ? `data-intel-action="jump-thoughts" data-thought-id="${escapeHtml(item.id || '')}"`
                                 : `data-intel-action="jump-note" data-note-id="${escapeHtml(item.noteId || '')}" data-section-slug="${escapeHtml(item.sectionSlug || '')}"`;
                             const dotClass = item.state === 'in_progress' ? 'dp-intel-dot is-progress' : 'dp-intel-dot';
                             const metaBits = [
@@ -395,14 +413,18 @@ export function createIntelligencePanel(options = {}) {
         }
 
         if (planSourceFilter === 'all' && Array.isArray(data.todayDrafts) && data.todayDrafts.length > 0) {
+            const draftsAll = data.todayDrafts;
+            const draftsExpanded = expandedLists.has('todayDrafts');
+            const draftsSlice = draftsExpanded ? draftsAll : draftsAll.slice(0, 5);
+            const draftsExtra = draftsAll.length - draftsSlice.length;
             renderedGroups.push(`
                 <section class="dp-intel-section">
                     <div class="dp-intel-section-head">
                         <h3 class="dp-intel-section-title">今日即时草稿</h3>
-                        <span class="dp-intel-badge">${data.todayDrafts.length}</span>
+                        <span class="dp-intel-badge">${draftsAll.length}</span>
                     </div>
                     <div class="dp-intel-list">
-                        ${data.todayDrafts.slice(0, 5).map(d => `
+                        ${draftsSlice.map(d => `
                             <div class="dp-intel-row">
                                 <div class="dp-intel-row-main" data-intel-action="jump-today">
                                     <div class="dp-intel-row-text"><span class="dp-intel-dot"></span><span>${escapeHtml(d.text)}</span></div>
@@ -414,6 +436,7 @@ export function createIntelligencePanel(options = {}) {
                             </div>
                         `).join('')}
                     </div>
+                    ${draftsAll.length > 5 ? `<div class="dp-intel-expand-wrap"><button type="button" class="dp-intel-btn dp-intel-expand-btn" data-intel-action="toggle-expand" data-expand-key="todayDrafts">${draftsExpanded ? '收起' : `展开剩余 ${draftsExtra} 项`}</button></div>` : ''}
                 </section>
             `);
         }
@@ -451,20 +474,31 @@ export function createIntelligencePanel(options = {}) {
 
         // Inbox triage list
         const inbox = Array.isArray(data.inbox) ? data.inbox : [];
+        const inboxExpanded = expandedLists.has('inbox');
+        const visibleInbox = inboxExpanded ? inbox : inbox.slice(0, 12);
+        const inboxExtra = inbox.length - visibleInbox.length;
+        const availableProjList = Array.isArray(data.availableProjects) ? data.availableProjects : [];
+        const projDatalistHtml = availableProjList.length
+            ? `<datalist id="dp-intel-projects-list">${availableProjList.map(p => `<option value="${escapeHtml(p)}"></option>`).join('')}</datalist>`
+            : '';
         const inboxHtml = `
             <section class="dp-intel-section">
+                ${projDatalistHtml}
                 <div class="dp-intel-section-head">
                     <h3 class="dp-intel-section-title">${ICON_INBOX}收件箱与待归类条目</h3>
                     <span class="dp-intel-badge ${inbox.length > 0 ? 'is-accent' : ''}">${inbox.length}</span>
                 </div>
-                ${inbox.length ? `<div class="dp-intel-list">${inbox.slice(0, 12).map(item => {
+                ${inbox.length ? `<div class="dp-intel-list">${visibleInbox.map(item => {
                     const itemKey = `${item.domain}:${item.id}`;
                     const isAssigning = assigningKey === itemKey;
                     const jumpAttr = item.domain === 'notepad'
                         ? `data-intel-action="jump-note" data-note-id="${escapeHtml(item.id)}"`
                         : (item.domain === 'canvas'
                             ? `data-intel-action="jump-canvas" data-canvas-id="${escapeHtml(item.id)}"`
-                            : 'data-intel-action="jump-thoughts"');
+                            : `data-intel-action="jump-thoughts" data-thought-id="${escapeHtml(item.id || '')}"`);
+                    const quickProjChips = availableProjList.slice(0, 4).map(p => (
+                        `<button type="button" class="dp-intel-chip dp-intel-chip-mini" data-intel-action="quick-assign-project" data-project="${escapeHtml(p)}">#${escapeHtml(p)}</button>`
+                    )).join('');
                     return `
                         <div class="dp-intel-row">
                             <div class="dp-intel-row-main" ${jumpAttr}>
@@ -479,7 +513,8 @@ export function createIntelligencePanel(options = {}) {
                             <div class="dp-intel-row-actions">
                                 ${isAssigning ? `
                                     <span class="dp-intel-inline-assign">
-                                        <input type="text" class="dp-intel-inline-input" placeholder="输入项目名" value="${escapeHtml(activeProject || '')}" />
+                                        <input type="text" class="dp-intel-inline-input" list="dp-intel-projects-list" placeholder="输入或选择项目名" value="${escapeHtml(activeProject || '')}" />
+                                        ${quickProjChips ? `<span class="dp-intel-quick-projects">${quickProjChips}</span>` : ''}
                                         <button type="button" class="dp-intel-btn is-primary" data-intel-action="confirm-assign" data-domain="${escapeHtml(item.domain)}" data-id="${escapeHtml(item.id)}">确定</button>
                                         <button type="button" class="dp-intel-btn" data-intel-action="cancel-assign">取消</button>
                                     </span>
@@ -491,7 +526,7 @@ export function createIntelligencePanel(options = {}) {
                             </div>
                         </div>
                     `;
-                }).join('')}</div>` : '<div class="dp-intel-empty">收件箱已清空，所有条目均已归属 ✨</div>'}
+                }).join('')}</div>${inbox.length > 12 ? `<div class="dp-intel-expand-wrap"><button type="button" class="dp-intel-btn dp-intel-expand-btn" data-intel-action="toggle-expand" data-expand-key="inbox">${inboxExpanded ? '收起' : `展开剩余 ${inboxExtra} 项`}</button></div>` : ''}` : '<div class="dp-intel-empty">收件箱已清空，所有条目均已归属 ✨</div>'}
             </section>
         `;
 
@@ -516,7 +551,7 @@ export function createIntelligencePanel(options = {}) {
                                         ? `data-intel-action="jump-note" data-note-id="${escapeHtml(it.id)}"`
                                         : (it.domain === 'canvas'
                                             ? `data-intel-action="jump-canvas" data-canvas-id="${escapeHtml(it.id)}"`
-                                            : 'data-intel-action="jump-thoughts"');
+                                            : `data-intel-action="jump-thoughts" data-thought-id="${escapeHtml(it.id || '')}"`);
                                     return `<button type="button" class="dp-intel-pill-link" ${jumpAttr} title="${escapeHtml(it.title)}">${domainLabel(it.domain)} · ${escapeHtml(it.title)}</button>`;
                                 }).join('')}
                             </div>
@@ -530,8 +565,12 @@ export function createIntelligencePanel(options = {}) {
         ` : '';
 
         // Decisions + recent human/AI activity
-        const decisions = Array.isArray(data.decisions) ? data.decisions.slice(0, 6) : [];
-        const activity = Array.isArray(data.recentActivity) ? data.recentActivity.slice(0, 6) : [];
+        const allDecisions = Array.isArray(data.decisions) ? data.decisions : [];
+        const decisionsExpanded = expandedLists.has('decisions');
+        const decisions = decisionsExpanded ? allDecisions : allDecisions.slice(0, 6);
+        const allRecentActivity = Array.isArray(data.recentActivity) ? data.recentActivity : [];
+        const activityExpanded = expandedLists.has('activity');
+        const activity = activityExpanded ? allRecentActivity : allRecentActivity.slice(0, 6);
         const insightsGridHtml = `
             <div class="dp-intel-grid-2">
                 <div class="dp-intel-card">
@@ -549,7 +588,7 @@ export function createIntelligencePanel(options = {}) {
                                 </div>
                             </div>
                         </div>
-                    `).join('')}</div>` : '<div class="dp-intel-empty">尚未标注决策型关键点</div>'}
+                    `).join('')}</div>${allDecisions.length > 6 ? `<div class="dp-intel-expand-wrap"><button type="button" class="dp-intel-btn dp-intel-expand-btn" data-intel-action="toggle-expand" data-expand-key="decisions">${decisionsExpanded ? '收起' : `展开剩余 ${allDecisions.length - decisions.length} 项`}</button></div>` : ''}` : '<div class="dp-intel-empty">尚未标注决策型关键点</div>'}
                 </div>
                 <div class="dp-intel-card">
                     <div class="dp-intel-section-head">
@@ -567,7 +606,7 @@ export function createIntelligencePanel(options = {}) {
                                 </div>
                             </div>
                         </div>
-                    `).join('')}</div>` : '<div class="dp-intel-empty">近期待查看的账本修订记录为空</div>'}
+                    `).join('')}</div>${allRecentActivity.length > 6 ? `<div class="dp-intel-expand-wrap"><button type="button" class="dp-intel-btn dp-intel-expand-btn" data-intel-action="toggle-expand" data-expand-key="activity">${activityExpanded ? '收起' : `展开剩余 ${allRecentActivity.length - activity.length} 项`}</button></div>` : ''}` : '<div class="dp-intel-empty">近期待查看的账本修订记录为空</div>'}
                 </div>
             </div>
         `;
@@ -712,6 +751,7 @@ export function createIntelligencePanel(options = {}) {
         syncTabStyles();
         renderFilterBar();
         if (!bodyEl) return;
+        const prevScrollTop = bodyEl.scrollTop;
         if (activeTab === 'todos') {
             bodyEl.innerHTML = renderPlanView();
         } else if (activeTab === 'triage') {
@@ -725,6 +765,8 @@ export function createIntelligencePanel(options = {}) {
                 input.focus();
                 input.select();
             }
+        } else {
+            bodyEl.scrollTop = prevScrollTop;
         }
     }
 
@@ -786,9 +828,27 @@ export function createIntelligencePanel(options = {}) {
             if (canvasId) onOpenCanvas(canvasId);
             return;
         }
+        if (action === 'toggle-expand') {
+            const key = btn.dataset.expandKey || '';
+            if (key) {
+                if (expandedLists.has(key)) expandedLists.delete(key);
+                else expandedLists.add(key);
+                renderCurrentView();
+            }
+            return;
+        }
+        if (action === 'quick-assign-project') {
+            const input = btn.closest('.dp-intel-inline-assign')?.querySelector('.dp-intel-inline-input');
+            if (input) {
+                input.value = btn.dataset.project || '';
+                input.focus();
+            }
+            return;
+        }
         if (action === 'jump-thoughts') {
+            const thoughtId = btn.dataset.thoughtId || '';
             close();
-            onOpenThoughts();
+            void onOpenThoughts({ thoughtId });
             return;
         }
         if (action === 'jump-today') {
@@ -827,7 +887,9 @@ export function createIntelligencePanel(options = {}) {
             return;
         }
         if (action === 'triage-one') {
+            if (btn.disabled) return;
             const triageAction = btn.dataset.triage;
+            btn.disabled = true;
             try {
                 await runTriageRequest({
                     domain: btn.dataset.domain,
@@ -836,6 +898,8 @@ export function createIntelligencePanel(options = {}) {
                 }, triageAction === 'archive' ? '已归档' : '已移入活跃');
             } catch (err) {
                 onToast(err.message || '整理操作失败', 'error');
+            } finally {
+                if (btn.isConnected) btn.disabled = false;
             }
             return;
         }
@@ -897,7 +961,7 @@ export function createIntelligencePanel(options = {}) {
         }
         if (action === 'save-ai-summary') {
             if (!aiSummaryState.content || typeof onCreateMemoArticle !== 'function') return;
-            const today = new Date().toISOString().slice(0, 10);
+            const today = localDateKey();
             const title = `周期复盘 ${today}`;
             close();
             await onCreateMemoArticle({
@@ -910,6 +974,7 @@ export function createIntelligencePanel(options = {}) {
 
     async function open(tab = 'notifications') {
         ensureDom();
+        returnFocusEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         if (tab === 'todos' || tab === 'plan') activeTab = 'todos';
         else if (tab === 'triage' || tab === 'reflections') activeTab = 'triage';
         else activeTab = 'notifications';
@@ -917,6 +982,7 @@ export function createIntelligencePanel(options = {}) {
         backdropEl.hidden = false;
         requestAnimationFrame(() => backdropEl?.classList.add('is-open'));
         syncTabStyles();
+        backdropEl.querySelector('[data-intel-tab].is-active')?.focus?.({ preventScroll: true });
         await refreshActiveTab();
     }
 
@@ -925,6 +991,10 @@ export function createIntelligencePanel(options = {}) {
         backdropEl.classList.remove('is-open');
         backdropEl.hidden = true;
         assigningKey = '';
+        if (returnFocusEl?.isConnected) {
+            returnFocusEl.focus?.({ preventScroll: true });
+        }
+        returnFocusEl = null;
     }
 
     return {

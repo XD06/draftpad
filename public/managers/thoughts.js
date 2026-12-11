@@ -270,7 +270,8 @@ export class ThoughtsManager {
                     this.submitQuickAdd();
                 } else if (e.key === 'Escape') {
                     e.preventDefault();
-                    this.closeQuickAdd();
+                    e.stopPropagation();
+                    this.closeQuickAdd({ preserveDraft: this.isDesktopInlineComposerActive() });
                 }
             });
             this.quickAddInput.addEventListener('input', () => {
@@ -409,9 +410,13 @@ export class ThoughtsManager {
         this.headerActions = document.querySelector('.thoughts-header-actions');
         if (this.searchToggle) {
             this.searchToggle.addEventListener('click', () => {
-                if (this.isActive) {
-                    this.view.classList.add('expanded');
+                if (!this.isActive) return;
+                const willExpand = !this.view.classList.contains('expanded');
+                this.view.classList.toggle('expanded', willExpand);
+                this.searchToggle.setAttribute('aria-expanded', String(willExpand));
+                if (willExpand) {
                     this.searchInput.focus();
+                    this.searchInput.select?.();
                 }
             });
             // Click outside header-actions or toggle button → collapse
@@ -422,6 +427,7 @@ export class ThoughtsManager {
                 const clickedSearchToggle = path.includes(this.searchToggle) || this.searchToggle.contains(e.target);
                 if (clickedInsideHeader || clickedSearchToggle) return;
                 this.view.classList.remove('expanded');
+                this.searchToggle?.setAttribute('aria-expanded', 'false');
             });
 
             // Click outside expanded card → collapse
@@ -451,6 +457,24 @@ export class ThoughtsManager {
             clearTimeout(this._searchDebounce);
             this.fetchThoughtsSeq += 1;
             this._searchDebounce = setTimeout(() => this.fetchThoughts(), 150);
+        });
+        this.searchInput.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape' || e.isComposing || this._isSearchComposing) return;
+            if (this.searchInput.value.trim()) {
+                e.preventDefault();
+                e.stopPropagation();
+                this.searchInput.value = '';
+                clearTimeout(this._searchDebounce);
+                this.fetchThoughts();
+                return;
+            }
+            if (this.view?.classList.contains('expanded')) {
+                e.preventDefault();
+                e.stopPropagation();
+                this.view.classList.remove('expanded');
+                this.searchToggle?.setAttribute('aria-expanded', 'false');
+                this.searchInput.blur();
+            }
         });
         this.dateFilter.addEventListener('change', () => this.fetchThoughts());
         this.statusFilter.querySelectorAll('.status-pill').forEach(btn => {
@@ -1342,11 +1366,14 @@ export class ThoughtsManager {
         }
     }
 
-    closeQuickAdd() {
+    closeQuickAdd({ preserveDraft = false } = {}) {
         if (!this.quickAddBar) return;
         const inlineDesktop = this.isDesktopInlineComposerActive();
         document.body.classList.remove('quick-add-open');
         if (inlineDesktop) {
+            this.hideQuickAddTagSuggestions();
+            this.quickAddInput?.blur?.();
+            if (preserveDraft) return;
             this.quickAddTags = [];
             this.quickAddTagsExpanded = false;
             this.quickAddAttachments = [];
@@ -1356,7 +1383,6 @@ export class ThoughtsManager {
             }
             this.renderQuickAddTags();
             this.renderQuickAddAttachments();
-            this.hideQuickAddTagSuggestions();
             return;
         }
         this.quickAddBar.classList.remove('is-open');
@@ -2214,15 +2240,30 @@ export class ThoughtsManager {
 
     renderEmptyState() {
         const query = this.searchInput.value.trim();
+        const statusValue = this.statusFilter?.dataset?.value || 'all';
+        const hasFilters = Boolean(query || this.activeTag || this.dateFilter?.value || (statusValue && statusValue !== 'all'));
         this.timeline.innerHTML = `
             <div class="thoughts-empty">
                 <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                     <path d="M12 20h9"></path>
                     <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
                 </svg>
-                <p>${query ? '未找到相关想法' : '还没有记录过灵感'}</p>
+                <p>${query ? '未找到相关想法' : (hasFilters ? '当前筛选条件下暂无灵感' : '还没有记录过灵感')}</p>
+                ${hasFilters ? '<button type="button" class="thoughts-empty-clear" data-clear-all-filters>清除筛选</button>' : ''}
             </div>
         `;
+        this.timeline.querySelector('[data-clear-all-filters]')?.addEventListener('click', () => {
+            if (this.searchInput) this.searchInput.value = '';
+            this.activeTag = '';
+            if (this.dateFilter) this.dateFilter.value = '';
+            if (this.statusFilter) {
+                this.statusFilter.dataset.value = 'all';
+                this.statusFilter.querySelectorAll('.status-pill').forEach((btn) => {
+                    btn.classList.toggle('active', btn.dataset.status === 'all');
+                });
+            }
+            this.fetchThoughts();
+        });
     }
 
     render() {
@@ -2876,8 +2917,9 @@ export class ThoughtsManager {
         card.querySelectorAll('.thought-tag').forEach((tagBtn) => {
             tagBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                this.activeTag = tagBtn.dataset.cardTag;
-                this.render();
+                const tag = String(tagBtn.dataset.cardTag || '');
+                this.activeTag = this.activeTag.toLowerCase() === tag.toLowerCase() ? '' : tag;
+                this.fetchThoughts();
             });
         });
 
@@ -3148,7 +3190,7 @@ export class ThoughtsManager {
         const highlight = () => {
             const card = this.timeline?.querySelector(`.thought-card[data-id="${CSS.escape(id)}"]`);
             if (!card) return false;
-            card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            card.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
             card.classList.add('relation-focus');
             setTimeout(() => card.classList.remove('relation-focus'), 1800);
             return true;
@@ -3364,7 +3406,11 @@ export class ThoughtsManager {
         // then scroll to the hit.
         this.expandCardForHiddenMatch(card, marks);
         const target = marks[0] || card;
-        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (prefersReducedMotion()) {
+            target.scrollIntoView({ behavior: 'auto', block: 'center' });
+        } else {
+            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
         card.classList.add('relation-focus');
         setTimeout(() => card.classList.remove('relation-focus'), 1800);
         if (marks.length) {
@@ -3583,6 +3629,11 @@ export class ThoughtsManager {
         const lightbox = this.ensureAttachmentLightbox();
         lightbox.hidden = false;
         document.body.classList.add('thought-lightbox-open');
+        if (!this._attachmentLightboxDocKeydown) {
+            this._attachmentLightboxDocKeydown = (event) => this.handleAttachmentLightboxKeydown(event);
+        }
+        document.removeEventListener('keydown', this._attachmentLightboxDocKeydown);
+        document.addEventListener('keydown', this._attachmentLightboxDocKeydown);
         this.showAttachmentLightboxIndex(this.attachmentLightboxState.index);
         lightbox.querySelector('.thought-lightbox-close').focus({ preventScroll: true });
     }
@@ -3649,6 +3700,9 @@ export class ThoughtsManager {
         this.attachmentLightbox.hidden = true;
         this.attachmentLightboxState = null;
         document.body.classList.remove('thought-lightbox-open');
+        if (this._attachmentLightboxDocKeydown) {
+            document.removeEventListener('keydown', this._attachmentLightboxDocKeydown);
+        }
         trigger?.focus?.({ preventScroll: true });
     }
 
@@ -3787,6 +3841,14 @@ export class ThoughtsManager {
         });
         document.addEventListener('click', (event) => {
             if (!toolbar.contains(event.target)) this.hideThoughtSelectionToolbar();
+        });
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && !toolbar.hidden) {
+                event.preventDefault();
+                event.stopPropagation();
+                window.getSelection?.().removeAllRanges();
+                this.hideThoughtSelectionToolbar();
+            }
         });
         this.thoughtSelectionToolbar = toolbar;
         return toolbar;
@@ -3954,6 +4016,13 @@ export class ThoughtsManager {
         document.addEventListener('mousedown', (event) => {
             if (!this.thoughtTimeMenu || this.thoughtTimeMenu.hidden) return;
             if (!this.thoughtTimeMenu.contains(event.target) && !event.target.closest('.thought-time-marker')) {
+                this.hideThoughtTimeMenu();
+            }
+        });
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && this.thoughtTimeMenu && !this.thoughtTimeMenu.hidden) {
+                event.preventDefault();
+                event.stopPropagation();
                 this.hideThoughtTimeMenu();
             }
         });
@@ -4145,13 +4214,13 @@ export class ThoughtsManager {
             }
 
             // 取消阻塞式确认弹窗：左滑达到阈值直接松手触发乐观删除 + 撤销 Snackbar + 退出动画
-            card.classList.remove('swipe-ready', 'swipe-deleting');
+            card.classList.remove('swiping', 'swipe-ready', 'swipe-deleting');
             card.style.removeProperty('transform');
-            card.style.removeProperty('--swipe-x');
             card.style.removeProperty('--swipe-action-opacity');
             swipeAction?.style.removeProperty('--swipe-x');
             swipeAction?.style.removeProperty('--swipe-action-opacity');
             await this.confirmAndDeleteThought(thought.id, { skipConfirm: true });
+            if (card.isConnected) card.style.removeProperty('--swipe-x');
         };
 
         card.addEventListener('click', (event) => {
@@ -4177,7 +4246,11 @@ export class ThoughtsManager {
 
         this.setThoughtCardExpanded(card, card.dataset.id, true, { collapseOthers: true });
         setTimeout(() => {
+            if (prefersReducedMotion()) {
+            target.scrollIntoView({ behavior: 'auto', block: 'center' });
+        } else {
             target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
             target.classList.remove('is-jump-target');
             void target.offsetWidth;
             target.classList.add('is-jump-target');
@@ -4189,27 +4262,42 @@ export class ThoughtsManager {
     copyTextWithFeedback(button, text) {
         const defaultLabel = button.getAttribute('aria-label');
         const defaultTitle = button.getAttribute('title');
-        navigator.clipboard.writeText(text).catch(() => {
-            const ta = document.createElement('textarea');
-            ta.value = text;
-            document.body.appendChild(ta);
-            ta.select();
-            document.execCommand('copy');
-            document.body.removeChild(ta);
-        });
-        button.classList.add('copied');
-        if (button.dataset.copyIcon === 'true') {
-            button.setAttribute('aria-label', '已复制');
-            button.setAttribute('title', '已复制');
-        }
-        setTimeout(() => {
-            button.classList.remove('copied');
+        const markCopied = () => {
+            button.classList.add('copied');
             if (button.dataset.copyIcon === 'true') {
-                if (defaultLabel) button.setAttribute('aria-label', defaultLabel);
-                if (defaultTitle) button.setAttribute('title', defaultTitle);
+                button.setAttribute('aria-label', '已复制');
+                button.setAttribute('title', '已复制');
             }
-        }, 1200);
-        this.notifyThoughtAction('已复制', 'success', 1500);
+            setTimeout(() => {
+                button.classList.remove('copied');
+                if (button.dataset.copyIcon === 'true') {
+                    if (defaultLabel) button.setAttribute('aria-label', defaultLabel);
+                    if (defaultTitle) button.setAttribute('title', defaultTitle);
+                }
+            }, 1200);
+            this.notifyThoughtAction('已复制', 'success', 1500);
+        };
+        const fallbackCopy = () => {
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.style.cssText = 'position:fixed;opacity:0;';
+                document.body.appendChild(ta);
+                ta.select();
+                const ok = document.execCommand('copy');
+                document.body.removeChild(ta);
+                if (ok) {
+                    markCopied();
+                    return;
+                }
+            } catch (_err) {}
+            this.app?.toaster?.show?.('复制失败，请手动复制', 'error', false, 2400);
+        };
+        if (navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(text).then(markCopied).catch(fallbackCopy);
+            return;
+        }
+        fallbackCopy();
     }
 
     renderAISuggestedTags(thought, userTags = []) {
@@ -4710,7 +4798,7 @@ export class ThoughtsManager {
         } catch (err) {
             if (err.status !== 404) throw err;
             if (!panel.isConnected) return;
-            panel.innerHTML = '<div class="thought-relations-state">暂无关联想法</div>';
+            panel.innerHTML = this.renderRelationsPanelContent(thought.id, 'ready', [], []);
             return;
         }
         this.cacheRelationsPanelData(thought.id, data);
@@ -4887,33 +4975,9 @@ export class ThoughtsManager {
         }
     }
 
-    jumpToRelationTarget(targetId, createdAt) {
-        if (!targetId) return;
-
-        const targetCard = this.timeline.querySelector(`.thought-card[data-id="${CSS.escape(targetId)}"]`);
-        if (targetCard) {
-            targetCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            targetCard.classList.add('relation-focus');
-            setTimeout(() => targetCard.classList.remove('relation-focus'), 1800);
-            return;
-        }
-
-        const targetLoaded = this.thoughts.some(thought => thought.id === targetId);
-        if (targetLoaded) {
-            this.app.toaster?.show('关联想法不在当前筛选结果中，请清除搜索、状态或标签筛选', 'info', false, 3000);
-            return;
-        }
-
-        if (createdAt) {
-            const targetDate = new Date(createdAt);
-            const year = targetDate.getFullYear();
-            const month = String(targetDate.getMonth() + 1).padStart(2, '0');
-            const day = String(targetDate.getDate()).padStart(2, '0');
-            this.app.toaster?.show(`关联想法在 ${year}-${month}-${day}，请切换日期或清除日期筛选`, 'info', false, 3500);
-            return;
-        }
-
-        this.app.toaster?.show('关联想法不在当前列表中，请清除筛选后再试', 'info', false, 3000);
+    async jumpToRelationTarget(targetId, _createdAt) {
+        if (!targetId) return false;
+        return this.revealThoughtById(targetId);
     }
 
     async deleteRelation(card, sourceId, targetId) {
@@ -4944,7 +5008,7 @@ export class ThoughtsManager {
             }
 
             if (!scope?.querySelector('.thought-relation-item') && !scope?.querySelector('.thought-relation-suggestion')) {
-                if (panel) panel.innerHTML = '<div class="thought-relations-state">暂无关联想法</div>';
+                if (panel) panel.innerHTML = this.renderRelationsPanelContent(sourceId, 'ready', [], []);
             }
 
             this.notifyThoughtAction('已删除关联', 'success', 1600);
@@ -5078,9 +5142,22 @@ export class ThoughtsManager {
                 row.querySelector('.subtask-edit-input').oninput = (e) => {
                     subtasks[i].text = e.target.value;
                 };
-                // Enter starts the next subtask instead of ending the flow.
+                // Enter starts the next subtask instead of ending the flow; Ctrl/Cmd+Enter saves; Escape cancels.
                 row.querySelector('.subtask-edit-input').onkeydown = (e) => {
-                    if (e.key !== 'Enter' || e.isComposing) return;
+                    if (e.isComposing) return;
+                    if (e.key === 'Escape') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        this.exitEditMode(card);
+                        this.patchRenderedThought(thought.id);
+                        return;
+                    }
+                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                        e.preventDefault();
+                        card._saveAndExit?.();
+                        return;
+                    }
+                    if (e.key !== 'Enter') return;
                     e.preventDefault();
                     if (!subtasks[i].text.trim()) return;
                     subtasks.splice(i + 1, 0, { id: 'new_' + Date.now(), text: '', completed: false });
@@ -5267,10 +5344,34 @@ export class ThoughtsManager {
                 e.preventDefault();
                 saveAndExit();
             } else if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
                 this.exitEditMode(card);
                 this.patchRenderedThought(thought.id);
             }
         };
+
+        const editActions = document.createElement('div');
+        editActions.className = 'thought-edit-actions';
+        const cancelEditBtn = document.createElement('button');
+        cancelEditBtn.type = 'button';
+        cancelEditBtn.className = 'btn-secondary thought-edit-cancel';
+        cancelEditBtn.textContent = '取消';
+        cancelEditBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.exitEditMode(card);
+            this.patchRenderedThought(thought.id);
+        });
+        const saveEditBtn = document.createElement('button');
+        saveEditBtn.type = 'button';
+        saveEditBtn.className = 'btn-primary thought-edit-save';
+        saveEditBtn.textContent = '保存';
+        saveEditBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            saveAndExit();
+        });
+        editActions.append(cancelEditBtn, saveEditBtn);
+        textarea.parentNode.insertBefore(editActions, attPanel.nextSibling);
 
         // Store save function on card for external access
         card._saveAndExit = saveAndExit;
@@ -5306,6 +5407,7 @@ export class ThoughtsManager {
         const textarea = card.querySelector('.edit-textarea');
         const panel = card.querySelector('.subtask-editor-panel');
         const attPanel = card.querySelector('.thought-edit-attachments');
+        const editActions = card.querySelector('.thought-edit-actions');
         const attachmentDisplay = card.querySelector('.thought-attachments');
         const footer = card.querySelector('.thought-card-footer');
         const textEl = card.querySelector('.thought-text');
@@ -5313,6 +5415,7 @@ export class ThoughtsManager {
         if (textarea) textarea.remove();
         if (panel) panel.remove();
         if (attPanel) attPanel.remove();
+        if (editActions) editActions.remove();
         if (attachmentDisplay) attachmentDisplay.style.display = '';
         if (footer) footer.style.display = '';
         if (textEl) textEl.style.display = '';
@@ -5511,11 +5614,13 @@ export class ThoughtsManager {
                 this.patchRenderedThought(thought.id);
                 this.beginThoughtSync();
                 await this.mutateThought(thought, () => this.apiClient.deleteSubitem(thought.id, subId, thought.version), { rebase: false });
-            } else {
                 this.patchRenderedThought(thought.id);
-                this.beginThoughtSync();
-                await this.mutateThought(thought, () => this.apiClient.updateSubitem(thought.id, subId, edit.text, thought.version));
+                this.notifyThoughtAction('已删除子任务');
+                return;
             }
+            this.patchRenderedThought(thought.id);
+            this.beginThoughtSync();
+            await this.mutateThought(thought, () => this.apiClient.updateSubitem(thought.id, subId, edit.text, thought.version));
             this.patchRenderedThought(thought.id);
             this.notifyThoughtAction('已保存子任务');
         } catch (err) {
@@ -5768,6 +5873,7 @@ export class ThoughtsManager {
     }
 
     async deleteSubtaskBySwipe(row, thought, subId) {
+        const previousSubItems = Array.isArray(thought.subItems) ? thought.subItems.map(item => ({ ...item })) : [];
         const edit = applyLocalSubItemTextEdit(thought, subId, '');
         if (edit.action !== 'delete') {
             resetSubtaskSwipe(row);
@@ -5781,7 +5887,24 @@ export class ThoughtsManager {
             this.beginThoughtSync();
             await this.mutateThought(thought, () => this.apiClient.deleteSubitem(thought.id, subId, thought.version), { rebase: false });
             this.reorderTimelineInPlace();
-            this.notifyThoughtAction('已删除子任务');
+            if (typeof window !== 'undefined' && typeof window.undoSnackbar?.show === 'function') {
+                window.undoSnackbar.show({
+                    message: '已删除子任务',
+                    undoLabel: '撤销',
+                    onUndo: async () => {
+                        thought.subItems = previousSubItems;
+                        thought.updatedAt = Date.now();
+                        this.patchRenderedThought(thought.id);
+                        this.beginThoughtSync();
+                        await this.mutateThought(thought, () => this.apiClient.overwrite(thought.id, thought), { rebase: false });
+                        this.patchRenderedThought(thought.id);
+                        this.reorderTimelineInPlace();
+                        this.notifyThoughtAction('已恢复子任务');
+                    }
+                });
+            } else {
+                this.notifyThoughtAction('已删除子任务');
+            }
         } catch (err) {
             console.error('Failed to delete subtask:', err);
             this.enqueueThoughtOverwrite(thought, err);

@@ -241,9 +241,39 @@ export class DesktopWorkbenchCoordinator {
         addListener(resizerRight, 'pointerdown', (e) => this.startResize('right', e));
         addListener(resizerLeft, 'dblclick', () => this.resetPaneWidth('left'));
         addListener(resizerRight, 'dblclick', () => this.resetPaneWidth('right'));
+        for (const [resizer, side] of [[resizerLeft, 'left'], [resizerRight, 'right']]) {
+            if (!resizer) continue;
+            resizer.setAttribute('role', 'separator');
+            resizer.setAttribute('aria-orientation', 'vertical');
+            resizer.setAttribute('title', '拖拽调整宽度，双击恢复默认');
+            if (!resizer.hasAttribute('tabindex')) resizer.setAttribute('tabindex', '0');
+            addListener(resizer, 'keydown', (e) => {
+                if (!this.isDesktopSplitTier()) return;
+                const step = e.shiftKey ? 32 : 12;
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    const isLeft = side === 'left';
+                    const sign = (e.key === 'ArrowRight' ? 1 : -1) * (isLeft ? 1 : -1);
+                    const range = isLeft ? LEFT_WIDTH_RANGE : RIGHT_WIDTH_RANGE;
+                    const cur = isLeft ? this.layout.leftWidth : this.layout.rightWidth;
+                    const next = clampSidebarWidth(cur + sign * step, range);
+                    if (isLeft) this.layout.leftWidth = next;
+                    else this.layout.rightWidth = next;
+                    writeStoredDesktopLayout(this.layout, this.storage);
+                    this.applyLayoutState();
+                    this.onWorkspaceLayoutChange?.(this.workspace);
+                } else if (e.key === 'Home' || e.key === 'Enter') {
+                    e.preventDefault();
+                    this.resetPaneWidth(side);
+                }
+            });
+        }
 
         addListener(this.doc, 'keydown', (e) => {
             if (!this.isActive() || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+            if (this.doc.querySelector('.modal.visible, .command-palette-overlay.active, .intelligence-modal-overlay.is-open, #modal-overlay.open, #universal-confirmation-modal.visible')) {
+                return;
+            }
             if (e.code === 'BracketLeft' || e.key === '[') {
                 e.preventDefault();
                 this.toggleLeftSidebar();
@@ -574,6 +604,20 @@ export class DesktopWorkbenchCoordinator {
         resizer?.classList.add('is-dragging');
         resizer?.setPointerCapture?.(event.pointerId);
 
+        let pendingWidth = null;
+        let moveRafId = 0;
+        const applyPendingWidth = () => {
+            moveRafId = 0;
+            if (pendingWidth === null) return;
+            if (isLeft) {
+                this.layout.leftWidth = pendingWidth;
+                root.style.setProperty('--desktop-left-w', `${pendingWidth}px`);
+            } else {
+                this.layout.rightWidth = pendingWidth;
+                root.style.setProperty('--desktop-right-w', `${pendingWidth}px`);
+            }
+        };
+
         const onMove = (moveEvt) => {
             if (!this.dragState) return;
             const delta = isLeft ? (moveEvt.clientX - startX) : (startX - moveEvt.clientX);
@@ -584,18 +628,22 @@ export class DesktopWorkbenchCoordinator {
                 ? (rightCollapsed ? 0 : this.layout.rightWidth)
                 : (leftCollapsed ? 0 : this.layout.leftWidth);
             const maxByCenter = Math.max(range.min, vw - 44 - oppWidth - MIN_CENTER_PANE_WIDTH);
-            const nextWidth = Math.min(rawTarget, maxByCenter);
+            pendingWidth = Math.min(rawTarget, maxByCenter);
 
-            if (isLeft) {
-                this.layout.leftWidth = nextWidth;
-                root.style.setProperty('--desktop-left-w', `${nextWidth}px`);
+            if (this.win?.requestAnimationFrame) {
+                if (!moveRafId) moveRafId = this.win.requestAnimationFrame(applyPendingWidth);
             } else {
-                this.layout.rightWidth = nextWidth;
-                root.style.setProperty('--desktop-right-w', `${nextWidth}px`);
+                applyPendingWidth();
             }
         };
 
         const finish = () => {
+            if (moveRafId) {
+                this.win?.cancelAnimationFrame?.(moveRafId);
+                moveRafId = 0;
+            }
+            if (pendingWidth !== null) applyPendingWidth();
+            pendingWidth = null;
             this.dragState = null;
             body.classList.remove('desktop-resizing');
             resizer?.classList.remove('is-dragging');
@@ -627,9 +675,10 @@ export class DesktopWorkbenchCoordinator {
         if (!this.onWorkspaceLayoutChange) return;
         this.win?.requestAnimationFrame?.(() => this.onWorkspaceLayoutChange?.(this.workspace));
         clearTimeout(this._layoutSettleTimer);
+        const reduced = Boolean(this.win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
         this._layoutSettleTimer = setTimeout(() => {
             this.onWorkspaceLayoutChange?.(this.workspace);
-        }, 210);
+        }, reduced ? 20 : 210);
     }
 
     syncWorkspace(workspace = 'editor') {

@@ -332,8 +332,12 @@
   background-color: rgba(15, 23, 42, 0.018);
 }
 
+#preview-pane table tbody tr {
+  transition: background-color var(--motion-fast, 140ms) var(--ease-standard, ease);
+}
+
 #preview-pane table tbody tr:hover {
-  background-color: rgba(var(--primary-color), 0.05);
+  background-color: color-mix(in srgb, var(--primary-color) 6%, transparent);
 }
 
 /* Table alignment classes for extended tables */
@@ -359,7 +363,7 @@
   color: inherit;
   border-left: 4px solid var(--secondary-color);
   border-radius: 6px;
-  background-color: rgba(var(--secondary-color), 0.1);
+  background-color: color-mix(in srgb, var(--secondary-color) 10%, transparent);
 }
 
 #preview-pane .markdown-alert-title {
@@ -447,4 +451,21 @@
   padding: 0.5rem;
   margin: 1.5rem 0;
   max-width: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #preview-pane a,
+  #preview-pane code,
+  #preview-pane pre,
+  #preview-pane pre .code-lang-copy-button,
+  #preview-pane pre .code-lang-copy-button .copy-icon,
+  #preview-pane pre code,
+  #preview-pane pre .language-label,
+  #preview-pane table tbody tr {
+    transition: none;
+  }
+
+  #preview-pane pre .code-lang-copy-button:active {
+    transform: none;
+  }
 }

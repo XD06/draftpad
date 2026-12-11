@@ -362,7 +362,7 @@ header {
     border: 2px solid rgba(60, 60, 67, 0.18);
     border-radius: 50%;
     background: transparent;
-    transition: all 0.2s;
+    transition: background-color 160ms ease, border-color 160ms ease, transform var(--motion-dur-micro, 150ms) var(--motion-ease-press, cubic-bezier(0.2, 0, 0, 1));
     flex-shrink: 0;
 }
 
@@ -1395,9 +1395,23 @@ main {
        占去，fixed bottom 的提示要么落到键盘背后（iOS）、要么挡住当前输入行：
        直接挪到固定顶栏下方安全区，既不遮输入，也不与已隐藏的 FAB 碰撞。 */
     html.keyboard-open .toast-container,
-    html.keyboard-open body.fab-expanded .toast-container {
+    html.keyboard-open body.fab-expanded .toast-container,
+    html.keyboard-open .undo-snackbar-host {
         top: calc(env(safe-area-inset-top, 0px) + 64px);
         bottom: auto;
+    }
+
+    .undo-snackbar-host {
+        bottom: calc(env(safe-area-inset-bottom, 0px) + 76px);
+    }
+
+    body.fab-expanded .undo-snackbar-host {
+        bottom: calc(env(safe-area-inset-bottom, 0px) + 118px);
+    }
+
+    body.quick-add-open .undo-snackbar-host,
+    body.mobile-sidebar-open .undo-snackbar-host {
+        bottom: calc(env(safe-area-inset-bottom, 0px) + 24px);
     }
 
     html.keyboard-open .toast {
@@ -2123,9 +2137,10 @@ body:not(.thoughts-mode) .typora-editor-shell .vditor-reset :not(pre) > code:not
     height: 4px;
     border-bottom: 2px solid currentColor;
     border-left: 2px solid currentColor;
-    transform: translateY(-1px) rotate(-45deg) scale(0);
+    opacity: 0;
+    transform: translateY(-1px) rotate(-45deg) scale(0.6);
     transform-origin: center;
-    transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: opacity 140ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .typora-editor-shell .vditor-reset li.vditor-task > input[type="checkbox"]:checked {
@@ -2134,6 +2149,7 @@ body:not(.thoughts-mode) .typora-editor-shell .vditor-reset :not(pre) > code:not
 }
 
 .typora-editor-shell .vditor-reset li.vditor-task > input[type="checkbox"]:checked::after {
+    opacity: 1;
     transform: translateY(-1px) rotate(-45deg) scale(1);
 }
 
@@ -2769,5 +2785,18 @@ body:not(.thoughts-mode) .typora-editor-shell .vditor-reset :not(pre) > code:not
 @media (min-width: 768px) {
     .reading-progress-bar {
         display: none !important;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sidebar.sidebar-left,
+    .sidebar.sidebar-right,
+    .sidebar.sidebar-left.visible,
+    .sidebar.sidebar-right.visible,
+    .sidebar-overlay,
+    header .icon-button,
+    .thought-dot {
+        transition-duration: 0.01ms !important;
+        animation: none !important;
     }
 }

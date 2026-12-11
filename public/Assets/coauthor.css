@@ -144,7 +144,7 @@
 }
 .coauthor-org-project-menu {
     position: fixed;
-    z-index: 1200;
+    z-index: 2100;
     width: 214px;
     max-height: 280px;
     overflow-y: auto;
@@ -596,6 +596,17 @@
 }
 
 /* --- Slide-over Proposal Review Drawer --- */
+@keyframes coauthorDrawerIn {
+    from {
+        opacity: 0;
+        transform: translate3d(28px, 0, 0);
+    }
+    to {
+        opacity: 1;
+        transform: translate3d(0, 0, 0);
+    }
+}
+
 .coauthor-drawer-backdrop {
     position: fixed;
     inset: 0;
@@ -616,6 +627,7 @@
     box-shadow: -8px 0 32px rgba(15, 23, 42, 0.16);
     display: flex;
     flex-direction: column;
+    animation: coauthorDrawerIn var(--motion-dur-open, 260ms) var(--motion-ease-open, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 .coauthor-drawer-head {
     padding: 14px 16px;
@@ -1027,7 +1039,7 @@ html[data-ai-mark-style="heading-chip"] .dumbpad-prov-span.is-human.is-xray {
     font-size: 11.5px;
     text-align: center;
     cursor: pointer;
-    transition: all 120ms ease;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 .doc-menu-pill:hover {
     background: var(--button-hover);
@@ -1850,4 +1862,47 @@ html[data-ai-mark-style="heading-chip"] .dumbpad-prov-span.is-human.is-xray {
     border-radius: 8px;
     justify-content: center;
     flex-shrink: 0;
+}
+.ai-panel-dynamic-slot {
+    display: contents;
+}
+.ai-msg-head-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.ai-msg-copy-btn {
+    border: 1px solid color-mix(in srgb, var(--border-color) 75%, transparent);
+    background: transparent;
+    color: var(--muted-text);
+    border-radius: 6px;
+    padding: 1px 7px;
+    font-size: 11px;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.ai-msg-copy-btn:hover {
+    color: var(--text-color);
+    background: var(--button-hover);
+}
+.ai-msg-copy-btn.is-copied {
+    color: var(--primary-color);
+    border-color: color-mix(in srgb, var(--primary-color) 40%, transparent);
+}
+.ai-slim-clear-btn.is-danger {
+    color: var(--danger-color, #dc2626);
+    border-color: color-mix(in srgb, var(--danger-color, #dc2626) 40%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+    .coauthor-drawer,
+    .ai-spinner,
+    .ai-stream-caret {
+        animation: none !important;
+    }
+    .coauthor-btn,
+    .doc-menu-pill,
+    .ai-tool-icon-btn,
+    .org-proj-menu-item {
+        transition-duration: 0.01ms !important;
+    }
 }

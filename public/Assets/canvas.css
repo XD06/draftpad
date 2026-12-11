@@ -677,3 +677,48 @@ body.canvas-active #desktop-center-column {
         grid-template-columns: 1fr;
     }
 }
+
+.canvas-sync-badge[role="button"] {
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.canvas-tool-btn.is-active {
+    background: var(--accent-wash, rgba(var(--primary-rgb, 37, 99, 235), 0.14));
+    border-color: color-mix(in srgb, var(--primary-color, #2563eb) 42%, transparent);
+    color: var(--primary-color, #2563eb);
+}
+
+.canvas-tool-btn:active,
+.canvas-back-btn:active,
+.canvas-load-retry:active {
+    transform: scale(0.96);
+}
+
+.canvas-loading-overlay {
+    flex-direction: column;
+    gap: 10px;
+}
+
+.canvas-load-retry {
+    min-height: 32px;
+    padding: 0 14px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color, rgba(15, 23, 42, 0.16));
+    background: var(--header-bg, #ffffff);
+    color: var(--text-color, #1e293b);
+    cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .canvas-tool-btn,
+    .canvas-back-btn,
+    .canvas-sidebar-card,
+    .new-item-popover,
+    .canvas-picker-dialog,
+    .canvas-load-retry {
+        transition-duration: 0.01ms !important;
+        animation: none !important;
+    }
+}

@@ -171,17 +171,22 @@ class SelectionMenuView {
         this.btnGroup.setAttribute('aria-label', '文本操作');
         this.btnGroup.setAttribute('aria-orientation', 'horizontal');
 
+        const boldDivider = this.makeDivider();
+        const boldBtn = this.makeButton('加粗', () => this.toggleBold(), 'sm-bold');
+        const cutBtn = this.makeButton('剪切', () => this.cutSelection(), 'sm-cut');
+        this.editOnlyElements = [boldDivider, boldBtn, cutBtn];
+
         this.btnGroup.append(
             this.makeButton('画线', () => this.applyMark('draw'), 'sm-draw'),
             this.makeButton('高亮', () => this.applyMark('mdHighlight'), 'sm-highlight'),
             this.makeButton('批注', () => this.openAnnotationInput(), 'sm-annotate'),
             this.makeButton('标为关键点', () => this.openKeypointDialog(), 'sm-keypoint'),
             this.makeButton('问 AI', () => this.askArticleAi(), 'sm-ask-ai'),
-            this.makeDivider(),
-            this.makeButton('加粗', () => this.toggleBold(), 'sm-bold'),
+            boldDivider,
+            boldBtn,
             this.makeDivider(),
             this.makeButton('复制', () => this.copySelection(), 'sm-copy'),
-            this.makeButton('剪切', () => this.cutSelection(), 'sm-cut'),
+            cutBtn,
         );
 
         this.inputGroup = document.createElement('div');
@@ -528,6 +533,27 @@ class SelectionMenuView {
                 });
             }
         };
+        this.handleDocumentKeydown = (event) => {
+            if (event.key !== 'Escape') return;
+            if (this.timeMarkerMenu && this.timeMarkerMenu.style.display !== 'none') {
+                event.preventDefault();
+                event.stopPropagation();
+                this.hideTimeMarkerMenu();
+                return;
+            }
+            if (this.popover && this.popover.style.display !== 'none') {
+                event.preventDefault();
+                event.stopPropagation();
+                this.hideMarkPopover();
+                return;
+            }
+            if (this.visible) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.hide();
+            }
+        };
+        document.addEventListener('keydown', this.handleDocumentKeydown);
         document.addEventListener('pointerdown', this.handleDocumentPointerDown);
         document.addEventListener('pointermove', this.handleDocumentPointerMove);
         document.addEventListener('pointerup', this.handleDocumentPointerUp);
@@ -664,6 +690,11 @@ class SelectionMenuView {
 
         const wasVisible = this.visible;
         this.pendingSelection = { from: selection.from, to: selection.to };
+        const isEditable = Boolean(this.view.editable);
+        this.editOnlyElements?.forEach((el) => {
+            el.hidden = !isEditable;
+            el.style.display = isEditable ? '' : 'none';
+        });
         this.closeAnnotationInput();
         this.btnGroup.style.display = 'flex';
         this.visible = true;
@@ -817,6 +848,8 @@ class SelectionMenuView {
             cancelBtn.type = 'button';
             cancelBtn.className = 'delete-btn';
             cancelBtn.textContent = '取消';
+            cancelBtn.title = '移除此批注';
+            cancelBtn.setAttribute('aria-label', '移除此批注');
             cancelBtn.addEventListener('click', () => this.removeMarked(this.popoverAnchor || element, 'annotation'));
             actions.append(editBtn, cancelBtn);
             this.popover.append(actions);
@@ -1322,6 +1355,10 @@ class SelectionMenuView {
     showTimeMarkerMenu(element) {
         const source = element.getAttribute('data-time-source') || '';
         if (!source) return;
+        if (this.timeMarkerMenu && this.timeMarkerMenu.style.display !== 'none' && this.activeTimeMarkerElement === element) {
+            this.hideTimeMarkerMenu();
+            return;
+        }
         this.hide();
         this.hideMarkPopover();
         this.activeTimeMarkerElement = element;
@@ -1778,6 +1815,7 @@ class SelectionMenuView {
         window.removeEventListener('scroll', this.handleScroll, { capture: true });
         window.removeEventListener('pointerup', this.handleWindowPointerUp, true);
         window.removeEventListener('pointercancel', this.handleWindowPointerUp, true);
+        document.removeEventListener('keydown', this.handleDocumentKeydown);
         document.removeEventListener('pointerdown', this.handleDocumentPointerDown);
         document.removeEventListener('pointermove', this.handleDocumentPointerMove);
         document.removeEventListener('pointerup', this.handleDocumentPointerUp);

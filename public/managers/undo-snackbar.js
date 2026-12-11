@@ -22,9 +22,28 @@ export class UndoSnackbarManager {
         this._startedAt = 0;
         this._paused = false;
         this._onKeyDown = (event) => {
-            if (event.key === 'Escape' && this.active && !document.querySelector('.modal.visible')) {
+            if (!this.active) return;
+            if (event.key === 'Escape' && !document.querySelector('.modal.visible')) {
+                event.preventDefault();
+                event.stopPropagation();
                 this.dismiss({ commit: true });
+                return;
             }
+            if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'z') {
+                const target = document.activeElement;
+                const inEditable = Boolean(
+                    target && (target.matches?.('input, textarea, select') || target.isContentEditable)
+                );
+                if (!inEditable && this.active?.undoBtn && !this.active.undoing) {
+                    event.preventDefault();
+                    this.active.undoBtn.click();
+                }
+            }
+        };
+        this._onVisibilityChange = () => {
+            if (!this.active) return;
+            if (document.hidden) this._pauseCountdown();
+            else this._resumeCountdown();
         };
     }
 
@@ -199,25 +218,43 @@ export class UndoSnackbarManager {
             }
         });
 
-        // Subtle swipe-down dismiss on touch so users can flick it away cleanly
+        // Follow-through swipe-down dismiss on touch with 1:1 damped finger tracking
         let touchStartY = null;
+        let lastDy = 0;
         el.addEventListener('touchstart', (event) => {
             if (event.touches?.length === 1) {
                 touchStartY = event.touches[0].clientY;
+                lastDy = 0;
                 this._pauseCountdown();
             }
         }, { passive: true });
-        el.addEventListener('touchend', (event) => {
-            if (touchStartY !== null && event.changedTouches?.length === 1) {
-                const dy = event.changedTouches[0].clientY - touchStartY;
-                touchStartY = null;
-                if (dy > 26 && this.active === state) {
-                    this.dismiss({ commit: true });
-                    return;
-                }
+        el.addEventListener('touchmove', (event) => {
+            if (touchStartY === null || event.touches?.length !== 1 || this.active !== state) return;
+            const rawDy = event.touches[0].clientY - touchStartY;
+            const dy = rawDy >= 0 ? Math.min(84, rawDy) : -Math.min(10, Math.sqrt(Math.abs(rawDy)) * 1.5);
+            lastDy = dy;
+            el.style.transition = 'none';
+            el.style.transform = `translate3d(0, ${Math.round(dy)}px, 0) scale(1)`;
+            if (dy > 0) {
+                el.style.opacity = String(Math.max(0.25, 1 - dy / 96));
+            }
+        }, { passive: true });
+        const finishTouch = (cancelled = false) => {
+            if (touchStartY === null) return;
+            const dy = lastDy;
+            touchStartY = null;
+            lastDy = 0;
+            el.style.transition = '';
+            el.style.transform = '';
+            el.style.opacity = '';
+            if (!cancelled && dy > 26 && this.active === state) {
+                this.dismiss({ commit: true });
+                return;
             }
             this._resumeCountdown();
-        }, { passive: true });
+        };
+        el.addEventListener('touchend', () => finishTouch(false), { passive: true });
+        el.addEventListener('touchcancel', () => finishTouch(true), { passive: true });
 
         el.addEventListener('mouseenter', () => this._pauseCountdown());
         el.addEventListener('mouseleave', () => this._resumeCountdown());
@@ -225,6 +262,7 @@ export class UndoSnackbarManager {
         el.addEventListener('focusout', () => this._resumeCountdown());
 
         document.addEventListener('keydown', this._onKeyDown);
+        document.addEventListener('visibilitychange', this._onVisibilityChange);
 
         // Commit initial hidden frame then animate in with shared motion tokens
         void el.offsetHeight;
@@ -239,6 +277,7 @@ export class UndoSnackbarManager {
         this.active = null;
         this._clearTimers();
         document.removeEventListener('keydown', this._onKeyDown);
+        document.removeEventListener('visibilitychange', this._onVisibilityChange);
 
         if (commit && typeof current.onCommit === 'function') {
             try {

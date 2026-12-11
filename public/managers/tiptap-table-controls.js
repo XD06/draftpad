@@ -233,10 +233,20 @@ class TableControlsView {
         this.onDomPointerLeave = () => this.scheduleLeave();
         this.onScroll = () => this.schedulePosition();
         this.onResize = () => this.schedulePosition();
+        this.onDocumentKeydown = (event) => {
+            if (event.key !== 'Escape') return;
+            if (this.toolbar.hidden && this.edgeAddRow.hidden && this.edgeAddCol.hidden) return;
+            event.preventDefault();
+            event.stopPropagation();
+            this.hoveredTablePos = null;
+            this.setDangerPreview(null);
+            this.hide();
+        };
 
         this.view.dom.addEventListener('pointermove', this.onDomPointerMove, { passive: true });
         this.view.dom.addEventListener('pointerleave', this.onDomPointerLeave, { passive: true });
         document.addEventListener('scroll', this.onScroll, { capture: true, passive: true });
+        document.addEventListener('keydown', this.onDocumentKeydown);
         window.addEventListener('resize', this.onResize, { passive: true });
         this.sync();
     }
@@ -265,7 +275,7 @@ class TableControlsView {
         if (!shell || shell.classList.contains('is-reading-mode') || shell.classList.contains('is-source-mode')) {
             return false;
         }
-        if (document.body.classList.contains('thoughts-mode') || document.body.classList.contains('today-drafts-mode')) {
+        if (document.body.classList.contains('thoughts-mode') || document.body.classList.contains('today-drafts-mode') || document.body.classList.contains('canvas-active')) {
             return false;
         }
         return true;
@@ -380,8 +390,9 @@ class TableControlsView {
         if (action === 'copyTable') {
             const md = serializeTableNodeToMarkdown(this.editor, ctx.pos);
             if (!md) return;
+            const notifyCopyError = () => notify('复制失败，请手动复制', 'error');
             if (navigator.clipboard?.writeText) {
-                navigator.clipboard.writeText(md).then(() => notify('已复制整张表格 Markdown')).catch(() => {});
+                navigator.clipboard.writeText(md).then(() => notify('已复制整张表格 Markdown')).catch(notifyCopyError);
             } else {
                 try {
                     const ta = document.createElement('textarea');
@@ -389,10 +400,16 @@ class TableControlsView {
                     ta.style.cssText = 'position:fixed;opacity:0;';
                     document.body.appendChild(ta);
                     ta.select();
-                    document.execCommand('copy');
+                    const ok = document.execCommand('copy');
                     ta.remove();
-                    notify('已复制整张表格 Markdown');
-                } catch (_err) {}
+                    if (ok) {
+                        notify('已复制整张表格 Markdown');
+                    } else {
+                        notifyCopyError();
+                    }
+                } catch (_err) {
+                    notifyCopyError();
+                }
             }
             return;
         }
@@ -402,7 +419,15 @@ class TableControlsView {
             this.setDangerPreview(null);
             deleteTableAtPos(this.editor, ctx.pos);
             settleEditorFocusAfterAction(this.view, { keepFocusOnDesktop: true });
-            notify('已删除表格', 'info');
+            if (typeof window.undoSnackbar?.show === 'function') {
+                window.undoSnackbar.show({
+                    message: '已删除表格',
+                    undoLabel: '撤销',
+                    onUndo: () => this.editor?.commands?.undo?.(),
+                });
+            } else {
+                notify('已删除表格（Ctrl+Z 可撤销）', 'info');
+            }
             return;
         }
 
@@ -563,6 +588,7 @@ class TableControlsView {
         this.view.dom.removeEventListener('pointermove', this.onDomPointerMove);
         this.view.dom.removeEventListener('pointerleave', this.onDomPointerLeave);
         document.removeEventListener('scroll', this.onScroll, { capture: true });
+        document.removeEventListener('keydown', this.onDocumentKeydown);
         window.removeEventListener('resize', this.onResize);
         this.toolbar.remove();
         this.edgeAddRow.remove();

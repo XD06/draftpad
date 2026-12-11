@@ -16,6 +16,14 @@ const DRAFT_KEY_PREFIX = 'dumbpad_canvas_draft_v1_';
 
 const externalDataUrlCache = new Map();
 
+function escapeCanvasHtml(str) {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
 function blobToDataUrl(blob) {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -188,7 +196,7 @@ export function createCanvasManager(options = {}) {
                 </div>
                 <div class="canvas-topbar-right">
                     <span class="canvas-sync-badge" id="canvas-sync-badge" data-state="synced">已同步</span>
-                    <button type="button" class="canvas-tool-btn" id="canvas-outline-btn" title="思维导图大纲" aria-label="大纲">
+                    <button type="button" class="canvas-tool-btn" id="canvas-outline-btn" title="思维导图大纲" aria-label="大纲" aria-pressed="false">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <line x1="8" y1="6" x2="21" y2="6"></line>
                             <line x1="8" y1="12" x2="21" y2="12"></line>
@@ -283,7 +291,27 @@ export function createCanvasManager(options = {}) {
         });
 
         outlineBtnEl.addEventListener('click', () => {
-            host?.toggleOutline?.();
+            const nextOpen = Boolean(host?.toggleOutline?.());
+            outlineBtnEl.classList.toggle('is-active', nextOpen);
+            outlineBtnEl.setAttribute('aria-pressed', String(nextOpen));
+        });
+
+        const retrySyncFromBadge = () => {
+            if (!statusBadgeEl) return;
+            const st = statusBadgeEl.dataset.state;
+            if (st === 'error' || st === 'local') {
+                void flushSave({ force: true });
+            }
+        };
+        statusBadgeEl?.addEventListener('click', retrySyncFromBadge);
+        statusBadgeEl?.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                const st = statusBadgeEl.dataset.state;
+                if (st === 'error' || st === 'local') {
+                    event.preventDefault();
+                    void flushSave({ force: true });
+                }
+            }
         });
 
         fitBtnEl.addEventListener('click', () => {
@@ -291,20 +319,30 @@ export function createCanvasManager(options = {}) {
         });
 
         exportBtnEl.addEventListener('click', async () => {
-            if (!host) return;
-            const dataUrl = await host.exportWebpBase64();
-            if (!dataUrl) {
-                onToast('画布为空或导出失败', 'info');
+            if (!host || exportBtnEl.disabled) return;
+            const liveCount = (host.getSanitizedScene?.()?.elements || []).filter(el => el && !el.isDeleted).length;
+            if (liveCount === 0) {
+                onToast('画布暂无内容可导出', 'info');
                 return;
             }
-            const a = document.createElement('a');
-            a.href = dataUrl.startsWith('data:') ? dataUrl : `data:image/webp;base64,${dataUrl}`;
-            const safeName = (activeMeta?.name || 'canvas').replace(/[\\/:*?"<>|]+/g, '_');
-            a.download = `${safeName}.webp`;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            onToast('已导出画布预览图', 'success');
+            exportBtnEl.disabled = true;
+            try {
+                const dataUrl = await host.exportWebpBase64();
+                if (!dataUrl) {
+                    onToast('导出图片失败，请重试', 'error');
+                    return;
+                }
+                const a = document.createElement('a');
+                a.href = dataUrl.startsWith('data:') ? dataUrl : `data:image/webp;base64,${dataUrl}`;
+                const safeName = (activeMeta?.name || 'canvas').replace(/[\\/:*?"<>|]+/g, '_');
+                a.download = `${safeName}.webp`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                onToast('已导出画布预览图', 'success');
+            } finally {
+                exportBtnEl.disabled = false;
+            }
         });
 
         conflictBannerEl.addEventListener('click', async (event) => {
@@ -312,6 +350,14 @@ export function createCanvasManager(options = {}) {
             if (!btn || !conflictServerData || !activeCanvasId) return;
             const action = btn.dataset.conflictAction;
             if (action === 'use-server') {
+                if (isDirty && typeof window.confirmationManager?.show === 'function') {
+                    const ok = await window.confirmationManager.show(
+                        '采用云端最新版本？',
+                        '当前有尚未同步到云端的本地修改，采用云端版本将覆盖这些修改。',
+                        { confirmText: '覆盖本地修改', cancelText: '取消', type: 'danger' }
+                    );
+                    if (!ok) return;
+                }
                 baseVersion = conflictServerData.currentVersion;
                 activeMeta = conflictServerData.canvas || activeMeta;
                 if (titleInputEl && activeMeta?.name) titleInputEl.value = activeMeta.name;
@@ -336,6 +382,16 @@ export function createCanvasManager(options = {}) {
         if (!statusBadgeEl) return;
         statusBadgeEl.dataset.state = state;
         statusBadgeEl.textContent = text;
+        const canRetry = state === 'error' || state === 'local';
+        if (canRetry) {
+            statusBadgeEl.setAttribute('role', 'button');
+            statusBadgeEl.setAttribute('tabindex', '0');
+            statusBadgeEl.setAttribute('title', state === 'error' ? '点击重试同步' : '点击立即同步');
+        } else {
+            statusBadgeEl.removeAttribute('role');
+            statusBadgeEl.removeAttribute('tabindex');
+            statusBadgeEl.removeAttribute('title');
+        }
     }
 
     function showConflict(serverData) {
@@ -423,7 +479,7 @@ export function createCanvasManager(options = {}) {
             }
 
             if (!result.ok) {
-                setStatus('error', '已存本机');
+                setStatus('error', '同步失败 · 点击重试');
                 onToast(result.data?.error || '保存画布失败，已暂存本机', 'error');
                 return false;
             }
@@ -445,7 +501,7 @@ export function createCanvasManager(options = {}) {
         } catch (err) {
             console.error('[canvas-manager] save failed:', err);
             if (activeCanvasId === targetId) {
-                setStatus('local', '已存本机');
+                setStatus('error', '同步失败 · 点击重试');
             }
             return false;
         } finally {
@@ -551,7 +607,7 @@ export function createCanvasManager(options = {}) {
                     const nextFp = sceneFingerprint(sanitized);
                     if (nextFp === lastSavedFingerprint) return;
                     isDirty = true;
-                    setStatus('local', '已存本机');
+                    setStatus('local', '等待同步');
                     writeLocalDraft(targetId, {
                         baseVersion,
                         updatedAt: Date.now(),
@@ -562,6 +618,11 @@ export function createCanvasManager(options = {}) {
                 onReady: () => {
                     if (seq !== activeLoadSeq) return;
                     revealMountedCanvas();
+                    if (outlineBtnEl) {
+                        const openNow = Boolean(host?.isOutlineOpen?.());
+                        outlineBtnEl.classList.toggle('is-active', openNow);
+                        outlineBtnEl.setAttribute('aria-pressed', String(openNow));
+                    }
                     if (restoredFromDraft) {
                         isDirty = true;
                         setStatus('local', '已恢复本机草稿');
@@ -585,7 +646,16 @@ export function createCanvasManager(options = {}) {
             console.error('[canvas-manager] open failed:', err);
             setStatus('error', '加载失败');
             if (stageEl) {
-                stageEl.innerHTML = `<div class="canvas-loading-overlay">画布加载失败：${err.message || '未知错误'}</div>`;
+                const msg = escapeCanvasHtml(err?.message || '未知错误');
+                stageEl.innerHTML = `
+                    <div class="canvas-loading-overlay">
+                        <div class="canvas-loading-error-msg">画布加载失败：${msg}</div>
+                        <button type="button" class="btn-secondary canvas-load-retry">重试</button>
+                    </div>
+                `;
+                stageEl.querySelector('.canvas-load-retry')?.addEventListener('click', () => {
+                    void open(targetId, { returnTo });
+                });
             }
             onToast(err.message || '画布加载失败', 'error');
             return false;

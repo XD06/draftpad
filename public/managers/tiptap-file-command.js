@@ -83,7 +83,9 @@ function renderUploadCardWidgetDom(item, view) {
 
     const progressFill = document.createElement('span');
     progressFill.className = 'article-upload-progress-fill';
+    const initialScale = (item.phase === 'error' ? 100 : percent) / 100;
     progressFill.style.width = `${item.phase === 'error' ? 100 : percent}%`;
+    progressFill.style.setProperty('--upload-scale', String(initialScale));
     progress.append(progressFill);
 
     content.append(heading, statusEl, progress);
@@ -93,8 +95,10 @@ function renderUploadCardWidgetDom(item, view) {
     actions.className = 'article-upload-actions';
     actions.hidden = item.phase !== 'error';
 
+    // 保留 removeBtn 作为第一个 button，确保既有点选清理契约一致；CSS row-reverse 让重试在左侧显示
     const removeBtn = document.createElement('button');
     removeBtn.type = 'button';
+    removeBtn.className = 'article-upload-remove';
     removeBtn.textContent = '移除';
     removeBtn.addEventListener('click', (event) => {
         event.preventDefault();
@@ -105,12 +109,29 @@ function renderUploadCardWidgetDom(item, view) {
         }));
     });
     actions.append(removeBtn);
+
+    let retryBtn = null;
+    if (typeof item.onRetry === 'function' && item.file) {
+        retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'article-upload-retry';
+        retryBtn.textContent = '重试';
+        retryBtn.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (item.phase === 'uploading' || item.phase === 'processing') return;
+            void item.onRetry(item);
+        });
+        actions.append(retryBtn);
+    }
+
     card.append(actions);
 
     item.dom = card;
     item.statusEl = statusEl;
     item.progressFill = progressFill;
     item.actions = actions;
+    item.retryBtn = retryBtn;
 
     return card;
 }
@@ -121,7 +142,7 @@ export function updateUploadProgress(item, progress = {}) {
     if (typeof progress.percent === 'number') item.percent = progress.percent;
     if (typeof progress.total === 'number') item.total = progress.total;
     if (typeof progress.loaded === 'number') item.loaded = progress.loaded;
-    if (progress.error) item.error = progress.error;
+    if ('error' in progress) item.error = progress.error;
 
     if (!item.dom) return;
 
@@ -129,17 +150,71 @@ export function updateUploadProgress(item, progress = {}) {
     if (item.phase === 'error') {
         item.dom.classList.add('is-error');
         if (item.statusEl) item.statusEl.textContent = item.error || '上传失败';
-        if (item.progressFill) item.progressFill.style.width = '100%';
+        if (item.progressFill) {
+            item.progressFill.style.width = '100%';
+            item.progressFill.style.setProperty('--upload-scale', '1');
+        }
         if (item.actions) item.actions.hidden = false;
+        if (item.retryBtn) item.retryBtn.disabled = false;
         item.dom.setAttribute('aria-label', `${item.file?.name || '文件'}，上传失败`);
     } else if (item.phase === 'processing') {
+        item.dom.classList.remove('is-error');
         if (item.statusEl) item.statusEl.textContent = '服务器处理中…';
-        if (item.progressFill) item.progressFill.style.width = '100%';
+        if (item.progressFill) {
+            item.progressFill.style.width = '100%';
+            item.progressFill.style.setProperty('--upload-scale', '1');
+        }
+        if (item.actions) item.actions.hidden = true;
         item.dom.setAttribute('aria-label', `${item.file?.name || '文件'}，服务器处理中…`);
     } else {
+        item.dom.classList.remove('is-error');
         if (item.statusEl) item.statusEl.textContent = `上传中 ${roundPercent}%`;
-        if (item.progressFill) item.progressFill.style.width = `${roundPercent}%`;
+        if (item.progressFill) {
+            item.progressFill.style.width = `${roundPercent}%`;
+            item.progressFill.style.setProperty('--upload-scale', String(roundPercent / 100));
+        }
+        if (item.actions) item.actions.hidden = true;
         item.dom.setAttribute('aria-label', `${item.file?.name || '文件'}，上传中 ${roundPercent}%`);
+    }
+}
+
+export async function retryUploadCardItem(adapter, item, buildMarkdown) {
+    if (!adapter || !item?.file) return false;
+    const view = adapter.editor?.view;
+    const assetApi = adapter.assetApi || new AssetApiClient({ maxFileBytes: adapter.assetMaxFileBytes ?? undefined });
+    adapter.assetApi = assetApi;
+    if (item.retryBtn) item.retryBtn.disabled = true;
+    updateUploadProgress(item, { phase: 'uploading', percent: 0, error: null });
+    try {
+        const onProgress = (p) => updateUploadProgress(item, p);
+        const asset = item.isImage
+            ? await assetApi.uploadImage(item.file, { onProgress })
+            : await assetApi.uploadFile(item.file, { onProgress });
+        const markdown = typeof buildMarkdown === 'function'
+            ? buildMarkdown(item.file, asset)
+            : (item.isImage ? buildArticleImageMarkdown(asset) : buildArticleFileMarkdown(asset));
+        const activeView = adapter.editor?.view || view;
+        const pluginState = activeView ? articleUploadProgressPluginKey.getState(activeView.state) : null;
+        const trackedItem = pluginState?.items?.find?.((entry) => entry.id === item.id);
+        const targetPos = trackedItem?.pos ?? item.pos ?? adapter.editor?.state?.selection?.from ?? 0;
+        if (activeView) {
+            activeView.dispatch(activeView.state.tr.setMeta(articleUploadProgressPluginKey, {
+                type: 'REMOVE_UPLOADS',
+                ids: [item.id],
+            }));
+        }
+        if (markdown && adapter.editor?.commands?.insertContentAt) {
+            const docSize = adapter.editor.state.doc.content.size;
+            const anchor = Math.max(0, Math.min(targetPos, docSize));
+            adapter.editor.commands.insertContentAt(anchor, markdown);
+            adapter.notifyEditorValueChanged?.(adapter.getValue());
+        }
+        return true;
+    } catch (error) {
+        console.error(`Failed to retry article ${item.isImage ? 'image' : 'file'} upload:`, error);
+        updateUploadProgress(item, { phase: 'error', error: error?.message || '上传失败' });
+        window.toaster?.show?.(`${item.isImage ? '图片' : '文件'}重试上传失败，请检查网络`, 'error', false, 3200);
+        return false;
     }
 }
 
@@ -356,6 +431,8 @@ export function createFileCommandController(adapter) {
                     statusEl: null,
                     progressFill: null,
                     actions: null,
+                    retryBtn: null,
+                    onRetry: (failedItem) => retryUploadCardItem(adapter, failedItem, buildArticleUploadMarkdown),
                 };
             });
 
@@ -407,30 +484,55 @@ export function createFileCommandController(adapter) {
             }
             if (failures.length) {
                 const label = failures.some(file => isImageFile(file)) ? '图片' : '文件';
-                window.toaster?.show?.(`${label}上传失败，请重试`, 'error', false, 3200);
+                window.toaster?.show?.(`${label}上传失败，点击卡片上的「重试」即可继续`, 'error', false, 3600);
             }
             pendingPos = null;
             pendingSourceRange = null;
             return;
         }
 
-        // 源码模式
+        // 源码模式：先记录并删去 /file 锚点（若在上传期间继续编辑，按文本前后缀映射新落点）
+        const capturedRange = pendingSourceRange;
+        let sourceTextarea = adapter.getSourceTextarea();
+        let sourceInsertPos = capturedRange ? Math.max(0, Number(capturedRange.start) || 0) : 0;
+        let lastTrackedValue = sourceTextarea ? sourceTextarea.value : '';
         deletePendingCommand();
+        if (sourceTextarea) {
+            sourceInsertPos = Math.max(0, Math.min(sourceTextarea.selectionStart ?? sourceInsertPos, sourceTextarea.value.length));
+            lastTrackedValue = sourceTextarea.value;
+        }
+        const trackSourceEdits = () => {
+            if (!sourceTextarea) return;
+            const nextVal = sourceTextarea.value;
+            const prevLen = lastTrackedValue.length;
+            const nextLen = nextVal.length;
+            if (nextLen !== prevLen) {
+                let commonPrefix = 0;
+                const minLen = Math.min(prevLen, nextLen);
+                while (commonPrefix < minLen && lastTrackedValue[commonPrefix] === nextVal[commonPrefix]) {
+                    commonPrefix += 1;
+                }
+                if (commonPrefix <= sourceInsertPos) {
+                    sourceInsertPos = Math.max(0, Math.min(nextLen, sourceInsertPos + (nextLen - prevLen)));
+                }
+            }
+            lastTrackedValue = nextVal;
+        };
+        sourceTextarea?.addEventListener('input', trackSourceEdits);
+
         if (files.length === 1) {
             window.toaster?.show?.(`正在上传 ${files[0].name}…`, 'info', false, 2400);
         } else {
             window.toaster?.show?.(`正在上传 ${files.length} 个文件…`, 'info', false, 2400);
         }
 
+        let processingNotified = false;
         const uploads = files.map((file) => {
             const isImage = isImageFile(file);
-            let lastPercent = 0;
-            const onProgress = ({ phase, percent }) => {
-                if (phase === 'processing') {
-                    window.toaster?.show?.(`服务器处理中：${file.name}…`, 'info', false, 1800);
-                } else if (typeof percent === 'number' && percent - lastPercent >= 15) {
-                    lastPercent = percent;
-                    window.toaster?.show?.(`上传中 ${percent}%：${file.name}`, 'info', false, 1200);
+            const onProgress = ({ phase }) => {
+                if (phase === 'processing' && !processingNotified) {
+                    processingNotified = true;
+                    window.toaster?.show?.(`正在处理上传内容…`, 'info', false, 1800);
                 }
             };
             const upload = isImage
@@ -441,26 +543,30 @@ export function createFileCommandController(adapter) {
 
         const markdowns = [];
         const failures = [];
-        await Promise.all(uploads.map(async (item, index) => {
-            try {
-                const asset = await item.upload;
-                markdowns[index] = buildArticleUploadMarkdown(files[index], asset);
-            } catch (error) {
-                console.error(`Failed to upload article ${item.isImage ? 'image' : 'file'}:`, error);
-                failures.push(files[index]);
-            }
-        }));
+        try {
+            await Promise.all(uploads.map(async (item, index) => {
+                try {
+                    const asset = await item.upload;
+                    markdowns[index] = buildArticleUploadMarkdown(files[index], asset);
+                } catch (error) {
+                    console.error(`Failed to upload article ${item.isImage ? 'image' : 'file'}:`, error);
+                    failures.push(files[index]);
+                }
+            }));
 
-        const ready = markdowns.filter(Boolean);
-        if (ready.length) {
-            insertIntoSourceMode(ready);
+            const ready = markdowns.filter(Boolean);
+            if (ready.length) {
+                insertIntoSourceMode(ready, sourceInsertPos);
+            }
+            if (failures.length) {
+                const label = failures.some(file => isImageFile(file)) ? '图片' : '文件';
+                window.toaster?.show?.(`${label}上传失败，请重试`, 'error', false, 3200);
+            }
+        } finally {
+            sourceTextarea?.removeEventListener('input', trackSourceEdits);
+            pendingPos = null;
+            pendingSourceRange = null;
         }
-        if (failures.length) {
-            const label = failures.some(file => isImageFile(file)) ? '图片' : '文件';
-            window.toaster?.show?.(`${label}上传失败，/file 未替换，请重试`, 'error', false, 3200);
-        }
-        pendingPos = null;
-        pendingSourceRange = null;
     }
 
     function insertIntoWysiwyg(markdowns) {
@@ -478,16 +584,38 @@ export function createFileCommandController(adapter) {
         restoreEditorFocus();
     }
 
-    function insertIntoSourceMode(markdowns) {
+    function insertIntoSourceMode(markdowns, trackedOffset = null) {
+        const payload = markdowns.join('\n\n');
+        // 若用户上传期间切回了所见即所得模式，无缝插入当前编辑器选区，不丢已传文件。
+        if (!adapter.sourceMode) {
+            if (adapter.editor?.commands?.insertContentAt) {
+                const pos = adapter.editor.state.selection?.from ?? 0;
+                adapter.editor.commands.insertContentAt(pos, payload);
+                adapter.notifyEditorValueChanged(adapter.getValue());
+                restoreEditorFocus();
+                return;
+            }
+        }
         const textarea = adapter.getSourceTextarea();
         if (!textarea) return;
-        const replaced = replaceFileCommand(textarea.value, pendingSourceRange, markdowns.join('\n\n'));
-        if (!replaced) {
-            window.toaster?.show?.('插入位置已变化，请重新输入 /file', 'info', false, 3200);
-            return;
+        if (pendingSourceRange) {
+            const replaced = replaceFileCommand(textarea.value, pendingSourceRange, payload);
+            if (replaced) {
+                textarea.value = replaced.value;
+                textarea.setSelectionRange(replaced.selectionStart, replaced.selectionEnd);
+                adapter.notifyEditorValueChanged(textarea.value);
+                textarea.focus();
+                return;
+            }
         }
-        textarea.value = replaced.value;
-        textarea.setSelectionRange(replaced.selectionStart, replaced.selectionEnd);
+        const text = textarea.value;
+        const pos = Math.max(0, Math.min(
+            trackedOffset !== null ? trackedOffset : (textarea.selectionStart ?? text.length),
+            text.length
+        ));
+        textarea.value = `${text.slice(0, pos)}${payload}${text.slice(pos)}`;
+        const caret = pos + payload.length;
+        textarea.setSelectionRange(caret, caret);
         adapter.notifyEditorValueChanged(textarea.value);
         textarea.focus();
     }

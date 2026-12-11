@@ -357,8 +357,8 @@ export default class SettingsManager {
     const appSettings = this.defaultSettings();
 
     if (this.settingsInputAutoSaveStatusInterval) {
-      let newInterval = parseInt(this.settingsInputAutoSaveStatusInterval.value.trim());
-      if (isNaN(newInterval) || newInterval <= 0) newInterval = null;
+      let newInterval = parseInt(this.settingsInputAutoSaveStatusInterval.value.trim(), 10);
+      if (isNaN(newInterval) || newInterval < 0) newInterval = 0;
       appSettings.saveStatusMessageInterval = newInterval;
     }
 

@@ -28,16 +28,14 @@
 .dp-intel-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 1200;
+    z-index: 4400;
     display: flex;
     align-items: center;
     justify-content: center;
     padding: 20px;
-    background: rgba(15, 23, 42, 0.34);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    background: rgba(15, 23, 42, 0.42);
     opacity: 0;
-    transition: opacity 0.18s ease;
+    transition: opacity 0.18s var(--motion-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .dp-intel-backdrop[hidden] {
@@ -190,7 +188,7 @@
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
-    transition: all 0.14s ease;
+    transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
 }
 
 .dp-intel-chip:hover {
@@ -402,7 +400,7 @@
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
-    transition: all 0.14s ease;
+    transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease, transform var(--motion-dur-micro, 150ms) var(--motion-ease-press, cubic-bezier(0.2, 0, 0, 1));
 }
 
 .dp-intel-btn:hover {
@@ -612,5 +610,43 @@
 
     .dp-intel-grid-2 {
         grid-template-columns: 1fr;
+    }
+}
+
+.dp-intel-icon-btn.is-spinning svg {
+    animation: dpIntelSpin 0.8s linear infinite;
+}
+
+@keyframes dpIntelSpin {
+    to { transform: rotate(360deg); }
+}
+
+.dp-intel-expand-wrap {
+    margin-top: 8px;
+    display: flex;
+    justify-content: center;
+}
+
+.dp-intel-quick-projects {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.dp-intel-chip-mini {
+    height: 22px;
+    padding: 0 7px;
+    font-size: 11px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .dp-intel-backdrop,
+    .dp-intel-modal,
+    .dp-intel-chip,
+    .dp-intel-btn {
+        transition-duration: 0.01ms !important;
+    }
+    .dp-intel-icon-btn.is-spinning svg {
+        animation: none !important;
     }
 }

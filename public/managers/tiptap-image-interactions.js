@@ -646,12 +646,24 @@ class ArticleImageInteractionView {
             if (event.key !== 'Escape') return;
             if (!this.lightbox.hidden) {
                 event.preventDefault();
+                event.stopPropagation();
                 this.closeLightbox();
+                return;
+            }
+            if (!this.sizeMenu.hidden) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.hideSizeMenu();
+                return;
+            }
+            if (!this.fileMenu.hidden) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.hideFileMenu();
             }
         };
-        // 软键盘开合（visualViewport resize）：菜单是 fixed 定位，键盘把它顶出
-        // 可见区时按锚元素重新夹取位置——「菜单先开、键盘后弹/收」的场景
-        // （点按夺焦残留）不再停在键盘后面。
+        // 软键盘开合与滚动重算位置：菜单是 fixed 定位，键盘或页面滚动时
+        // 按锚元素重新夹取位置，避免浮层停在原地与目标图片/附件脱节。
         this.handleViewportResize = () => {
             if (!this.sizeMenu.hidden && this.activeImage?.isConnected) {
                 this.positionMenuUnderElement(this.sizeMenu, this.activeImage, 210);
@@ -660,7 +672,11 @@ class ArticleImageInteractionView {
                 this.positionMenuUnderElement(this.fileMenu, this.activeFileLink, 68);
             }
         };
+        this.handleScroll = () => this.handleViewportResize();
         window.visualViewport?.addEventListener('resize', this.handleViewportResize);
+        window.visualViewport?.addEventListener('scroll', this.handleScroll);
+        window.addEventListener('resize', this.handleViewportResize, { passive: true });
+        window.addEventListener('scroll', this.handleScroll, { capture: true, passive: true });
 
         // 与旧 bindArticleImageInteractions 同机制：直接在 view.dom 挂 DOM 监听。
         // 不用 PM 的 handleClick prop——它依赖 PM 鼠标管线（posAtCoords /
@@ -716,7 +732,7 @@ class ArticleImageInteractionView {
             <button type="button" class="article-image-fullscreen" data-image-fullscreen title="查看大图" aria-label="查看大图">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5"></path><path d="M16 3h5v5"></path><path d="M21 16v5h-5"></path><path d="M3 16v5h5"></path></svg>
             </button>
-            <button type="button" class="article-image-rename" data-image-rename title="重命名图片 / Alt" aria-label="重命名图片 / Alt">
+            <button type="button" class="article-image-rename" data-image-rename title="重命名图片 / 描述" aria-label="重命名图片 / 描述">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>
             </button>
             <button type="button" class="article-image-delete" data-image-delete title="删除图片" aria-label="删除图片">
@@ -833,6 +849,7 @@ class ArticleImageInteractionView {
             else if (event.pointerType) markTouchPointerActivity();
             if (event.target.closest('[data-file-view]')) {
                 const link = this.activeFileLink;
+                this.hideFileMenu();
                 if (link && typeof window.openAttachmentViewer === 'function') {
                     window.openAttachmentViewer(describeArticleFileLink(link), link);
                 }
@@ -2032,6 +2049,9 @@ class ArticleImageInteractionView {
         document.removeEventListener('mousedown', this.handleDocumentMousedown);
         document.removeEventListener('pointerdown', this.handleDocumentPointerDown);
         window.visualViewport?.removeEventListener('resize', this.handleViewportResize);
+        window.visualViewport?.removeEventListener('scroll', this.handleScroll);
+        window.removeEventListener('resize', this.handleViewportResize);
+        window.removeEventListener('scroll', this.handleScroll, { capture: true });
         document.body.classList.remove('article-image-lightbox-open');
         this.sizeMenu.remove();
         this.lightbox.remove();

@@ -1173,6 +1173,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             confirmationManagerInstance?.close?.();
         }
     };
+    window.confirmationManager = confirmationManager;
     let undoSnackbarInstance = null;
     let undoSnackbarLoader = null;
     let listDeleteMotionMod = null;
@@ -1279,7 +1280,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 .catch((error) => {
                     thoughtsManagerLoader = null;
                     console.warn('Failed to load thoughts manager:', error);
-                    toaster.show('Failed to load thoughts', 'error', true);
+                    toaster.show('Thoughts 加载失败，请重试', 'error', false, 4000);
                     throw error;
                 });
         }
@@ -1315,7 +1316,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 .catch(error => {
                     instantDraftsManagerLoader = null;
                     console.warn('Failed to load instant drafts:', error);
-                    toaster.show('即时草稿加载失败', 'error', true);
+                    toaster.show('即时草稿加载失败，请重试', 'error', false, 4000);
                     throw error;
                 });
         }
@@ -1717,6 +1718,17 @@ document.addEventListener('DOMContentLoaded', async () => {
                             desktopWorkbench.toggleRightSidebar(true);
                         } else {
                             setArticleTocDrawerVisible(true);
+                        }
+                    },
+                    onOpenThought: async (thoughtId = '') => {
+                        try {
+                            const manager = await ensureThoughtsManager();
+                            await workspaceRouter?.navigate('thoughts');
+                            if (thoughtId) {
+                                await manager?.revealThoughtById?.(thoughtId);
+                            }
+                        } catch (_error) {
+                            // ensureThoughtsManager already surfaces errors
                         }
                     },
                     toaster
@@ -2434,27 +2446,36 @@ document.addEventListener('DOMContentLoaded', async () => {
     function renderCloudStatus(status) {
         if (!settingsCloudStatus) return;
         const inventory = status.inventory || {};
-        const stats = [
-            ['当前来源', status.backend === 's3' ? '云端 S3' : '本地 data'],
-            ['存储布局', status.layout || '-'],
-            ['Bucket', status.s3?.bucket || '-'],
-            ['应用根目录', status.s3?.spaceRoot || '-'],
-            ['数据空间', status.s3?.prefix || '-'],
-            ['对象数量', Number.isFinite(inventory.objectCount) ? inventory.objectCount : '-'],
-            ['空间大小', Number.isFinite(inventory.totalBytes) ? formatBytes(inventory.totalBytes) : '-'],
-            ['区域', status.s3?.region || '-'],
-            ['本地目录', status.dataDir || '-']
-        ];
+        const isS3 = status.backend === 's3';
+        const stats = isS3
+            ? [
+                ['当前来源', '云端 S3'],
+                ['存储布局', status.layout || '-'],
+                ['Bucket', status.s3?.bucket || '-'],
+                ['应用根目录', status.s3?.spaceRoot || '-'],
+                ['数据空间', status.s3?.prefix || '-'],
+                ['对象数量', Number.isFinite(inventory.objectCount) ? inventory.objectCount : '-'],
+                ['空间大小', Number.isFinite(inventory.totalBytes) ? formatBytes(inventory.totalBytes) : '-'],
+                ['区域', status.s3?.region || '-'],
+                ['本地目录', status.dataDir || '-']
+            ]
+            : [
+                ['当前来源', '本地目录'],
+                ['存储布局', status.layout || '-'],
+                ['本地目录', status.dataDir || '-']
+            ];
         settingsCloudStatus.innerHTML = stats.map(([label, value]) => `
             <div class="settings-cloud-stat">
                 <span>${escapeHtml(label)}</span>
                 <strong title="${escapeHtml(value)}">${escapeHtml(value)}</strong>
             </div>
         `).join('');
+        const spacePanel = settingsSpaceList?.closest?.('.settings-space-panel');
+        if (spacePanel) spacePanel.hidden = !isS3;
         if (settingsDataCloudSubtitle) {
-            settingsDataCloudSubtitle.textContent = status.backend === 's3'
+            settingsDataCloudSubtitle.textContent = isS3
                 ? '当前正在使用 S3 云端数据源。'
-                : '当前正在使用本地数据源。';
+                : '当前使用本地目录存储，所有文章与记录直接保存在本机。';
         }
         if (settingsTargetPrefix && !settingsTargetPrefix.value) {
             settingsTargetPrefix.value = status.s3?.prefix || '';
@@ -2526,9 +2547,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     async function selectCloudSpace(prefix) {
         if (!prefix) return;
+        const dirtyNotes = typeof getDirtyCachedNotes === 'function' ? getDirtyCachedNotes() : [];
+        if (hasUnsavedChanges || dirtyNotes.length > 0) {
+            toaster.show('检测到本地尚未同步的修改，切换前请注意先保存', 'info', false, 2800);
+        }
         const confirmed = await confirmationManager.show({
             title: '切换云端数据空间',
-            message: `将当前读写位置切换到「${prefix}」。页面会刷新以重新加载该数据空间。`,
+            message: `将当前读写位置切换到「${prefix}」${(hasUnsavedChanges || dirtyNotes.length > 0) ? '（当前存在未同步内容，页面即将刷新）' : '。页面会刷新以重新加载该数据空间'}。`,
             confirmText: '切换并刷新',
             cancelText: '取消',
             confirmType: 'danger'
@@ -2719,9 +2744,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             const typeLabel = item.type === 'instant_draft'
                 ? '即时草稿'
                 : (item.type === 'canvas' ? '画布' : (item.type === 'thought' ? 'Thought' : '文章'));
-            const displayTitle = (item.type === 'thought' || item.type === 'instant_draft')
-                ? compactTrashThoughtTitle(item.title)
-                : item.title || 'Untitled';
+            const displayTitle = item.type === 'thought' ? compactTrashThoughtTitle(item.title)
+                : item.type === 'instant_draft' ? compactTrashThoughtTitle(item.title)
+                    : (item.title || 'Untitled');
             const deletedAt = item.deletedAt ? formatCacheTime(item.deletedAt) : '-';
             return `
                 <div class="settings-trash-item" data-trash-id="${escapeHtml(item.trashId)}">
@@ -2752,30 +2777,36 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }
 
-    async function restoreTrashItem(trashId) {
-        const confirmed = await confirmationManager.show({
-            title: '恢复项目',
-            message: '恢复后会重新写入当前数据空间，并从垃圾桶移除。',
-            confirmText: '恢复',
-            cancelText: '取消'
-        });
-        if (!confirmed) return;
-        const panel = await ensureSettingsDataPanel();
-        const result = await panel.restoreTrashItem(trashId);
-        await refreshTrashList(false);
-        if (result.restored?.type === 'notepad') {
-            await loadNotepads();
-        } else if (result.restored?.type === 'canvas') {
-            await loadCanvasesList({ force: true });
-        } else if (result.restored?.type === 'instant_draft') {
-            await instantDraftsManager?.refreshWindowDrafts?.();
-        } else if (thoughtsManager?.isActive) {
-            await thoughtsManager.fetchThoughts();
+    async function restoreTrashItem(trashId, triggerBtn = null) {
+        if (triggerBtn) {
+            if (triggerBtn.disabled) return;
+            triggerBtn.disabled = true;
+            triggerBtn.textContent = '恢复中…';
         }
-        toaster.show('已恢复', 'success', false, 1600);
+        try {
+            const panel = await ensureSettingsDataPanel();
+            const result = await panel.restoreTrashItem(trashId);
+            await refreshTrashList(false);
+            if (result.restored?.type === 'notepad') {
+                await loadNotepads({ loadCurrentNote: false });
+            } else if (result.restored?.type === 'canvas') {
+                await loadCanvasesList({ force: true });
+            } else if (result.restored?.type === 'instant_draft') {
+                await instantDraftsManager?.refreshWindowDrafts?.();
+            } else if (thoughtsManager?.isActive) {
+                await thoughtsManager.fetchThoughts();
+            }
+            toaster.show('已恢复至原工作区', 'success', false, 1800);
+        } catch (error) {
+            if (triggerBtn) {
+                triggerBtn.disabled = false;
+                triggerBtn.textContent = '恢复';
+            }
+            toaster.show(error?.message || '恢复失败，请重试', 'error', false, 2800);
+        }
     }
 
-    async function deleteTrashItemPermanently(trashId) {
+    async function deleteTrashItemPermanently(trashId, triggerBtn = null) {
         const confirmed = await confirmationManager.show({
             title: '永久删除',
             message: '此操作会从垃圾桶中移除备份，无法再恢复。',
@@ -2784,25 +2815,38 @@ document.addEventListener('DOMContentLoaded', async () => {
             confirmType: 'danger'
         });
         if (!confirmed) return;
-        const panel = await ensureSettingsDataPanel();
-        await panel.deleteTrashItem(trashId);
-        await refreshTrashList(false);
-        toaster.show('已永久删除', 'success', false, 1600);
+        if (triggerBtn) triggerBtn.disabled = true;
+        try {
+            const panel = await ensureSettingsDataPanel();
+            await panel.deleteTrashItem(trashId);
+            await refreshTrashList(false);
+            toaster.show('已永久删除', 'success', false, 1600);
+        } catch (error) {
+            if (triggerBtn) triggerBtn.disabled = false;
+            toaster.show(error?.message || '永久删除失败', 'error', false, 2800);
+        }
     }
 
     async function emptyTrash() {
+        const countText = cachedTrashCount > 0 ? `共 ${cachedTrashCount} 项` : '全部';
         const confirmed = await confirmationManager.show({
             title: '清空垃圾桶',
-            message: '垃圾桶中的文章、Thought 和即时草稿备份都会被永久删除。',
-            confirmText: '清空',
+            message: `将永久删除垃圾桶中的${countText}记录，删除后无法恢复。`,
+            confirmText: cachedTrashCount > 0 ? `永久清空 (${cachedTrashCount})` : '清空',
             cancelText: '取消',
             confirmType: 'danger'
         });
         if (!confirmed) return;
-        const panel = await ensureSettingsDataPanel();
-        await panel.emptyTrash();
-        await refreshTrashList(false);
-        toaster.show('垃圾桶已清空', 'success', false, 1600);
+        if (settingsTrashEmpty) settingsTrashEmpty.disabled = true;
+        try {
+            const panel = await ensureSettingsDataPanel();
+            await panel.emptyTrash();
+            await refreshTrashList(false);
+            toaster.show('垃圾桶已清空', 'success', false, 1600);
+        } catch (error) {
+            if (settingsTrashEmpty) settingsTrashEmpty.disabled = false;
+            toaster.show(error?.message || '清空垃圾桶失败', 'error', false, 2800);
+        }
     }
 
     function formatAssetTimestamp(value) {
@@ -3154,10 +3198,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (!response.ok) throw new Error('Failed to generate share link');
             const data = await response.json();
             await navigator.clipboard.writeText(data.shareUrl);
-            toaster.show('Secure share link copied!', 'success');
+            toaster.show('分享链接已复制', 'success');
         } catch (err) {
             console.error(err);
-            toaster.show('Failed to copy share link', 'error');
+            toaster.show('复制分享链接失败', 'error');
         }
     }
 
@@ -3703,8 +3747,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (isValidNotepadId(currentNotepadId)) hasResolvedInitialNotepad = true;
             cacheNotepads(data['note_history']);
             if (loadCurrentNote) {
-                if (findNotepadByIdOrName(currentNotepads, currentNotepadId)) await selectNotepad(currentNotepadId);
-                else currentNotepadId = await selectNextNotepad(false);
+                if (findNotepadByIdOrName(currentNotepads, currentNotepadId)) await selectNotepad(currentNotepadId, '', null, { preserveWorkspace: true });
+                else currentNotepadId = await selectNextNotepad(false, { preserveWorkspace: true });
             } else if (findNotepadByIdOrName(currentNotepads, currentNotepadId)) {
                 updateSidebarSelection(currentNotepadId);
                 renderRecentFiles(currentNotepadId, currentNotepads, selectNotepad, deleteNotepadById, renameNotepadById, toggleNotepadPin);
@@ -4916,6 +4960,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     async function createNotepad() {
         const { content = '', throwOnError = false } = arguments[0] || {};
+        if (typeof workspaceRouter !== 'undefined' && workspaceRouter && workspaceRouter.activeWorkspace !== 'editor') {
+            await workspaceRouter.navigate?.('editor');
+        }
         const previousNotepads = [...currentNotepads];
         const previousNotepadId = currentNotepadId;
         flushPendingNoteSave();
@@ -5026,7 +5073,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         setCurrentNoteVersion(newNotepad.id, serverVersion);
                     }
                 }
-                toaster.show(`New notepad: ${mergedNotepad.name}`, 'success');
+                toaster.show(`新建文章「${mergedNotepad.name}」`, 'success');
                 return mergedNotepad;
             });
             notepadCreationsInFlight.set(optimisticNotepad.id, createPromise);
@@ -5036,9 +5083,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             currentNotepads = previousNotepads;
             renderNotepadLists(previousNotepadId);
             if (findNotepadByIdOrName(currentNotepads, previousNotepadId)) {
-                await selectNotepad(previousNotepadId);
+                await selectNotepad(previousNotepadId, '', null, { preserveWorkspace: true });
             }
-            toaster.show(err?.message || 'Error creating notepad', 'error', true);
+            toaster.show(err?.message || '新建文章失败，请重试', 'error', false, 4000);
             if (throwOnError) throw err;
             return null;
         } finally {
@@ -5057,6 +5104,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         closeMobileSidebar();
         
         showModal(renameModal, renameInput);
+        try {
+            renameInput?.select?.();
+        } catch (_err) {}
     }
 
     async function renameNotepad() {
@@ -5123,7 +5173,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     applyCurrentNotepadTitle();
                 }
                 wsClient.sendUpdate('notepad_change', { action: 'rename', notepadId: id, newName: result.name });
-                toaster.show('Renamed notepad');
+                toaster.show('已重命名');
             });
         } catch (err) {
             console.error('Error renaming notepad:', err);
@@ -5139,8 +5189,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             const message = err?.status === 409
                 ? '该 Notepad 已在其他设备更新，请刷新后再重命名'
-                : 'Error renaming notepad';
-            toaster.show(message, 'error', true);
+                : '重命名失败，请重试';
+            toaster.show(message, 'error', false, 4000);
         }
     }
 
@@ -5314,7 +5364,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const message = error?.status === 409
                 ? '该 Notepad 已在其他设备更新，请刷新后再置顶'
                 : '更新文章置顶状态失败';
-            toaster.show(message, 'error', true);
+            toaster.show(message, 'error', false, 4000);
         }
     }
 
@@ -6264,7 +6314,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     async function deleteNotepadById(id) {
         const notepad = currentNotepads.find(n => n.id === id);
         if (!notepad) return;
-        if (id === 'default') return toaster.show('Cannot delete the default notepad', 'error');
+        if (id === 'default') return toaster.show('默认文章不可删除', 'error');
 
         const wasActive = currentNotepadId === id;
         if (wasActive) closeMobileSidebar();
@@ -6284,7 +6334,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (wasActive && findNotepadByIdOrName(currentNotepads, nextNotepadId)) {
             const cachedNext = getCachedNote(nextNotepadId);
             if (cachedNext) renderCachedNotepad(nextNotepadId, cachedNext.content || '');
-            else void selectNotepad(nextNotepadId);
+            else void selectNotepad(nextNotepadId, '', null, { preserveWorkspace: true });
         }
 
         const entry = {
@@ -6333,7 +6383,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     renderCachedNotepad(id, previousContent);
                 }
                 renderNotepadLists(currentNotepadId);
-                toaster.show('Error deleting notepad', 'error', true);
+                toaster.show('删除文章失败，请重试', 'error', false, 4000);
             }
         })();
 
@@ -6467,7 +6517,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         a.download = `${name}.${extension}`;
         a.click();
         URL.revokeObjectURL(url);
-        toaster.show('Downloading...');
+        toaster.show('正在导出…');
     }
 
     let jsZipLoader = null;
@@ -6488,11 +6538,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         try {
             await ensureJSZip();
         } catch (_error) {
-            toaster.show('JSZip library not loaded', 'error');
+            toaster.show('ZIP 打包组件未就绪，请检查网络后重试', 'error');
             return;
         }
         const zip = new JSZip();
-        toaster.show('Preparing ZIP export...', 'info');
+        toaster.show('正在打包全部文章…', 'info');
         try {
             for (const notepad of currentNotepads) {
                 const response = await fetchWithPin('/api/notes/' + notepad.id);
@@ -6510,10 +6560,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             a.click();
             document.body.removeChild(a);
             URL.revokeObjectURL(url);
-            toaster.show('Export complete', 'success');
+            toaster.show('全部文章导出完成', 'success');
         } catch (err) {
             console.error('ZIP Export Error:', err);
-            toaster.show('Failed to create ZIP', 'error');
+            toaster.show('打包导出失败，请重试', 'error');
         }
     }
 
@@ -6707,9 +6757,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         setTimeout(trySearchJump, 50);
     }
 
-    async function selectNotepad(id, query = "", keywordJump = null) {
+    async function selectNotepad(id, query = "", keywordJump = null, { preserveWorkspace = false } = {}) {
         const selectedNotepad = findNotepadByIdOrName(currentNotepads, id);
         if (!selectedNotepad) return;
+        if (!preserveWorkspace && typeof workspaceRouter !== 'undefined' && workspaceRouter && workspaceRouter.activeWorkspace !== 'editor') {
+            await workspaceRouter.navigate?.('editor');
+        }
         if (document.body.classList.contains('canvas-active') || activeCanvasId) {
             await closeCanvasSurface({ skipFlush: false, updateHash: true });
             if (selectedNotepad.id === currentNotepadId && activeNotepadLoaded && !query) return;
@@ -6801,12 +6854,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         updateUrlWithNotepad(name);
     }
 
-    async function selectNextNotepad(forward = true) {
+    async function selectNextNotepad(forward = true, options = {}) {
         if (currentNotepads.length === 0) return currentNotepadId;
         const currentIdx = Math.max(0, currentNotepads.findIndex(p => p.id === currentNotepadId));
         const nextIdx = forward ? (currentIdx + 1) % currentNotepads.length : (currentIdx - 1 + currentNotepads.length) % currentNotepads.length;
         const nextId = currentNotepads[nextIdx].id;
-        await selectNotepad(nextId);
+        await selectNotepad(nextId, '', null, options);
         return nextId;
     }
 
@@ -6816,7 +6869,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     let editorFocusedBeforeModal = false;
+    let modalReturnFocus = null;
     function hideModal(modal, msg) {
+        if (!modal) return;
         if (modal === settingsModal) {
             hideHeatmapPopover();
             attachmentRenameMod?.closeActiveAttachmentRename?.();
@@ -6824,15 +6879,25 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         modal.classList.remove('visible');
         if (msg) toaster.show(msg);
-        const shouldRestoreFocus = editorFocusedBeforeModal
+        const shouldRestoreEditor = editorFocusedBeforeModal
             && !window.matchMedia?.('(max-width: 980px)')?.matches
             && !window.matchMedia?.('(pointer: coarse)')?.matches;
         editorFocusedBeforeModal = false;
-        if (shouldRestoreFocus) editor.focus();
+        const returnTarget = modalReturnFocus;
+        modalReturnFocus = null;
+        if (shouldRestoreEditor) {
+            editor.focus();
+        } else if (returnTarget && document.contains(returnTarget) && returnTarget !== document.body) {
+            try {
+                returnTarget.focus({ preventScroll: true });
+            } catch (_err) {}
+        }
     }
 
     function showModal(modal, focusEl) {
+        if (!modal) return;
         if (!document.querySelector('.modal.visible')) {
+            modalReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
             editorFocusedBeforeModal = Boolean(
                 editorInstance?.editorHasFocus?.()
                 || (editorInstance?.sourceMode && document.activeElement === editorInstance?.getSourceTextarea?.())
@@ -6846,9 +6911,18 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function closeAllModals() {
         if (settingsModal?.classList.contains('visible')) {
+            hideHeatmapPopover();
+            attachmentRenameMod?.closeActiveAttachmentRename?.();
             restoreSavedAppearancePreview();
         }
         document.querySelectorAll('.modal').forEach(m => m.classList.remove('visible'));
+    }
+
+    function hasBlockingOverlayOpen() {
+        return Boolean(
+            document.querySelector('.modal.visible, #modal-overlay.open, .intelligence-modal-overlay.is-open, .command-palette-overlay.active, #universal-confirmation-modal.visible, #clipboard-import-dialog:not([hidden]), .coauthor-drawer.is-open')
+            || (document.getElementById('attachment-rename-popover')?.hidden === false)
+        );
     }
 
     function addEventListeners() {
@@ -6901,9 +6975,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             return commandSearchLoader;
         };
 
-        // Wire search toggle button & shortcut: editor/today → command palette, thoughts → expand filter
+        // Wire search toggle button & shortcut: editor/today → toggle command palette, thoughts → expand filter
         openCommandSearch = () => {
-            void ensureCommandSearch().then((manager) => manager.open()).catch(() => {
+            void ensureCommandSearch().then((manager) => {
+                if (manager.isActive) manager.close();
+                else manager.open();
+            }).catch(() => {
                 toaster.show('搜索面板加载失败', 'error', false, 2400);
             });
         };
@@ -6939,9 +7016,6 @@ document.addEventListener('DOMContentLoaded', async () => {
                     .then(({ createIntelligencePanel }) => {
                         intelligencePanel = createIntelligencePanel({
                             onOpenNotepad: async (noteId, { sectionSlug = '', openTab = '' } = {}) => {
-                                if (window.location.hash && window.location.hash !== '#editor') {
-                                    window.location.hash = '';
-                                }
                                 await selectNotepad(noteId);
                                 if (sectionSlug) {
                                     setTimeout(() => {
@@ -6950,7 +7024,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                                 }
                                 if (openTab) {
                                     setTimeout(() => {
-                                        const tabBtn = document.querySelector(`[data-right-tab="${openTab}"]`);
+                                        if (desktopWorkbench?.isActive?.()) {
+                                            desktopWorkbench.toggleRightSidebar?.(true);
+                                        } else {
+                                            setArticleTocDrawerVisible(true);
+                                        }
+                                        const tabBtn = document.querySelector(`[data-coauthor-tab="${openTab}"]`)
+                                            || document.querySelector(`[data-right-tab="${openTab}"]`);
                                         tabBtn?.click?.();
                                     }, 160);
                                 }
@@ -6958,10 +7038,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                             onOpenCanvas: (canvasId) => {
                                 void openCanvasById(canvasId, { updateHash: true });
                             },
-                            onOpenThoughts: async () => {
+                            onOpenThoughts: async ({ thoughtId = '' } = {}) => {
                                 try {
-                                    await ensureThoughtsManager();
-                                    window.location.hash = 'thoughts';
+                                    const manager = await ensureThoughtsManager();
+                                    await workspaceRouter?.navigate('thoughts');
+                                    if (thoughtId) {
+                                        await manager?.revealThoughtById?.(thoughtId);
+                                    }
                                 } catch (_error) {
                                     // ensureThoughtsManager already reports load errors.
                                 }
@@ -7005,9 +7088,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             return intelligencePanelPromise;
         }
 
-        // 通知与整理中心（独立全局铃铛入口，不占用未来独立工作区「计划 / 反思」）
+        // 通知与整理中心（支持再次点击收回）
         document.getElementById('toggle-reminders')?.addEventListener('click', async () => {
             try {
+                if (intelligencePanel?.isOpen?.()) {
+                    intelligencePanel.close();
+                    return;
+                }
                 const panel = await ensureIntelligencePanel();
                 await panel.open('notifications');
             } catch (_error) {}
@@ -7046,7 +7133,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         copyAllBtn.addEventListener('click', async () => {
             const raw = editor.value;
-            if (!raw) return toaster.show('Nothing to copy', 'info');
+            if (!raw) return toaster.show('当前内容为空', 'info');
 
             // Render markdown to HTML
             const temp = document.createElement('div');
@@ -7103,7 +7190,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 toggleNewItemPopover(newNotepadHeaderBtn);
             });
         }
-        if (downloadNotepadHeaderBtn) downloadNotepadHeaderBtn.addEventListener('click', () => showModal(downloadModal, downloadCancel));
+        if (downloadNotepadHeaderBtn) downloadNotepadHeaderBtn.addEventListener('click', () => showModal(downloadModal, downloadClose));
         if (printNotepadHeaderBtn) printNotepadHeaderBtn.addEventListener('click', printNotepad);
         if (newNotepadSidebarBtn) newNotepadSidebarBtn.addEventListener('click', () => {
             createNotepad();
@@ -7116,11 +7203,24 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         renameConfirm.addEventListener('click', renameNotepad);
         renameCancel.addEventListener('click', () => hideModal(renameModal));
+        renameInput?.addEventListener('keydown', (e) => {
+            if (e.isComposing || e.keyCode === 229) return;
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                renameNotepad();
+            }
+        });
+        renameModal?.addEventListener('click', (e) => {
+            if (e.target === renameModal) hideModal(renameModal);
+        });
         if (deleteNotepadBtn) {
             deleteNotepadBtn.addEventListener('click', () => deleteNotepad());
         }
         deleteConfirm.addEventListener('click', doDeleteNotepad);
         deleteCancel.addEventListener('click', () => hideModal(deleteModal));
+        deleteModal?.addEventListener('click', (e) => {
+            if (e.target === deleteModal) hideModal(deleteModal);
+        });
         if (downloadNotepadBtn) downloadNotepadBtn.addEventListener('click', () => showModal(downloadModal, downloadClose));
         downloadTxt.addEventListener('click', () => { downloadNotepad('txt'); hideModal(downloadModal); });
         downloadMd.addEventListener('click', () => { downloadNotepad('md'); hideModal(downloadModal); });
@@ -7155,6 +7255,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (printNotepadBtn) printNotepadBtn.addEventListener('click', printNotepad);
         if (settingsButton) {
             settingsButton.addEventListener('click', () => {
+                if (settingsModal?.classList.contains('visible')) {
+                    hideModal(settingsModal);
+                    return;
+                }
                 const hasConflict = settingsButton.classList.contains('has-sync-conflict');
                 openSettingsModal(hasConflict ? { focusSyncPanel: true } : {});
             });
@@ -7173,6 +7277,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         if (settingsModal) {
             settingsModal.addEventListener('click', (event) => {
+                if (event.target === settingsModal) {
+                    hideModal(settingsModal);
+                    return;
+                }
                 const tabBtn = event.target.closest?.('[data-settings-tab]');
                 if (tabBtn?.dataset.settingsTab) {
                     switchSettingsTab(tabBtn.dataset.settingsTab);
@@ -7215,7 +7323,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             hideModal(settingsModal, '设置已保存');
             void syncShareThemeToServer(currentTheme, saved?.appearance);
         });
-        if (settingsReset) settingsReset.addEventListener('click', () => {
+        if (settingsReset) settingsReset.addEventListener('click', async () => {
+            const confirmed = await confirmationManager.show({
+                title: '恢复默认设置',
+                message: '将主题配色、自动保存提示和打印选项重置为初始默认值，不会影响你的文章与记录。',
+                confirmText: '恢复默认',
+                cancelText: '取消',
+                confirmType: 'danger'
+            });
+            if (!confirmed) return;
             const resetSettings = settingsManager.saveSettings(true);
             settingsManager.loadSettings();
             if (currentNotepadId) removeRenderedSnapshot(currentNotepadId);
@@ -7300,14 +7416,22 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const item = event.target.closest('[data-trash-id]');
                 if (!button || !item) return;
                 if (button.dataset.trashAction === 'restore') {
-                    restoreTrashItem(item.dataset.trashId);
+                    restoreTrashItem(item.dataset.trashId, button);
                 } else if (button.dataset.trashAction === 'delete') {
-                    deleteTrashItemPermanently(item.dataset.trashId);
+                    deleteTrashItemPermanently(item.dataset.trashId, button);
                 }
             });
         }
         if (settingsAssetsRefresh) settingsAssetsRefresh.addEventListener('click', () => refreshAssetsList(true));
         if (settingsAssetsList) {
+            settingsAssetsList.addEventListener('keydown', (event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                const button = event.target.closest('.settings-asset-name[data-asset-action="rename"]');
+                const item = event.target.closest('[data-asset-id]');
+                if (!button || !item) return;
+                event.preventDefault();
+                promptRenameAsset(item.dataset.assetId, button);
+            });
             settingsAssetsList.addEventListener('click', (event) => {
                 const button = event.target.closest('[data-asset-action]');
                 const item = event.target.closest('[data-asset-id]');
@@ -7376,10 +7500,14 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (!readModeBtn) return;
             editor.setReadingMode(isReadingMode);
 
-            // Update icons
+            // Update icons & accessibility state
             readModeBtn.querySelector('.read-icon').style.display = isReadingMode ? 'none' : 'block';
             readModeBtn.querySelector('.edit-icon').style.display = isReadingMode ? 'block' : 'none';
             readModeBtn.classList.toggle('active', isReadingMode);
+            readModeBtn.setAttribute('aria-pressed', String(isReadingMode));
+            const nextTip = isReadingMode ? '退出阅读模式 (Alt+R)' : '切换阅读模式 (Alt+R)';
+            readModeBtn.setAttribute('data-tooltip', nextTip);
+            readModeBtn.setAttribute('aria-label', isReadingMode ? '退出阅读模式' : '切换阅读模式');
 
             if (isReadingMode) {
                 document.body.classList.add('reading-mode-active');
@@ -7397,7 +7525,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             localStorage.setItem('dumbpad_reading_mode', isReadingMode);
             if (showToast) {
-                toaster.show(isReadingMode ? 'Reading Mode' : 'Editing Mode', 'info');
+                toaster.show(isReadingMode ? '已进入阅读模式' : '已进入编辑模式', 'info');
             }
         }
 
@@ -7448,8 +7576,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         if (themeToggle) {
+            themeToggle.setAttribute('aria-pressed', String(currentTheme === 'dark'));
             themeToggle.addEventListener('click', () => {
                 currentTheme = currentTheme === 'dark' ? 'light' : 'dark';
+                themeToggle.setAttribute('aria-pressed', String(currentTheme === 'dark'));
                 document.documentElement.setAttribute('data-theme', currentTheme);
                 syncThemeColorMeta(currentTheme);
                 previewManager.updateHighlightTheme(currentTheme);
@@ -7468,26 +7598,79 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape') closeAllModals();
+            if (e.key === 'Escape') {
+                // 按浮层从高到低每次仅关闭最顶层，避免一次按键穿透多层窗口
+                if (e.defaultPrevented) return;
+                if (document.getElementById('universal-confirmation-modal')?.classList.contains('visible')) return;
+                if (document.getElementById('attachment-rename-popover')?.hidden === false) return;
+                if (document.getElementById('modal-overlay')?.classList.contains('open')) return;
+                if (intelligencePanel?.isOpen?.()) return;
+                if (document.querySelector('.coauthor-drawer.is-open, .coauthor-keypoint-modal:not([hidden])')) return;
+                if (clipboardImportCoordinator?.isOpen?.()) return;
+                if (document.querySelector('.command-palette-overlay.active')) return;
+                if (settingsHeatmapPopover && !settingsHeatmapPopover.hidden) {
+                    e.preventDefault();
+                    hideHeatmapPopover();
+                    return;
+                }
+                const topmostModal = [deleteModal, renameModal, downloadModal, settingsModal]
+                    .find((modal) => modal?.classList?.contains('visible'));
+                if (topmostModal) {
+                    e.preventDefault();
+                    hideModal(topmostModal);
+                    return;
+                }
+                if (document.getElementById('sidebar-left')?.classList.contains('visible')
+                    || document.getElementById('sidebar-right')?.classList.contains('visible')) {
+                    e.preventDefault();
+                    setMobileSidebarVisible(false);
+                    setArticleTocDrawerVisible(false);
+                    return;
+                }
+                if (document.body.classList.contains('fab-expanded')) {
+                    e.preventDefault();
+                    document.body.classList.remove('fab-expanded');
+                    document.getElementById('fab-toggle-group')?.setAttribute('aria-expanded', 'false');
+                }
+                return;
+            }
             if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'Space') {
                 e.preventDefault();
-                if (clipboardImportCoordinator) {
+                if (clipboardImportCoordinator?.isOpen?.()) {
+                    clipboardImportCoordinator.close();
+                } else if (clipboardImportCoordinator) {
                     clipboardImportCoordinator?.open({ readClipboard: true });
                 } else {
                     void ensureClipboardImport().then((c) => c.open({ readClipboard: true })).catch(() => {});
                 }
                 return;
             }
+            const inEditorWorkspace = (workspaceRouter?.activeWorkspace ?? 'editor') === 'editor'
+                && !document.body.classList.contains('canvas-active');
+            if (hasBlockingOverlayOpen()) return;
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+                if (!inEditorWorkspace) return;
                 e.preventDefault();
                 editorInstance?.flushPendingInput?.();
                 clearTimeout(saveTimeout);
                 saveTimeout = null;
                 saveNotes(editor.value, false, true);
+                return;
             }
-            if ((e.ctrlKey || e.metaKey) && e.altKey && e.key === 'ArrowDown') { e.preventDefault(); selectNextNotepad(true); }
-            if ((e.ctrlKey || e.metaKey) && e.altKey && e.key === 'ArrowUp') { e.preventDefault(); selectNextNotepad(false); }
-            if (e.altKey && e.key.toLowerCase() === 'r') {
+            if ((e.ctrlKey || e.metaKey) && e.altKey && e.key === 'ArrowDown') {
+                if (!inEditorWorkspace) return;
+                e.preventDefault();
+                selectNextNotepad(true);
+                return;
+            }
+            if ((e.ctrlKey || e.metaKey) && e.altKey && e.key === 'ArrowUp') {
+                if (!inEditorWorkspace) return;
+                e.preventDefault();
+                selectNextNotepad(false);
+                return;
+            }
+            if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'r') {
+                if (!inEditorWorkspace) return;
                 e.preventDefault();
                 isReadingMode = !isReadingMode;
                 updateReadingMode(true);
@@ -7550,7 +7733,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const id = new URLSearchParams(window.location.search).get('id');
             if (id) {
                 const found = currentNotepads.find(n => n.id === id || n.name.toLowerCase() === id.toLowerCase());
-                if (found) selectNotepad(found.id);
+                if (found && found.id !== currentNotepadId) selectNotepad(found.id, '', null, { preserveWorkspace: true });
             }
         });
 
@@ -7661,7 +7844,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (scrollBtn) {
             const scrollStateByTarget = new WeakMap();
             const getActiveScrollTarget = () => {
-                const sourceEditor = document.querySelector('.typora-editor-shell.is-source-mode .typora-source-editor');
+                const sourceEditor = document.querySelector('.typora-editor-shell.is-source-mode .tiptap-source-textarea, .typora-editor-shell.is-source-mode .typora-source-editor');
                 if (sourceEditor && sourceEditor.scrollHeight > sourceEditor.clientHeight + 2) return sourceEditor;
 
                 const wysiwyg = document.querySelector('#hybrid-editor .vditor-wysiwyg')
@@ -7675,6 +7858,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             };
 
             const updateIcon = () => {
+                const label = scrollDir === 'down' ? '滚动到底部' : '回到顶部';
+                scrollBtn.setAttribute('title', label);
+                scrollBtn.setAttribute('aria-label', label);
                 if (scrollDir === 'down') {
                     scrollBtn.innerHTML = `
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -7687,6 +7873,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     </svg>`;
                 }
             };
+            updateIcon();
 
             const updateScrollDirection = (el) => {
                 if (!el) return;
@@ -7716,13 +7903,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                     ? (document.scrollingElement || document.documentElement)
                     : event.target;
                 if (!(target instanceof HTMLElement)) return;
-                if (!target.matches('.vditor-wysiwyg, .typora-source-editor, .thoughts-scroll-area') &&
+                if (!target.matches('.vditor-wysiwyg, .tiptap-source-textarea, .typora-source-editor, .thoughts-scroll-area') &&
                     target !== document.scrollingElement && target !== document.documentElement) {
                     return;
                 }
                 updateScrollDirection(target);
                 readingHeadroom.sync(target);
-                if (target.matches('.vditor-wysiwyg, .typora-source-editor')
+                if (target.matches('.vditor-wysiwyg, .tiptap-source-textarea, .typora-source-editor')
                     || target === document.scrollingElement
                     || target === document.documentElement) {
                     scheduleScrollPositionSave();
@@ -7743,6 +7930,19 @@ document.addEventListener('DOMContentLoaded', async () => {
             }, { passive: true });
 
             let scrollAnim = null;
+            const cancelScrollAnim = () => {
+                if (scrollAnim) {
+                    cancelAnimationFrame(scrollAnim);
+                    scrollAnim = null;
+                }
+            };
+            // 用户主动滚轮/触摸/按键时立刻让出控制权，不与人手抢滚动条
+            window.addEventListener('wheel', cancelScrollAnim, { passive: true });
+            window.addEventListener('touchstart', cancelScrollAnim, { passive: true });
+            window.addEventListener('pointerdown', (ev) => {
+                if (!scrollBtn.contains(ev.target)) cancelScrollAnim();
+            }, { passive: true });
+            window.addEventListener('keydown', cancelScrollAnim, { passive: true });
 
             scrollBtn.addEventListener('click', () => {
                 const el = getActiveScrollTarget();
@@ -7754,22 +7954,25 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const distance = endY - startY;
                 if (Math.abs(distance) < 2) return;
 
-                // Cancel any running animation
-                if (scrollAnim) cancelAnimationFrame(scrollAnim);
+                cancelScrollAnim();
+                if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+                    el.scrollTop = endY;
+                    return;
+                }
 
-                const duration = Math.min(1200, Math.max(400, Math.abs(distance) / 2));
+                const duration = Math.min(900, Math.max(320, Math.abs(distance) / 2.6));
                 const startTime = performance.now();
 
                 const animate = (now) => {
                     const elapsed = now - startTime;
                     const progress = Math.min(1, elapsed / duration);
-                    // easeInOutCubic
-                    const eased = progress < 0.5
-                        ? 4 * progress * progress * progress
-                        : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+                    // easeOutQuart for natural deceleration
+                    const eased = 1 - Math.pow(1 - progress, 4);
                     el.scrollTop = startY + distance * eased;
                     if (progress < 1) {
                         scrollAnim = requestAnimationFrame(animate);
+                    } else {
+                        scrollAnim = null;
                     }
                 };
 

@@ -2898,7 +2898,7 @@ export class HybridMarkdownEditor {
             if (!textarea) {
                 textarea = document.createElement('textarea');
                 textarea.className = 'tiptap-source-textarea';
-                textarea.setAttribute('aria-label', 'Markdown source');
+                textarea.setAttribute('aria-label', 'Markdown 源码');
                 // 挂进滚动层，和卡片 `.tiptap` 同级：同一套百分比基准、同一个
                 // 滚动容器，切换时 scrollTop 才有意义（挂在 shell 上会各滚各的）。
                 this.scroller.appendChild(textarea);

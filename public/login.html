@@ -105,9 +105,32 @@
                 return body;
             }
 
-            function renderError(message) {
+            function renderStatus(message = '', isSuccess = false) {
                 const error = content.querySelector('[data-login-error]');
-                if (error) error.textContent = message || '';
+                if (!error) return;
+                error.textContent = message || '';
+                error.classList.toggle('is-success', Boolean(message && isSuccess));
+            }
+
+            function renderError(message) {
+                renderStatus(message, false);
+            }
+
+            function setFormBusy(form, busy, busyLabel = '验证中…') {
+                if (!form) return;
+                const submitBtn = form.querySelector('button[type="submit"]');
+                if (!submitBtn) return;
+                if (busy) {
+                    submitBtn.dataset.idleHtml = submitBtn.innerHTML;
+                    submitBtn.disabled = true;
+                    submitBtn.textContent = busyLabel;
+                } else {
+                    submitBtn.disabled = false;
+                    if (submitBtn.dataset.idleHtml) {
+                        submitBtn.innerHTML = submitBtn.dataset.idleHtml;
+                        delete submitBtn.dataset.idleHtml;
+                    }
+                }
             }
 
             const EYE_ICON = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.7"/></svg>`;
@@ -154,14 +177,19 @@
                 refreshPanel();
                 content.querySelector('form').addEventListener('submit', async event => {
                     event.preventDefault();
+                    const form = event.currentTarget;
+                    const pinInput = content.querySelector('#legacy-pin');
                     renderError('');
-                    const pin = content.querySelector('#legacy-pin').value;
+                    const pin = pinInput.value;
+                    setFormBusy(form, true, '验证中…');
                     try {
                         await request('/api/verify-pin', { method: 'POST', body: JSON.stringify({ pin }) });
                         window.location.assign(redirectTarget());
                     } catch (error) {
-                        content.querySelector('#legacy-pin').value = '';
+                        setFormBusy(form, false);
+                        pinInput.value = '';
                         renderError(error.message);
+                        pinInput.focus();
                     }
                 });
             }
@@ -188,9 +216,14 @@
                 document.getElementById('start-recovery').addEventListener('click', renderRecoveryStart);
                 content.querySelector('form').addEventListener('submit', async event => {
                     event.preventDefault();
+                    const form = event.currentTarget;
+                    const passwordInput = content.querySelector('#login-password');
+                    const totpBox = content.querySelector('.dumbpad-login-totp');
+                    const totpInput = content.querySelector('#login-totp');
                     renderError('');
-                    const password = content.querySelector('#login-password').value;
-                    const totpCode = content.querySelector('#login-totp')?.value || '';
+                    const password = passwordInput.value;
+                    const totpCode = totpInput?.value || '';
+                    setFormBusy(form, true, '登录中…');
                     try {
                         await request('/api/auth/login', {
                             method: 'POST',
@@ -198,8 +231,22 @@
                         });
                         window.location.assign(redirectTarget());
                     } catch (error) {
-                        if (error.code === 'TOTP_REQUIRED' && !requireTotp) return renderV2Login({ requireTotp: true });
+                        setFormBusy(form, false);
+                        const totpShown = Boolean(totpBox?.classList.contains('is-visible'));
+                        if (error.code === 'TOTP_REQUIRED' && !totpShown && totpBox) {
+                            totpBox.classList.add('is-visible');
+                            totpInput?.setAttribute('required', '');
+                            totpInput?.focus();
+                            return;
+                        }
                         renderError(error.message);
+                        if (totpShown && totpInput && String(error.message || '').includes('验证码')) {
+                            totpInput.focus();
+                            totpInput.select?.();
+                        } else {
+                            passwordInput.focus();
+                            passwordInput.select?.();
+                        }
                     }
                 });
             }
@@ -253,11 +300,13 @@
                     <p class="dumbpad-login-error" data-login-error role="alert"></p>`;
                 refreshPanel();
                 document.getElementById('copy-recovery-secret').addEventListener('click', () => {
-                    navigator.clipboard?.writeText(recovery.totpSecret).then(() => renderError('密钥已复制。')).catch(() => renderError('请手动复制显示的密钥。'));
+                    navigator.clipboard?.writeText(recovery.totpSecret).then(() => renderStatus('密钥已复制到剪贴板', true)).catch(() => renderError('请手动复制显示的密钥。'));
                 });
                 content.querySelector('form').addEventListener('submit', async event => {
                     event.preventDefault();
+                    const form = event.currentTarget;
                     renderError('');
+                    setFormBusy(form, true, '确认中…');
                     try {
                         await request('/api/auth/recovery/confirm', {
                             method: 'POST',
@@ -265,7 +314,9 @@
                         });
                         window.location.assign(redirectTarget());
                     } catch (error) {
+                        setFormBusy(form, false);
                         renderError(error.message);
+                        content.querySelector('#recovery-totp')?.focus();
                     }
                 });
             }
@@ -304,7 +355,7 @@
             }
 
             function copySetupSecret() {
-                navigator.clipboard?.writeText(setup.totpSecret).then(() => renderError('密钥已复制，请添加到验证器。')).catch(() => renderError('请手动复制显示的密钥。'));
+                navigator.clipboard?.writeText(setup.totpSecret).then(() => renderStatus('密钥已复制，请添加到验证器。', true)).catch(() => renderError('请手动复制显示的密钥。'));
             }
 
             function renderSetupTotp() {
@@ -364,7 +415,8 @@
                     if (status.mode === 'login') return renderV2Login();
                     return renderLegacy();
                 } catch (error) {
-                    content.innerHTML = `<h2>暂时无法登录</h2><p class="dumbpad-login-lead">${escapeHtml(error.message)}</p>`;
+                    content.innerHTML = `<h2>暂时无法连接登录服务</h2><p class="dumbpad-login-lead">${escapeHtml(error.message)}</p><button id="retry-auth-init" type="button" class="dumbpad-login-secondary">重试连接</button>`;
+                    document.getElementById('retry-auth-init')?.addEventListener('click', initialize);
                 }
             }
 

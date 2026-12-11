@@ -31,6 +31,7 @@ export function createCommandSearchManager({
 }) {
     let overlay = null;
     let input = null;
+    let clearBtn = null;
     let resultsContainer = null;
     let selectedIndex = 0;
     let isActive = false;
@@ -47,23 +48,41 @@ export function createCommandSearchManager({
     let isComposing = false;
     let searchAbortController = null;
 
+    function syncClearBtn() {
+        if (!clearBtn) return;
+        clearBtn.hidden = !String(input?.value || '').trim();
+    }
+
     function init() {
         overlay = document.getElementById('command-palette-overlay');
         input = document.getElementById('command-input');
+        clearBtn = document.getElementById('command-search-clear');
         resultsContainer = document.getElementById('command-results');
         if (!overlay || !input || !resultsContainer) {
             console.warn('[command-search] palette DOM not found; search disabled');
             return;
         }
 
+        clearBtn?.addEventListener('click', () => {
+            input.value = '';
+            lastQuery = '';
+            lastResults = [];
+            lastKeywords = [];
+            syncClearBtn();
+            search();
+            input.focus();
+        });
+
         input.addEventListener('compositionstart', () => {
             isComposing = true;
         });
         input.addEventListener('compositionend', () => {
             isComposing = false;
+            syncClearBtn();
             search();
         });
         input.addEventListener('input', event => {
+            syncClearBtn();
             if (isComposing || event?.isComposing) return;
             search();
         });
@@ -77,15 +96,24 @@ export function createCommandSearchManager({
             activateEntry(Number(item.dataset.entryIndex));
         });
 
-        // One key, one search: both Ctrl+F and Ctrl+K open the global palette
-        // in every workspace (user decision — mobile has no key choice).
+        // One key, one search: Ctrl+K toggles palette; Ctrl+F opens/refocuses for walking matches.
         window.addEventListener('keydown', event => {
-            if ((event.ctrlKey || event.metaKey) && (event.key.toLowerCase() === 'f' || event.key.toLowerCase() === 'k')) {
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+                event.preventDefault();
+                if (isActive) close();
+                else open();
+                return;
+            }
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
                 event.preventDefault();
                 open();
                 return;
             }
-            if (event.key === 'Escape' && isActive) close();
+            if (event.key === 'Escape' && isActive) {
+                event.preventDefault();
+                event.stopPropagation();
+                close();
+            }
         });
     }
 
@@ -105,7 +133,11 @@ export function createCommandSearchManager({
             entries = [];
             resultsContainer.innerHTML = '';
         }
+        syncClearBtn();
         input.focus();
+        if (lastQuery) {
+            try { input.select(); } catch (_err) {}
+        }
     }
 
     function close() {
@@ -121,6 +153,7 @@ export function createCommandSearchManager({
     function search() {
         const query = input.value.trim();
         currentQuery = query;
+        syncClearBtn();
         if (!query) {
             clearTimeout(searchTimeout);
             if (searchAbortController) {
@@ -141,7 +174,7 @@ export function createCommandSearchManager({
             const controller = typeof AbortController === 'function' ? new AbortController() : null;
             searchAbortController = controller;
             try {
-                resultsContainer.innerHTML = '<div class="command-item"><span>Searching…</span></div>';
+                resultsContainer.innerHTML = '<div class="command-item"><span>搜索中…</span></div>';
                 const response = await fetchJson(
                     `/api/search?q=${encodeURIComponent(query)}`,
                     controller ? { signal: controller.signal } : undefined
@@ -155,7 +188,7 @@ export function createCommandSearchManager({
             } catch (error) {
                 if (error?.name === 'AbortError' || controller?.signal?.aborted) return;
                 console.error('Search failed:', error);
-                resultsContainer.innerHTML = '<div class="command-item"><span>Search failed</span></div>';
+                resultsContainer.innerHTML = '<div class="command-item"><span>搜索失败，请重试</span></div>';
             } finally {
                 if (searchAbortController === controller) {
                     searchAbortController = null;

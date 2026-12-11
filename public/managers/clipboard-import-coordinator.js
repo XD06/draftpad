@@ -12,7 +12,13 @@ export class ClipboardImportCoordinator {
     }
 
     bindEvents() {
-        document.getElementById('clipboard-import-trigger')?.addEventListener('click', () => this.open({ readClipboard: true }));
+        document.getElementById('clipboard-import-trigger')?.addEventListener('click', () => {
+            if (this.isOpen()) {
+                this.close();
+            } else {
+                this.open({ readClipboard: true });
+            }
+        });
         this.dialog?.querySelector('[data-clipboard-import-close]')?.addEventListener('click', () => this.close());
         this.dialog?.querySelector('[data-clipboard-import-retry]')?.addEventListener('click', () => this.readClipboard());
         this.dialog?.querySelector('[data-clipboard-import-cancel]')?.addEventListener('click', () => this.close());
@@ -24,7 +30,12 @@ export class ClipboardImportCoordinator {
         this.confirmButton?.addEventListener('click', () => this.commit());
         document.addEventListener('keydown', event => {
             if (!this.isOpen()) return;
-            if (event.key === 'Escape') this.close();
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                this.close();
+                return;
+            }
             if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault();
                 this.commit();

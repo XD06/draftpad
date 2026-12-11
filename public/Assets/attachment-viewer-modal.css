@@ -73,16 +73,14 @@
 .modal-overlay {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.38);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    background: rgba(0, 0, 0, 0.44);
     z-index: 5000;
     display: flex;
     align-items: center;
     justify-content: center;
     opacity: 0;
     pointer-events: none;
-    transition: opacity 0.25s ease;
+    transition: opacity 0.22s var(--motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 
 .modal-overlay.open {
@@ -107,7 +105,7 @@
     overflow: hidden;
     transform: scale(0.96) translateY(12px);
     opacity: 0;
-    transition: all 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .modal-overlay.open .modal-container-a {
@@ -245,7 +243,7 @@
     font-weight: 500;
     color: #636366;
     cursor: pointer;
-    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1);
     display: flex;
     align-items: center;
     gap: 6px;
@@ -275,7 +273,7 @@
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
 }
 
 .btn-icon-soft:hover {
@@ -1014,9 +1012,79 @@
     align-items: center;
     justify-content: center;
     padding: 24px;
-    background: rgba(0, 0, 0, 0.55);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    background: rgba(0, 0, 0, 0.62);
+}
+
+[data-theme="dark"] .modal-overlay {
+    --bg-color: #1c1c1e;
+    --surface-color: #242426;
+    --surface-subtle: #2c2c2e;
+    --surface-elevated: #2c2c2e;
+    --text-color: #f2f2f7;
+    --muted-text: #aeaeb2;
+    --border-color: rgba(255, 255, 255, 0.12);
+    --border-hover: rgba(255, 255, 255, 0.22);
+    --scrollbar-thumb: rgba(255, 255, 255, 0.22);
+    --scrollbar-thumb-hover: rgba(255, 255, 255, 0.38);
+    color: var(--text-color);
+}
+
+[data-theme="dark"] .modal-overlay .modal-container-a {
+    border-color: rgba(255, 255, 255, 0.12);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.56);
+}
+
+[data-theme="dark"] .modal-overlay .modal-header-a,
+[data-theme="dark"] .modal-overlay .mobile-bottom-bar {
+    background: rgba(36, 36, 38, 0.94);
+    border-color: rgba(255, 255, 255, 0.1);
+}
+
+[data-theme="dark"] .modal-overlay .segment-btn {
+    color: #aeaeb2;
+}
+
+[data-theme="dark"] .modal-overlay .segment-btn.active {
+    background: #3a3a3c;
+    color: #f2f2f7;
+}
+
+[data-theme="dark"] .modal-overlay .btn-icon-soft {
+    background: #3a3a3c;
+    color: #e5e5ea;
+}
+
+[data-theme="dark"] .modal-overlay .btn-icon-soft:hover {
+    background: #48484a;
+    color: #ffffff;
+}
+
+[data-theme="dark"] .asset-native-overlay .asset-native-panel {
+    background: #242426;
+    color: #f2f2f7;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+[data-theme="dark"] .asset-native-overlay .asset-native-header {
+    border-bottom-color: rgba(255, 255, 255, 0.1);
+}
+
+[data-theme="dark"] .asset-native-overlay .asset-native-name {
+    color: #f2f2f7;
+}
+
+[data-theme="dark"] .asset-native-overlay .asset-native-download {
+    border-color: rgba(255, 255, 255, 0.18);
+    color: #e5e5ea;
+}
+
+[data-theme="dark"] .asset-native-overlay .asset-native-close {
+    background: #3a3a3c;
+    color: #e5e5ea;
+}
+
+[data-theme="dark"] .asset-native-overlay .asset-native-close:hover {
+    background: #48484a;
 }
 
 .asset-native-overlay[hidden] {

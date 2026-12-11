@@ -40,7 +40,9 @@ const state = {
     lastSavedContent: null,
     caretOffset: 0,
     lastFocused: null,
+    dirty: false,
     saving: false,
+    confirmClosing: false,
     loadToken: 0,
     // 打开新附件到读接口返回之间的标记。渲染与保存都靠它避免把「上一篇」
     // 的残留内容画到屏幕上、或把空内容写回服务端。
@@ -277,15 +279,23 @@ function updateContentMetrics() {
     el.textContent = chars.toLocaleString('en-US') + ' 字 · UTF-8';
 }
 
-// 保存状态三态：idle 就绪 / dirty 有未保存改动 / saved 已保存
+// 保存状态四态：idle 就绪 / dirty 有未保存改动 / saving 保存中 / saved 已保存
 function setSaveState(stateName) {
     const text = document.getElementById('save-status-text-a');
     const dot = document.getElementById('status-dot-a');
+    if (stateName === 'dirty') {
+        state.dirty = true;
+    } else if (stateName === 'idle' || stateName === 'saved') {
+        state.dirty = false;
+    }
     if (!text || !dot) return;
 
     if (stateName === 'dirty') {
         text.textContent = '有未保存改动...';
         text.style.color = 'var(--warn-color)';
+    } else if (stateName === 'saving') {
+        text.textContent = '保存中…';
+        text.style.color = '';
     } else if (stateName === 'saved') {
         text.textContent = '已保存于 ' + new Date().toLocaleTimeString();
         text.style.color = 'var(--success-color)';
@@ -294,6 +304,7 @@ function setSaveState(stateName) {
         text.style.color = '';
     }
     dot.classList.toggle('is-dirty', stateName === 'dirty');
+    dot.classList.toggle('is-saving', stateName === 'saving');
 }
 
 function handleEditorInput() {
@@ -319,6 +330,9 @@ async function saveFileContent() {
         return;
     }
     state.saving = true;
+    const saveBtn = document.getElementById('btn-save-a');
+    if (saveBtn) saveBtn.disabled = true;
+    setSaveState('saving');
     let text = state.textarea ? state.textarea.value : state.currentContent;
     try {
         // 最多两轮：第一轮被 409 打断并自动合并后，第二轮带新版本重存。
@@ -399,6 +413,7 @@ async function saveFileContent() {
         // 不清空 textarea：用户已输入内容原样保留
     } finally {
         state.saving = false;
+        if (saveBtn) saveBtn.disabled = false;
     }
 }
 
@@ -527,8 +542,13 @@ function openActiveModal() {
     });
 }
 
-function closeModal() {
+let discardArmTimer = 0;
+
+function performCloseModal() {
     closeActiveAttachmentRename();
+    clearTimeout(discardArmTimer);
+    discardArmTimer = 0;
+    state.dirty = false;
     const overlay = state.overlay;
     const modal = state.modal;
     if (!overlay || !overlay.classList.contains('open')) return;
@@ -547,6 +567,36 @@ function closeModal() {
         lastFocused.focus({ preventScroll: true });
     }
     lastFocused = null;
+}
+
+function closeModal({ force = false } = {}) {
+    const overlay = state.overlay;
+    if (!overlay || !overlay.classList.contains('open')) return;
+
+    if (!force && state.dirty) {
+        if (state.confirmClosing) return;
+        if (typeof window.confirmationManager?.show === 'function') {
+            state.confirmClosing = true;
+            void window.confirmationManager.show({
+                title: '放弃未保存的修改？',
+                message: '附件内容还有未保存的改动，关闭将丢失这些修改。',
+                confirmText: '放弃并关闭',
+                cancelText: '继续编辑',
+                confirmType: 'danger',
+            }).then((confirmed) => {
+                state.confirmClosing = false;
+                if (confirmed) performCloseModal();
+            });
+            return;
+        }
+        if (!discardArmTimer) {
+            triggerToast('有未保存修改，再次关闭将放弃改动', 'info');
+            discardArmTimer = window.setTimeout(() => { discardArmTimer = 0; }, 2500);
+            return;
+        }
+    }
+
+    performCloseModal();
 }
 
 function handleOverlayClick(event) {
@@ -644,8 +694,18 @@ async function openAttachmentViewer(raw, trigger) {
     updateContentMetrics();
     setSaveState('idle');
 
+    // 仅允许编辑拥有服务端 assetId 的附件；无 assetId 时隐藏编辑入口以免误编辑却无法保存
+    const canEdit = Boolean(state.assetId);
+    for (const id of ['btn-desk-edit-a', 'btn-mob-edit-a']) {
+        const btn = document.getElementById(id);
+        if (!btn) continue;
+        btn.disabled = !canEdit;
+        btn.hidden = !canEdit;
+        btn.title = canEdit ? '切换到编辑模式' : '当前只读附件暂不支持在线编辑';
+    }
     fillFileMeta(base);
     setModeA('preview');
+    state.dirty = false;
     openActiveModal();
     // openActiveModal 会把 lastFocused 设为当前 activeElement，用入口覆盖回来
     lastFocused = state.lastFocused;
@@ -683,9 +743,13 @@ async function openAttachmentViewer(raw, trigger) {
    键盘：与 demo 一致；Ctrl/Cmd+S 只在浮层打开时接管，避免吞掉文章保存快捷键。
    ------------------------------------------------------------------ */
 function installKeyHandlers() {
-    // 用 div 模拟的按钮（附件胶囊 / Thought 附件）补上键盘激活
+    // 仅在附件预览浮层（方案 A / 原生浮层）内部为 div[role="button"] 补上键盘激活，避免误伤主界面卡片。
     document.addEventListener('keydown', (e) => {
-        if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[role="button"]')) {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        const inModal = Boolean(state.overlay?.classList.contains('open') && state.overlay.contains(e.target));
+        const inNative = Boolean(nativeOverlay && !nativeOverlay.hidden && nativeOverlay.contains(e.target));
+        if (!inModal && !inNative) return;
+        if (e.target.matches?.('[role="button"]')) {
             e.preventDefault();
             e.target.click();
         }
@@ -694,10 +758,23 @@ function installKeyHandlers() {
     window.addEventListener('keydown', (e) => {
         const overlay = state.overlay;
         const isOpen = overlay?.classList.contains('open');
+        const isNativeOpen = Boolean(nativeOverlay && !nativeOverlay.hidden);
 
-        if (e.key === 'Escape' && isOpen) {
-            closeModal();
-            return;
+        if (e.key === 'Escape') {
+            if (document.getElementById('attachment-rename-popover')?.hidden === false) return;
+            if (document.getElementById('universal-confirmation-modal')?.classList.contains('visible')) return;
+            if (isNativeOpen) {
+                e.preventDefault();
+                e.stopPropagation();
+                closeNativePreview();
+                return;
+            }
+            if (isOpen) {
+                e.preventDefault();
+                e.stopPropagation();
+                closeModal();
+                return;
+            }
         }
 
         if (isOpen && (e.metaKey || e.ctrlKey) && e.key === 's') {
@@ -830,9 +907,6 @@ function ensureNativePreviewOverlay() {
         }
     });
     overlay.querySelector('.asset-native-close').addEventListener('click', closeNativePreview);
-    window.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') closeNativePreview();
-    });
     document.body.appendChild(overlay);
     nativeOverlay = overlay;
     return overlay;

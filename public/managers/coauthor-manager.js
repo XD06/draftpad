@@ -132,6 +132,7 @@ export class CoauthorManager {
         onCopyLink = () => {},
         getActiveSectionSlug = () => '',
         onEnsureRightPanelOpen = () => {},
+        onOpenThought = null,
         toaster = window.toaster
     } = {}) {
         this.getCurrentNotepad = getCurrentNotepad;
@@ -151,7 +152,11 @@ export class CoauthorManager {
         this.onCopyLink = onCopyLink;
         this.getActiveSectionSlug = getActiveSectionSlug;
         this.onEnsureRightPanelOpen = onEnsureRightPanelOpen;
+        this.onOpenThought = typeof onOpenThought === 'function' ? onOpenThought : null;
         this.toaster = toaster;
+        this._drawerReturnFocus = null;
+        this._kpReturnFocus = null;
+        this._inFlightProposalIds = new Set();
 
         this.articleAiPanel = null;
         this.articleAiPanelPromise = null;
@@ -221,9 +226,16 @@ export class CoauthorManager {
             this.setRightTab(tab);
         });
 
-        // Topbar & mobile proposal pill click -> slide-over drawer
-        this.topbarProposalBtn?.addEventListener('click', () => this.openProposalDrawer());
-        this.mobilePillBtn?.addEventListener('click', () => this.openProposalDrawer());
+        // Topbar & mobile proposal pill click -> toggle slide-over drawer
+        const toggleDrawerFromTrigger = (trigger) => {
+            if (this.drawerOpen) {
+                this.closeProposalDrawer();
+                return;
+            }
+            this.openProposalDrawer(trigger);
+        };
+        this.topbarProposalBtn?.addEventListener('click', () => toggleDrawerFromTrigger(this.topbarProposalBtn));
+        this.mobilePillBtn?.addEventListener('click', () => toggleDrawerFromTrigger(this.mobilePillBtn));
 
         // Topbar ⋯ document settings & actions popover
         this.topbarDocMenuBtn?.addEventListener('click', (event) => {
@@ -283,7 +295,7 @@ export class CoauthorManager {
             }
             const kpDelBtn = event.target?.closest?.('[data-delete-kp]');
             if (kpDelBtn) {
-                void this.deleteKeypoint(kpDelBtn.dataset.deleteKp);
+                void this.deleteKeypoint(kpDelBtn.dataset.deleteKp, kpDelBtn);
             }
         });
         this.ledgerPaneEl?.addEventListener('change', (event) => {
@@ -317,7 +329,8 @@ export class CoauthorManager {
         const handleProposalClick = (event) => {
             const acceptBtn = event.target?.closest?.('[data-accept-proposal]');
             if (acceptBtn) {
-                void this.acceptProposal(acceptBtn.dataset.acceptProposal);
+                if (acceptBtn.disabled) return;
+                void this.acceptProposal(acceptBtn.dataset.acceptProposal, { triggerBtn: acceptBtn });
                 return;
             }
             const editBtn = event.target?.closest?.('[data-edit-proposal]');
@@ -337,17 +350,19 @@ export class CoauthorManager {
             }
             const confirmEditBtn = event.target?.closest?.('[data-confirm-edit-proposal]');
             if (confirmEditBtn) {
+                if (confirmEditBtn.disabled) return;
                 const pid = confirmEditBtn.dataset.confirmEditProposal;
                 const card = confirmEditBtn.closest('.coauthor-card');
                 const editedText = card?.querySelector?.('[data-edit-proposal-input]')?.value;
                 if (typeof editedText === 'string') {
-                    void this.acceptProposal(pid, { editedText });
+                    void this.acceptProposal(pid, { editedText, triggerBtn: confirmEditBtn });
                 }
                 return;
             }
             const rejectBtn = event.target?.closest?.('[data-reject-proposal]');
             if (rejectBtn) {
-                void this.rejectProposal(rejectBtn.dataset.rejectProposal);
+                if (rejectBtn.disabled) return;
+                void this.rejectProposal(rejectBtn.dataset.rejectProposal, { triggerBtn: rejectBtn });
                 return;
             }
             const openAllBtn = event.target?.closest?.('[data-open-proposal-drawer]');
@@ -446,15 +461,57 @@ export class CoauthorManager {
             }
         });
         document.addEventListener('keydown', (event) => {
-            if (event.key === 'Escape') {
-                this.closeProvenancePopover();
-                this.closeDocMenu();
-                this.closeProjectPicker();
+            if (event.key !== 'Escape') return;
+            if (this.orgProjectMenuEl && !this.orgProjectMenuEl.hidden) {
+                event.preventDefault();
+                event.stopPropagation();
                 this.closeOrgProjectMenu();
+                return;
+            }
+            if (this.projectPickerEl && !this.projectPickerEl.hidden) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.closeProjectPicker();
+                return;
+            }
+            if (this.docMenuEl && !this.docMenuEl.hidden) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.closeDocMenu();
+                return;
+            }
+            if (this.popoverEl && !this.popoverEl.hidden) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.closeProvenancePopover();
+                return;
+            }
+            if (this.kpModalEl && !this.kpModalEl.hidden) {
+                event.preventDefault();
+                event.stopPropagation();
                 this.closeKeypointDialog();
+                return;
+            }
+            if (this.drawerOpen && this.drawerEl && !this.drawerEl.hidden) {
+                event.preventDefault();
+                event.stopPropagation();
                 this.closeProposalDrawer();
             }
         });
+        const dismissAnchoredPopovers = () => {
+            if (this.popoverEl && !this.popoverEl.hidden) this.closeProvenancePopover();
+            if (this.docMenuEl && !this.docMenuEl.hidden) this.closeDocMenu();
+            if (this.projectPickerEl && !this.projectPickerEl.hidden) this.closeProjectPicker();
+            if (this.orgProjectMenuEl && !this.orgProjectMenuEl.hidden) this.closeOrgProjectMenu();
+        };
+        window.addEventListener('resize', dismissAnchoredPopovers, { passive: true });
+        window.addEventListener('scroll', (event) => {
+            const target = event?.target;
+            if (target && (this.docMenuEl?.contains(target) || this.projectPickerEl?.contains(target) || this.orgProjectMenuEl?.contains(target) || this.popoverEl?.contains(target))) {
+                return;
+            }
+            dismissAnchoredPopovers();
+        }, { capture: true, passive: true });
     }
 
     ensureOverlayElements() {
@@ -1180,6 +1237,7 @@ export class CoauthorManager {
         this.docMenuSource = source || 'topbar';
         this.renderDocMenu();
         this.docMenuEl.hidden = false;
+        this.topbarDocMenuBtn?.setAttribute('aria-expanded', source === 'topbar' ? 'true' : 'false');
         this.positionDocMenu(rect, this.docMenuSource);
     }
 
@@ -1224,6 +1282,7 @@ export class CoauthorManager {
         this.docMenuAnchorRect = null;
         this.docMenuSource = 'topbar';
         if (this.docMenuEl) this.docMenuEl.hidden = true;
+        this.topbarDocMenuBtn?.setAttribute('aria-expanded', 'false');
     }
 
     renderDocMenu() {
@@ -1478,7 +1537,11 @@ export class CoauthorManager {
             return;
         }
         if (cleanType === 'thought') {
-            window.location.hash = '#thoughts';
+            if (this.onOpenThought) {
+                void this.onOpenThought(cleanId);
+            } else {
+                window.location.hash = '#thoughts';
+            }
             this.notify('已切换到碎碎念查看引用来源', 'info', 1800);
         }
     }
@@ -1559,15 +1622,30 @@ export class CoauthorManager {
         this.proposalsPaneEl.innerHTML = headerHtml + listHtml;
     }
 
-    openProposalDrawer() {
+    openProposalDrawer(trigger = null) {
+        this._drawerReturnFocus = trigger instanceof HTMLElement
+            ? trigger
+            : (document.activeElement instanceof HTMLElement ? document.activeElement : null);
         this.drawerOpen = true;
+        this.topbarProposalBtn?.setAttribute('aria-expanded', 'true');
+        this.mobilePillBtn?.setAttribute('aria-expanded', 'true');
         if (this.drawerEl) this.drawerEl.hidden = false;
         this.renderProposalDrawer();
+        requestAnimationFrame(() => {
+            this.drawerEl?.querySelector('[data-close-drawer]')?.focus?.({ preventScroll: true });
+        });
     }
 
     closeProposalDrawer() {
+        const hadOpen = this.drawerOpen || (this.drawerEl && !this.drawerEl.hidden);
         this.drawerOpen = false;
+        this.topbarProposalBtn?.setAttribute('aria-expanded', 'false');
+        this.mobilePillBtn?.setAttribute('aria-expanded', 'false');
         if (this.drawerEl) this.drawerEl.hidden = true;
+        if (hadOpen && this._drawerReturnFocus?.isConnected) {
+            this._drawerReturnFocus.focus?.({ preventScroll: true });
+        }
+        this._drawerReturnFocus = null;
     }
 
     renderProposalDrawer() {
@@ -1660,8 +1738,10 @@ export class CoauthorManager {
         }
     }
 
-    async acceptProposal(proposalId, { editedText } = {}) {
-        if (!proposalId) return;
+    async acceptProposal(proposalId, { editedText, triggerBtn = null } = {}) {
+        if (!proposalId || this._inFlightProposalIds.has(proposalId)) return;
+        this._inFlightProposalIds.add(proposalId);
+        if (triggerBtn) triggerBtn.disabled = true;
         try {
             const payload = typeof editedText === 'string' ? { editedText } : {};
             const res = await fetch(`/api/proposals/${encodeURIComponent(proposalId)}/accept`, {
@@ -1696,11 +1776,16 @@ export class CoauthorManager {
             }
         } catch (err) {
             this.notify(`接受提案失败：${err.message}`, 'error', 2800);
+        } finally {
+            this._inFlightProposalIds.delete(proposalId);
+            if (triggerBtn?.isConnected) triggerBtn.disabled = false;
         }
     }
 
-    async rejectProposal(proposalId) {
-        if (!proposalId) return;
+    async rejectProposal(proposalId, { triggerBtn = null } = {}) {
+        if (!proposalId || this._inFlightProposalIds.has(proposalId)) return;
+        this._inFlightProposalIds.add(proposalId);
+        if (triggerBtn) triggerBtn.disabled = true;
         try {
             const res = await fetch(`/api/proposals/${encodeURIComponent(proposalId)}/reject`, {
                 method: 'POST',
@@ -1717,11 +1802,15 @@ export class CoauthorManager {
             await this.refreshProposals();
         } catch (err) {
             this.notify(`拒绝提案失败：${err.message}`, 'error', 2400);
+        } finally {
+            this._inFlightProposalIds.delete(proposalId);
+            if (triggerBtn?.isConnected) triggerBtn.disabled = false;
         }
     }
 
     openKeypointDialog(quote) {
         if (!this.currentNoteId || !this.kpModalEl) return;
+        this._kpReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         this.kpDraft = { quote };
         const quoteEl = this.kpModalEl.querySelector('#coauthor-kp-quote');
         const labelInput = this.kpModalEl.querySelector('#coauthor-kp-label');
@@ -1734,8 +1823,13 @@ export class CoauthorManager {
     }
 
     closeKeypointDialog() {
+        const wasOpen = this.kpModalEl && !this.kpModalEl.hidden;
         this.kpDraft = null;
         if (this.kpModalEl) this.kpModalEl.hidden = true;
+        if (wasOpen && this._kpReturnFocus?.isConnected) {
+            this._kpReturnFocus.focus?.({ preventScroll: true });
+        }
+        this._kpReturnFocus = null;
     }
 
     async submitKeypointDialog() {
@@ -1763,19 +1857,26 @@ export class CoauthorManager {
         }
     }
 
-    async deleteKeypoint(kpId) {
+    async deleteKeypoint(kpId, triggerBtn = null) {
         if (!this.currentNoteId || !kpId) return;
+        if (triggerBtn?.disabled) return;
+        if (triggerBtn) triggerBtn.disabled = true;
         try {
             const res = await fetch(`/api/notes/${encodeURIComponent(this.currentNoteId)}/keypoints/${encodeURIComponent(kpId)}`, {
                 method: 'DELETE',
                 credentials: 'same-origin'
             });
-            if (res.ok) {
-                this.notify('已删除关键点', 'info', 1600);
-                await this.refreshCurrentNoteSidecar(this.currentNoteId);
+            if (!res.ok) {
+                const data = await res.json().catch(() => ({}));
+                this.notify(data.error || '删除关键点失败', 'error', 2400);
+                return;
             }
-        } catch {
-            // Ignore
+            this.notify('已删除关键点', 'info', 1600);
+            await this.refreshCurrentNoteSidecar(this.currentNoteId);
+        } catch (err) {
+            this.notify(`删除关键点失败：${err.message}`, 'error', 2400);
+        } finally {
+            if (triggerBtn?.isConnected) triggerBtn.disabled = false;
         }
     }
 

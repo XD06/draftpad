@@ -1219,9 +1219,7 @@ body.today-drafts-mode #header-title:hover {
     display: grid;
     padding: 20px;
     place-items: center;
-    background: rgba(15, 23, 42, 0.38);
-    backdrop-filter: blur(5px);
-    -webkit-backdrop-filter: blur(5px);
+    background: rgba(15, 23, 42, 0.44);
 }
 
 .clipboard-import-dialog[hidden] {
@@ -1615,9 +1613,7 @@ body.clipboard-import-open {
     display: grid;
     padding: 20px;
     place-items: center;
-    background: rgba(15, 23, 42, 0.38);
-    backdrop-filter: blur(5px);
-    -webkit-backdrop-filter: blur(5px);
+    background: rgba(15, 23, 42, 0.44);
 }
 
 .today-drafts-archive-dialog:not([hidden]) {

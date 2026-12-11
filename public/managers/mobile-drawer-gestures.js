@@ -161,6 +161,9 @@ export function attachMobileDrawerGestures({
         clearInlineDragStyles();
 
         if (!cancelled && finalState.shouldClose && typeof onClose === 'function') {
+            // Flush cleared inline transition/transform at the current dragged offset so the
+            // CSS close transition glides smoothly from where the finger left off.
+            void drawer.offsetWidth;
             onClose();
         }
     };

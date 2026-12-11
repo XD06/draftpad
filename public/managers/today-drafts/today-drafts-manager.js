@@ -296,7 +296,13 @@ export class InstantDraftsManager {
             const button = event.target.closest('[data-today-day-tab]');
             if (button) this.switchToDayTab(button.dataset.todayDayTab);
         });
-        this.archiveBtn?.addEventListener('click', () => void this.openArchiveModal());
+        this.archiveBtn?.addEventListener('click', () => {
+            if (this.archiveModal && !this.archiveModal.hidden && !this._archiveClosing) {
+                this.closeArchiveModal();
+                return;
+            }
+            void this.openArchiveModal();
+        });
         this.archiveModal?.addEventListener('click', event => this.handleArchiveModalClick(event));
         this.archiveSearch?.addEventListener('input', () => this.renderArchiveList());
         document.addEventListener('keydown', event => {
@@ -409,10 +415,23 @@ export class InstantDraftsManager {
                 this.beginEditingDraft(display.closest('[data-today-draft-id]'));
                 return;
             }
+            const input = event.target.closest('[data-today-draft-text]');
+            if (input && event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                const initialText = input.dataset.initialText ?? '';
+                const row = input.closest('[data-today-draft-id]');
+                if (row) {
+                    this.update(row.dataset.todayDraftId, { text: initialText }, { render: false });
+                }
+                input.value = initialText;
+                input.dataset.revertedByEscape = 'true';
+                input.blur();
+                return;
+            }
             if (event.key !== 'Enter') return;
             // Shift+Enter 在编辑器里软换行；中文输入法确认回车不拆行。
             if (event.shiftKey || event.isComposing || this.isComposingDraft) return;
-            const input = event.target.closest('[data-today-draft-text]');
             if (!input) return;
             event.preventDefault();
             if (!input.value.trim()) return;
@@ -431,11 +450,24 @@ export class InstantDraftsManager {
             const draftId = row.dataset.todayDraftId;
             const value = input.value;
             const initialText = input.dataset.initialText ?? value;
+            const revertedByEscape = input.dataset.revertedByEscape === 'true';
             setTimeout(() => {
                 if (this.isRendering) return;
+                if (revertedByEscape) {
+                    if (!initialText.trim()) {
+                        this.remove(draftId);
+                        return;
+                    }
+                    this.render({ force: true });
+                    return;
+                }
                 if (!value.trim()) {
+                    if (initialText.trim()) {
+                        this.update(draftId, { text: initialText }, { render: false });
+                        void this.confirmRemoveDraft(draftId);
+                        return;
+                    }
                     this.remove(draftId);
-                    if (initialText.trim()) this.toaster?.show('已删除草稿', 'info', false, 1400);
                     return;
                 }
                 this.render({ force: true });
@@ -542,7 +574,7 @@ pagerBox() {
                 if (document.activeElement?.matches?.('[data-today-draft-text]')) document.activeElement.blur();
             }
             if (!current.isDragging) {
-                if (current.invalid) {
+                if (current.invalid && !prefersReducedMotion()) {
                     // 边界橡皮筋：渐近阻尼推开，越界越远阻力越大，松手弹回
                     const absX = Math.abs(current.deltaX);
                     const overDrag = Math.sign(current.deltaX) * ((22 * absX) / (absX + 180));
@@ -744,10 +776,13 @@ pagerBox() {
             if (moved) {
                 this.flashCopiedRow(id);
                 this.toaster?.show('已转为 Thought，草稿保留', 'success', false, 2400);
+            } else {
+                this.toaster?.show('转为 Thought 失败，请稍后重试', 'error', false, 2400);
             }
             return moved;
         } catch (error) {
             console.warn('Failed to copy draft into Thought:', error);
+            this.toaster?.show(error?.message || '转为 Thought 失败，请稍后重试', 'error', false, 2400);
             return false;
         } finally {
             this.movingDraftIds.delete(id);
@@ -764,10 +799,13 @@ pagerBox() {
             if (moved) {
                 this.flashCopiedRow(id);
                 this.toaster?.show('已转为文章，草稿保留', 'success', false, 2400);
+            } else {
+                this.toaster?.show('转为文章失败，请稍后重试', 'error', false, 2400);
             }
             return moved;
         } catch (error) {
             console.warn('Failed to copy draft into an article:', error);
+            this.toaster?.show(error?.message || '转为文章失败，请稍后重试', 'error', false, 2400);
             return false;
         } finally {
             this.movingDraftIds.delete(id);
@@ -2259,6 +2297,8 @@ pagerBox() {
                 this.archiveLoaded = true;
             }
         }
+        this._archiveReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        this.archiveBtn?.setAttribute('aria-expanded', 'true');
         this.archiveModal.hidden = false;
         if (this.archiveSearch) this.archiveSearch.value = '';
         this.renderArchiveList();
@@ -2268,10 +2308,21 @@ pagerBox() {
 
     closeArchiveModal({ immediate = false } = {}) {
         if (!this.archiveModal || this.archiveModal.hidden) return false;
+        const restoreFocus = () => {
+            this.archiveBtn?.setAttribute('aria-expanded', 'false');
+            const target = this._archiveReturnFocus;
+            this._archiveReturnFocus = null;
+            if (target?.isConnected && typeof target.focus === 'function') {
+                target.focus({ preventScroll: true });
+            } else {
+                this.archiveBtn?.focus?.({ preventScroll: true });
+            }
+        };
         if (this._archiveClosing) {
             if (immediate) {
                 this._cancelArchiveExitAnim();
                 this.archiveModal.hidden = true;
+                restoreFocus();
             }
             return false;
         }
@@ -2279,9 +2330,11 @@ pagerBox() {
         if (immediate || typeof this.archiveModal.animate !== 'function' || prefersReducedMotion()) {
             this._cancelArchiveExitAnim();
             this.archiveModal.hidden = true;
+            restoreFocus();
             return true;
         }
         this._archiveClosing = true;
+        this.archiveBtn?.setAttribute('aria-expanded', 'false');
         const isBottomSheet = (window.innerWidth || 0) <= 640;
         const easing = 'cubic-bezier(0.32, 0.72, 0, 1)';
         const duration = 210;
@@ -2307,6 +2360,7 @@ pagerBox() {
             if (!this._archiveClosing) return;
             this.archiveModal.hidden = true;
             this._cancelArchiveExitAnim();
+            restoreFocus();
         };
         return true;
     }
@@ -2322,7 +2376,7 @@ pagerBox() {
         if (!this.archiveLoaded) this.renderArchiveList();
         try {
             if (typeof this.apiClient?.listArchive !== 'function') {
-                throw new Error('Archive API is unavailable');
+                throw new Error('过往记录接口暂不可用');
             }
             const result = await this.apiClient.listArchive({ limit: 200 });
             const nextItems = Array.isArray(result?.items) ? result.items : [];
@@ -2408,13 +2462,18 @@ pagerBox() {
         }
         const readdBtn = event.target.closest('[data-today-archive-readd]');
         if (readdBtn) {
+            if (readdBtn.disabled) return;
             const item = this.archiveItems.find(candidate => candidate.id === readdBtn.dataset.todayArchiveReadd);
             if (!item) return;
+            readdBtn.disabled = true;
             const added = this.add(item.text, { keepView: true, completed: item.completed === true });
             if (added) {
                 flashArchiveButton(readdBtn);
                 this.toaster?.show(item.completed ? '已重新加入即时草稿（已完成）' : '已重新加入即时草稿', 'success', false, 2200);
             }
+            setTimeout(() => {
+                if (readdBtn.isConnected) readdBtn.disabled = false;
+            }, 400);
         }
     }
 }

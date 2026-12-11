@@ -588,6 +588,7 @@ function createCodeLanguagePickerController() {
     input.setAttribute('autocapitalize', 'off');
     input.setAttribute('spellcheck', 'false');
     input.setAttribute('aria-label', '输入代码块语言');
+    input.placeholder = '输入语言，如 js / python';
 
     const list = document.createElement('div');
     list.className = 'dumbpad-code-language-list';
@@ -667,6 +668,8 @@ function createCodeLanguagePickerController() {
         const resolved = resolveCodeLanguage(rawValue);
         if (!resolved) {
             popover.classList.add('is-invalid');
+            input.setAttribute('aria-invalid', 'true');
+            input.title = '未识别语言，如 js / python / sql';
             input.focus();
             return;
         }
@@ -725,6 +728,8 @@ function createCodeLanguagePickerController() {
         activeIndex = -1;
         isComposing = false;
         popover.classList.remove('is-invalid');
+        input.removeAttribute('aria-invalid');
+        input.title = '';
         popover.hidden = true;
         document.removeEventListener('mousedown', handleOutsidePointer, true);
         window.removeEventListener('resize', handleReposition);
@@ -747,6 +752,8 @@ function createCodeLanguagePickerController() {
     });
     input.addEventListener('input', () => {
         popover.classList.remove('is-invalid');
+        input.removeAttribute('aria-invalid');
+        input.title = '';
         if (isComposing) return;
         activeIndex = -1;
         renderSuggestions();
@@ -898,7 +905,10 @@ export function buildCodeBlockNodeView() {
                 releaseEditorFocus(view);
             }
             const copied = await copyCodeToClipboard(currentCodeNode?.textContent || '');
-            if (!copied) return;
+            if (!copied) {
+                window.toaster?.show?.('复制代码失败，请手动复制', 'error', false, 2400);
+                return;
+            }
             copyButton.innerHTML = CODE_COPIED_ICON_SVG;
             copyButton.classList.add('is-copied');
             copyButton.title = '已复制';
@@ -1278,12 +1288,21 @@ export function buildCodeBlockNodeView() {
                     // 点全屏按钮不能把光标送进代码块（否则当场切源码、图消失）。
                     if (event.target?.closest?.('.dumbpad-mermaid-fullscreen')) return;
                     if (event.target?.closest?.('.dumbpad-mermaid-to-canvas')) return;
+                    if (editor?.isEditable === false) return;
                     event.preventDefault();
                     event.stopPropagation();
                     const position = typeof getPos === 'function' ? getPos() : null;
                     if (typeof position === 'number') {
                         editor?.chain?.().focus().setTextSelection(position + 1).run();
                     }
+                });
+                mermaidRenderEl.addEventListener('click', (event) => {
+                    if (editor?.isEditable !== false) return;
+                    if (event.target?.closest?.('.dumbpad-mermaid-fullscreen')) return;
+                    if (event.target?.closest?.('.dumbpad-mermaid-to-canvas')) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    ensureFullscreenButton().click();
                 });
                 wrapper.appendChild(mermaidRenderEl);
             }

@@ -281,6 +281,9 @@ export class ArticleAiPanel {
         this.allowWebSearch = prefs.allowWebSearch !== false;
         this.attachedQuote = '';
         this.running = false;
+        this.clearArmed = false;
+        this.clearArmTimer = null;
+        this._renderedComposerNoteId = null;
         this.abortController = null;
         this.sessionsByNoteId = loadPersistedSessions();
         this.savedKeypointQuotes = new Set();
@@ -415,6 +418,22 @@ export class ArticleAiPanel {
             }
             const clearBtn = event.target?.closest?.('[data-ai-clear-chat]');
             if (clearBtn) {
+                if (!this.clearArmed) {
+                    this.clearArmed = true;
+                    clearTimeout(this.clearArmTimer);
+                    clearBtn.textContent = '确认清空?';
+                    clearBtn.classList.add('is-danger');
+                    this.clearArmTimer = setTimeout(() => {
+                        this.clearArmed = false;
+                        if (clearBtn.isConnected) {
+                            clearBtn.textContent = '清空';
+                            clearBtn.classList.remove('is-danger');
+                        }
+                    }, 3000);
+                    return;
+                }
+                this.clearArmed = false;
+                clearTimeout(this.clearArmTimer);
                 const pad = this.getCurrentNotepad();
                 if (pad?.id) {
                     this.sessionsByNoteId.set(pad.id, []);
@@ -422,6 +441,32 @@ export class ArticleAiPanel {
                 }
                 this.attachedQuote = '';
                 this.render('preserve');
+                return;
+            }
+            const copyTurnBtn = event.target?.closest?.('[data-ai-copy-turn]');
+            if (copyTurnBtn) {
+                const pad = this.getCurrentNotepad();
+                const session = pad?.id ? this.getSession(pad.id) : [];
+                const turn = session[Number(copyTurnBtn.dataset.aiCopyTurn)];
+                const text = String(turn?.content || '');
+                if (!text) return;
+                const copyOk = () => {
+                    copyTurnBtn.classList.add('is-copied');
+                    copyTurnBtn.textContent = '✓ 已复制';
+                    setTimeout(() => {
+                        if (copyTurnBtn.isConnected) {
+                            copyTurnBtn.classList.remove('is-copied');
+                            copyTurnBtn.textContent = '复制';
+                        }
+                    }, 1200);
+                };
+                if (navigator.clipboard?.writeText) {
+                    navigator.clipboard.writeText(text).then(copyOk).catch(() => {
+                        this.notify('复制失败，请手动复制', 'error', 2200);
+                    });
+                } else {
+                    this.notify('当前环境不支持自动复制', 'error', 2200);
+                }
                 return;
             }
             const clearQuoteBtn = event.target?.closest?.('[data-ai-clear-quote]');
@@ -494,6 +539,16 @@ export class ArticleAiPanel {
             const citeBtn = event.target?.closest?.('[data-jump-citation-id]');
             if (citeBtn) {
                 this.coauthorManager.jumpToCitation(citeBtn.dataset.jumpCitationType, citeBtn.dataset.jumpCitationId);
+            }
+        });
+
+        this.paneEl.addEventListener('input', (event) => {
+            if (event.target?.id === 'coauthor-ai-input') {
+                const sendBtn = this.paneEl.querySelector('[data-ai-send]');
+                if (sendBtn) {
+                    const enabled = Boolean(this.config?.enabled);
+                    sendBtn.disabled = !enabled || !event.target.value.trim();
+                }
             }
         });
 
@@ -645,7 +700,7 @@ export class ArticleAiPanel {
             }
 
             const reader = res.body?.getReader?.();
-            if (!reader) throw new Error('Streaming response unavailable');
+            if (!reader) throw new Error('当前环境不支持流式响应');
 
             const decoder = new TextDecoder();
             let buffer = '';
@@ -871,7 +926,10 @@ export class ArticleAiPanel {
                     : '';
 
                 const usageBadge = turn.usage?.totalTokens
-                    ? `<span class="ai-usage-chip" title="Prompt ${turn.usage.promptTokens} / Completion ${turn.usage.completionTokens}">${turn.usage.totalTokens} tok</span>`
+                    ? `<span class="ai-usage-chip" title="输入 ${turn.usage.promptTokens} / 输出 ${turn.usage.completionTokens} tokens">${turn.usage.totalTokens} tok</span>`
+                    : '';
+                const copyBtnHtml = (!turn.streaming && turn.content)
+                    ? `<button type="button" class="ai-msg-copy-btn" data-ai-copy-turn="${idx}" title="复制回复" aria-label="复制回复">复制</button>`
                     : '';
 
                 const streamInnerHtml = turn.content
@@ -884,7 +942,7 @@ export class ArticleAiPanel {
                     <div class="ai-msg is-assistant" data-ai-turn-idx="${idx}">
                         <div class="ai-msg-head">
                             <span class="coauthor-tag is-accent">${renderAiBrandIconHtml(turn.model, { size: 12, fallback: '✦' })}<span>${escapeHtml(turn.model || 'AI')}</span></span>
-                            ${usageBadge}
+                            <div class="ai-msg-head-right">${usageBadge}${copyBtnHtml}</div>
                         </div>
                         ${toolsHtml}
                         ${turn.error ? `<div class="ai-msg-error">⚠ ${escapeHtml(turn.error)}</div>` : ''}
@@ -904,26 +962,47 @@ export class ArticleAiPanel {
             ? (webSearchMeta.hasApiKey ? '已开启 Exa 联网搜索（已配置 EXA_API_KEY）' : '已开启 Exa 免费联网搜索（配 EXA_API_KEY 可享更高额度）')
             : '已关闭联网搜索（点击开启 Exa 免费联网检索）';
 
+        const composerLeftHtml = `
+            ${modelBarHtml}
+            <button type="button" class="ai-tool-icon-btn ${this.allowCrossProject ? 'is-active' : ''}" data-ai-cross-toggle aria-pressed="${this.allowCrossProject}" aria-label="${this.allowCrossProject ? '跨项目检索已开启' : '跨项目检索已关闭'}" title="${this.allowCrossProject ? '跨项目检索：已开启（含同项目画布与碎碎念）' : '跨项目检索：已关闭（点击开启）'}">${ICON_TAG_SVG}</button>
+            <button type="button" class="ai-tool-icon-btn ${this.allowWebSearch ? 'is-active' : ''}" data-ai-web-toggle aria-pressed="${this.allowWebSearch}" aria-label="${escapeHtml(webTip)}" title="${escapeHtml(webTip)}">${ICON_GLOBE_SVG}</button>
+        `;
+        const canSend = enabled && Boolean(existingInputVal.trim());
+        const actionBtnHtml = this.running
+            ? `<button type="button" class="coauthor-btn is-danger ai-send-icon-btn" data-ai-stop aria-label="停止生成" title="停止生成">${ICON_STOP_SVG}</button>`
+            : `<button type="button" class="coauthor-btn is-primary ai-send-icon-btn" data-ai-send aria-label="发送消息" title="发送（Enter）" ${!canSend ? 'disabled' : ''}>${ICON_SEND_SVG}</button>`;
+
         const composerHtml = `
             <div class="ai-composer">
                 <div class="ai-composer-card">
-                    ${quoteBannerHtml}
-                    <textarea id="coauthor-ai-input" class="ai-composer-input" rows="2" placeholder="${enabled ? '问当前文章，或让 AI 提修改提案…' : '请先配置 AI 模型'}" ${!enabled || this.running ? 'disabled' : ''}>${escapeHtml(existingInputVal)}</textarea>
+                    <div data-ai-quote-slot>${quoteBannerHtml}</div>
+                    <textarea id="coauthor-ai-input" class="ai-composer-input" rows="2" placeholder="${enabled ? '问当前文章，或让 AI 提修改提案…' : '请先配置 AI 模型'}" ${!enabled ? 'disabled' : ''}>${escapeHtml(existingInputVal)}</textarea>
                     <div class="ai-composer-toolbar">
-                        <div class="ai-composer-left">
-                            ${modelBarHtml}
-                            <button type="button" class="ai-tool-icon-btn ${this.allowCrossProject ? 'is-active' : ''}" data-ai-cross-toggle aria-pressed="${this.allowCrossProject}" aria-label="${this.allowCrossProject ? '跨项目检索已开启' : '跨项目检索已关闭'}" title="${this.allowCrossProject ? '跨项目检索：已开启（含同项目画布与碎碎念）' : '跨项目检索：已关闭（点击开启）'}">${ICON_TAG_SVG}</button>
-                            <button type="button" class="ai-tool-icon-btn ${this.allowWebSearch ? 'is-active' : ''}" data-ai-web-toggle aria-pressed="${this.allowWebSearch}" aria-label="${escapeHtml(webTip)}" title="${escapeHtml(webTip)}">${ICON_GLOBE_SVG}</button>
-                        </div>
-                        ${this.running
-                            ? `<button type="button" class="coauthor-btn is-danger ai-send-icon-btn" data-ai-stop aria-label="停止生成" title="停止生成">${ICON_STOP_SVG}</button>`
-                            : `<button type="button" class="coauthor-btn is-primary ai-send-icon-btn" data-ai-send aria-label="发送消息" title="发送（Enter）" ${!enabled ? 'disabled' : ''}>${ICON_SEND_SVG}</button>`}
+                        <div class="ai-composer-left">${composerLeftHtml}</div>
+                        <div data-ai-action-slot>${actionBtnHtml}</div>
                     </div>
                 </div>
             </div>
         `;
 
-        this.paneEl.innerHTML = `${headHtml}<div class="ai-messages-scroll">${messagesHtml}</div>${composerHtml}`;
+        const dynamicSlot = this.paneEl.querySelector('.ai-panel-dynamic-slot');
+        const existingInput = this.paneEl.querySelector('#coauthor-ai-input');
+        const canReuseComposer = Boolean(dynamicSlot && existingInput && this._renderedComposerNoteId === pad.id);
+        if (!canReuseComposer) {
+            this.paneEl.innerHTML = `<div class="ai-panel-dynamic-slot"></div>${composerHtml}`;
+            this._renderedComposerNoteId = pad.id;
+        } else {
+            // Update composer chrome cleanly without destroying #coauthor-ai-input (keeps user draft & caret intact during SSE)
+            const quoteSlot = this.paneEl.querySelector('[data-ai-quote-slot]');
+            if (quoteSlot) quoteSlot.innerHTML = quoteBannerHtml;
+            const leftBar = this.paneEl.querySelector('.ai-composer-left');
+            if (leftBar) leftBar.innerHTML = composerLeftHtml;
+            const actionSlot = this.paneEl.querySelector('[data-ai-action-slot]');
+            if (actionSlot) actionSlot.innerHTML = actionBtnHtml;
+            if (existingInput) existingInput.disabled = !enabled;
+        }
+        const liveSlot = this.paneEl.querySelector('.ai-panel-dynamic-slot');
+        if (liveSlot) liveSlot.innerHTML = `${headHtml}<div class="ai-messages-scroll">${messagesHtml}</div>`;
         const nextScroller = this.paneEl.querySelector('.ai-messages-scroll');
         if (nextScroller) {
             if (mode === 'bottom' || (mode === 'follow' && wasNearBottom)) {

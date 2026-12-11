@@ -13,7 +13,7 @@
 import { Extension, PM } from './tiptap-runtime.js';
 import { buildArticleImageMarkdown } from './article-file-command.js';
 import { AssetApiClient, isImageFile } from './asset-api-client.js';
-import { articleUploadProgressPluginKey, updateUploadProgress } from './tiptap-file-command.js';
+import { articleUploadProgressPluginKey, retryUploadCardItem, updateUploadProgress } from './tiptap-file-command.js';
 
 const { Plugin, PluginKey } = PM.state;
 
@@ -60,6 +60,8 @@ export const TiptapImagePaste = Extension.create({
                     statusEl: null,
                     progressFill: null,
                     actions: null,
+                    retryBtn: null,
+                    onRetry: (failedItem) => retryUploadCardItem(adapter, failedItem, (_file, asset) => buildArticleImageMarkdown(asset)),
                 }));
 
                 view.dispatch(view.state.tr.setMeta(articleUploadProgressPluginKey, {

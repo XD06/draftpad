@@ -559,6 +559,13 @@ export function renderCanvasSidebarList(canvases = [], activeCanvasId = null, ca
                 state.callbacks.onSelect?.(card.getAttribute('data-canvas-id'));
             }
         });
+        container.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            const card = e.target.closest?.('.canvas-sidebar-card');
+            if (!card || e.target !== card || !container.contains(card)) return;
+            e.preventDefault();
+            state.callbacks.onSelect?.(card.getAttribute('data-canvas-id'));
+        });
     }
 
     const query = String(titleQuery || '').trim().toLocaleLowerCase();

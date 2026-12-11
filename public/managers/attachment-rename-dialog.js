@@ -355,14 +355,14 @@ export function openAttachmentRenamePopover({
     };
 
     const handleOutsidePointer = (event) => {
-        if (settled || popoverEl.hidden) return;
+        if (settled || submitting || popoverEl.hidden) return;
         if (popoverEl.contains(event.target)) return;
         cancel({ restoreFocus: false });
     };
 
     // 捕获阶段截停 Escape，避免打开弹窗之上时的 Esc 顺便关掉下方的方案 A/设置/PDF 浮层。
     const handleCaptureEscape = (event) => {
-        if (settled || popoverEl.hidden || event.key !== 'Escape') return;
+        if (settled || submitting || popoverEl.hidden || event.key !== 'Escape') return;
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation?.();

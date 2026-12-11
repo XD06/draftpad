@@ -178,10 +178,14 @@ export async function mountCanvasEditor(container, options = {}) {
         fitToContent() {
             return handle?.fitToContent?.();
         },
+        isOutlineOpen() {
+            return Boolean(handle?.isOutlineOpen?.());
+        },
         toggleOutline() {
             if (!handle) return false;
             const next = !Boolean(handle.isOutlineOpen?.());
-            return handle.setOutlineOpen?.(next);
+            handle.setOutlineOpen?.(next);
+            return Boolean(handle.isOutlineOpen?.() ?? next);
         },
         setTheme(nextTheme) {
             handle?.setTheme?.(nextTheme);
